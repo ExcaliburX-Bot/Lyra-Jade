@@ -1,0 +1,773 @@
+{
+  "slug": "adam-a-method-for-stochastic-optimization",
+  "category": "paper",
+  "publisher": "Kingma & Ba · University of Amsterdam, University of Toronto",
+  "date": "2014-12-22",
+  "title": "Inside Adam: a self-tuning step size per parameter, the default optimizer behind large models",
+  "summary": "Adam keeps two moving averages for every parameter: the gradient mean sets the direction, the squared-gradient mean sets the scale, and bias correction fixes the rest. We hand-calculate why its step size stays roughly within the learning rate, why it shrugs off gradient rescaling, and why bias correction is essential—then look at the experiments, the convergence proof later overturned, and AdamW in the large-model era.",
+  "ai_summary": "Adam: A Method for Stochastic Optimization (Kingma & Ba, ICLR 2015) maintains exponential moving averages of the gradient and its square for each parameter, updates each parameter by the mean gradient divided by the square root of the mean squared gradient, and divides by 1 − β^t to correct the bias caused by initializing the averages at zero. The effective step size is roughly bounded by the learning rate α, is invariant to gradient scale, and shrinks when the direction is less certain. The paper compares Adam with SGD, AdaGrad, RMSProp and others on logistic regression, multilayer networks, convolutional networks and variational autoencoders, and introduces AdaMax. Defaults: α = 0.001, β1 = 0.9, β2 = 0.999.",
+  "brief": [
+    "Problem: SGD shares one learning rate across all parameters, which is hard to tune when gradients differ in scale, are noisy, or are sparse.",
+    "Method: Track moving averages of the gradient and squared gradient per parameter, divide them into an adaptive step size, then apply bias correction.",
+    "Result: the step size is roughly bounded by the learning rate and unaffected by gradient scale; convergence is no slower, and sometimes faster, than SGD, AdaGrad, and RMSProp across several models.",
+    "Limitations: the convergence proof was later shown to be flawed; on convolutional networks it only modestly beats SGD; storing two extra values per parameter puts pressure on GPU memory in large models."
+  ],
+  "paper": {
+    "title": "Adam: A Method for Stochastic Optimization",
+    "authors": "Diederik P. Kingma, Jimmy Lei Ba",
+    "org": "University of Amsterdam, University of Toronto",
+    "venue": "ICLR 2015",
+    "year": 2014,
+    "arxiv": "1412.6980",
+    "url": "https://arxiv.org/abs/1412.6980"
+  },
+  "cover": {
+    "headline": "A close reading of the original Adam paper",
+    "highlight": "One adaptive step size per parameter",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Gradient mean"
+        },
+        {
+          "label": "÷ √mean squared gradient",
+          "tone": "hi"
+        },
+        {
+          "label": "One step"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The short version: what this paper actually did",
+      "blocks": [
+        {
+          "p": "In December 2014, Diederik Kingma of the University of Amsterdam and Jimmy Ba of the University of Toronto released this paper, and it appeared at ICLR 2015 the following year. There's a small Easter egg in the footnote: the authors contributed equally, and the author order was **decided by a coin flip** during a video call."
+        },
+        {
+          "p": "The Adam algorithm it introduced is an **optimizer**: the piece of training that decides how to change parameters at each step. A decade later, from GPT-3 and InstructGPT to LLaMA, almost every large model is trained with Adam or its refined variant AdamW. Whenever a paper in this series says \"training,\" Adam is usually the thing doing the work behind the scenes."
+        },
+        {
+          "p": "Adam's idea in one sentence: **keep two numbers for each parameter**—one is the recent average gradient (which way to go), the other is the recent average squared gradient (how large this parameter's gradients typically are). At each step, divide the first by the square root of the second, then multiply by a fixed learning rate. Each parameter ends up with its own automatic, self-adjusting step size."
+        },
+        {
+          "p": "The name comes from adaptive moment estimation. The paper says it combines the strengths of two earlier methods: AdaGrad is good with sparse gradients, and RMSProp is good with continually changing objectives. Adam also adds one small extra: **bias correction**, fixing the problem that both averages start at 0 and get dragged down early in training."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "Adam = momentum (a moving average of the gradient, for direction) ÷ the square root of a moving average of gradient size (for scale) + bias correction. The result: each parameter's step is roughly bounded by the learning rate α, independent of the raw gradient size, and smaller when the direction is uncertain."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts to read this paper",
+            "text": "Don't worry if they're new; these three are enough:",
+            "list": [
+              "**Gradient**: the partial derivative of the loss with respect to each parameter. It points toward where the loss increases fastest, so training moves in the opposite direction.",
+              "**Stochastic gradient descent (SGD)**: each step computes a gradient on a small minibatch and moves parameters by − learning rate × gradient. It's cheap, but the gradient is noisy.",
+              "**Moving average**: each time a new value arrives, discount the old average and add a little of the new value. Values further in the past get less weight."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "The problem: one learning rate doesn't fit every parameter",
+      "blocks": [
+        {
+          "p": "The plainest SGD update is: new parameter = old parameter − learning rate × gradient. It has three problems."
+        },
+        {
+          "list": [
+            "**Gradients differ dramatically in size**: a large model has billions of parameters. Some parameters have regularly large gradients; others have tiny ones. With one learning rate, the first group may step too far and oscillate, while the second group moves too slowly. In the paper's convnet experiment, the authors note that gradient magnitudes differ a lot across layers—with SGD, they often had to manually set a smaller learning rate for convolutional layers.",
+            "**Gradients are noisy**: each step sees only a small batch, so the estimated gradient swings left and right. If the update follows it exactly, the parameters shake badly.",
+            "**Gradients can be sparse**: take word embeddings. A rare word may appear once in many steps, so its parameters get zero gradient most of the time. When a gradient finally appears, that parameter should move a little extra."
+          ],
+          "plain": {
+            "title": "One master volume can't balance every instrument",
+            "pic": "adam-knobs",
+            "text": "SGD is like a mixing console with only one master volume α (A): the drums are too loud and the violin is too quiet—turn one up and the other gets worse. Adam gives each parameter its own fader (B), automatically raising or lowering it based on recent gradients so everything stays in balance."
+          }
+        },
+        {
+          "p": "Before Adam, there were a few targeted approaches:"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Optimizers before Adam",
+            "subtitle": "From Sections 1 and 5 of the paper",
+            "columns": [
+              "Method",
+              "What it does",
+              "Good at",
+              "Shortcomings"
+            ],
+            "rows": [
+              [
+                "SGD + momentum",
+                "Maintains a moving average of the gradient and moves along the averaged direction",
+                "Smooths noise",
+                "All parameters share one learning rate"
+              ],
+              [
+                "AdaGrad (2011)",
+                "Scales each parameter's step by the sum of all past squared gradients",
+                "Sparse gradients",
+                "The sum keeps growing, so step sizes shrink and eventually almost stop"
+              ],
+              [
+                "RMSProp (2012)",
+                "Replaces the sum of all squared gradients with a moving average, looking mainly at the recent past",
+                "Non-stationary objectives",
+                "No bias correction; sometimes paired with momentum, but momentum is applied to the rescaled gradient"
+              ],
+              [
+                "Adam",
+                "Momentum + RMSProp-style scaling + bias correction",
+                "Combines both strengths",
+                "See below"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "The algorithm: only four lines",
+      "blocks": [
+        {
+          "p": "At each step t, do the following for every parameter individually (all operations are element-wise):"
+        },
+        {
+          "formula": {
+            "expr": "g_{t} = ∇f_{t}(θ_{t−1})\nm_{t} = β_{1} · m_{t−1} + (1 − β_{1}) · g_{t}\nv_{t} = β_{2} · v_{t−1} + (1 − β_{2}) · g_{t}^{2}",
+            "parts": [
+              {
+                "sym": "g_{t}",
+                "desc": "the gradient at this step"
+              },
+              {
+                "sym": "m_{t}",
+                "desc": "moving average of gradients; the paper calls it the \"first moment estimate\"—the mean gradient, commonly known as momentum"
+              },
+              {
+                "sym": "v_{t}",
+                "desc": "moving average of squared gradients; the paper calls it the \"second raw moment estimate\" (uncentered variance), reflecting how large this parameter's gradients usually are"
+              },
+              {
+                "sym": "β_{1}, β_{2}",
+                "desc": "decay rates for the two moving averages; defaults 0.9 and 0.999. Closer to 1 means longer memory."
+              }
+            ]
+          },
+          "plain": {
+            "title": "Two running averages: direction and typical size",
+            "text": "m records the average direction of recent gradients, like the average wind direction over several days; v records the average of recent squared gradients, like the average wind strength over those days. The closer β₁ and β₂ are to 1, the longer the memory and the smoother the resulting average."
+          }
+        },
+        {
+          "formula": {
+            "expr": "m̂_{t} = m_{t} / (1 − β_{1}^{t})\nv̂_{t} = v_{t} / (1 − β_{2}^{t})\nθ_{t} = θ_{t−1} − α · m̂_{t} / ( √v̂_{t} + ε )",
+            "parts": [
+              {
+                "sym": "m̂_{t}, v̂_{t}",
+                "desc": "bias-corrected estimates. m_{0} and v_{0} start at 0, so the first steps are biased downward; dividing by 1 − β^{t} pulls them back."
+              },
+              {
+                "sym": "α",
+                "desc": "learning rate (the paper calls it step size), default 0.001"
+              },
+              {
+                "sym": "ε",
+                "desc": "small constant to avoid division by zero, default 10^{−8}"
+              }
+            ],
+            "note": "The paper's defaults are α = 0.001, β_{1} = 0.9, β_{2} = 0.999, ε = 10^{−8}."
+          },
+          "plain": {
+            "title": "Stable direction, big step; swingy direction, small step",
+            "pic": "adam-signal",
+            "text": "Each step moves by m̂ / √v̂, then multiplies by α. When recent gradients all point the same way (A), the average direction and average size are similar, the ratio is close to 1, and Adam confidently takes a full step. When gradients flip left and right (B), the directions cancel, the ratio is close to 0, and the update barely moves."
+          }
+        },
+        {
+          "callout": {
+            "kind": "intuition",
+            "title": "β controls memory length",
+            "text": "Each moving-average update multiplies the old value by β. Roughly, it remembers about the last 1 / (1 − β) steps: β_{1} = 0.9 looks at roughly the last 10 gradients for direction, while β_{2} = 0.999 looks at roughly the last 1,000 gradients for size. Direction should respond quickly; scale should be estimated stably."
+          }
+        },
+        {
+          "p": "Compared with SGD, Adam stores two extra numbers per parameter: m and v. The paper calls its memory requirement small—true at 2014 model sizes. But for today's models with tens of billions of parameters, the two extra states add up to twice the parameters themselves and become a major chunk of GPU memory. That's exactly the problem later work such as ZeRO will tackle."
+        }
+      ]
+    },
+    {
+      "h": "Three good properties of the step size",
+      "blocks": [
+        {
+          "p": "Section 2.1 of the paper analyzes the effective step Adam takes, Δ_{t} = α · m̂_{t} / √v̂_{t} (assuming ε = 0). It has three good properties."
+        },
+        {
+          "p": "**1. The step is roughly bounded by α.** In the common case, |m̂ / √v̂| doesn't exceed 1 by much, because the absolute value of the gradient mean cannot exceed the square root of the mean squared gradient. The paper reads this as a \"trust region\" around the current parameters: beyond that range, the current gradient estimate doesn't provide enough reliable information. That makes α easy to set—it tells you roughly how far a step can go. Only in the extreme sparse case, where the gradient is non-zero only at the current step, can the step exceed α, with an upper bound of α · (1 − β_{1}) / √(1 − β_{2})."
+        },
+        {
+          "p": "**2. The less certain the direction, the smaller the step.** The paper calls m̂ / √v̂ the \"signal-to-noise ratio.\" If gradients alternate between positive and negative, m̂ averages close to 0 while v̂ stays large, so the step size automatically shrinks. Near an optimum, gradients look more like noise, so steps get smaller—a form of **automatic annealing**."
+        },
+        {
+          "p": "**3. It is invariant to gradient scale.** Multiply all gradients by c and m̂ scales by c, while √v̂ also scales by c; the ratio cancels. SGD is different: multiply gradients by 100 and its step also grows 100×.",
+          "plain": {
+            "title": "Change the accounting unit, keep the result",
+            "text": "Multiplying all gradients by 100 is like converting the books from dollars to cents: m scales by 100 and √v scales by 100, and the division cancels. So Adam doesn't care by how much the loss function as a whole has been multiplied, while SGD's steps grow by the same factor."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: five gradient histories, and how far Adam vs. SGD moves",
+            "subtitle": "Illustrative: β_{1} = 0.9, β_{2} = 0.999, with bias correction, ε ignored. The gradient histories are made up for this article; step sizes are in units of α, and the SGD column is the last gradient times α.",
+            "columns": [
+              "Gradient history",
+              "Adam step",
+              "SGD step",
+              "Notes"
+            ],
+            "rows": [
+              [
+                "20 steps, all equal to 1",
+                "1.00 α",
+                "1 α",
+                "Stable direction; takes a full α"
+              ],
+              [
+                "20 steps, all equal to 100",
+                "1.00 α",
+                "100 α",
+                "Gradients ×100; Adam is unaffected"
+              ],
+              [
+                "20 steps, alternating 1 and −1",
+                "0.05 α",
+                "1 α",
+                "Direction keeps flipping; Adam barely moves"
+              ],
+              [
+                "20 steps: 1 appears 15 times, −1 appears 5 times",
+                "0.54 α",
+                "1 α",
+                "Direction is mostly consistent but noisy; takes a discounted step"
+              ],
+              [
+                "First 999 steps are 0; step 1,000 is 1",
+                "2.51 α",
+                "1 α",
+                "Extreme sparsity: a rare gradient is amplified, but no more than the upper bound 3.16 α"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "The last three rows are the paper's \"signal-to-noise ratio\": with the same gradient of 1, the more noise-like the sequence, the less Adam moves; the rarer the signal, the more it moves."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Bias correction: why divide by 1 − βᵗ?",
+      "blocks": [
+        {
+          "p": "This is the most visible difference between Adam and RMSProp, and the paper devotes Section 3 to deriving it. Take v as the example. Expand the recurrence and v_{t} is actually a weighted sum of all past squared gradients:"
+        },
+        {
+          "formula": {
+            "expr": "v_{t} = (1 − β_{2}) · Σ_{i=1}^{t} β_{2}^{t−i} · g_{i}^{2}\nE[v_{t}] = E[g_{t}^{2}] · (1 − β_{2}^{t}) + ζ",
+            "parts": [
+              {
+                "sym": "β_{2}^{t−i}",
+                "desc": "weight of the gradient at step i; older gradients carry less weight"
+              },
+              {
+                "sym": "1 − β_{2}^{t}",
+                "desc": "all the weights add up to only this much, not 1. That's because v_{0} = 0, so the missing weight is assigned to a non-existent \"step-0 gradient.\""
+              },
+              {
+                "sym": "ζ",
+                "desc": "error caused by the gradient distribution changing over time; ζ = 0 if the distribution is stationary"
+              }
+            ],
+            "note": "So the expected v_{t} is smaller than the true mean squared gradient by a factor of (1 − β_{2}^{t}); dividing by that factor corrects it. The derivation for m is exactly the same."
+          },
+          "plain": {
+            "title": "A newly opened store, with average foot traffic dragged down by the 0s",
+            "pic": "adam-bias",
+            "text": "A moving average initialized at 0 is like a store that includes all the days before opening as zero-customer days in its average: the true gradient is always 2 (dashed line), but the uncorrected average m takes a long time to climb (red line). Dividing by 1 − βᵗ is equivalent to averaging only over the days after opening, so the very first step comes out right (green line)."
+          }
+        },
+        {
+          "p": "The bias is worst at the beginning. With β_{2} = 0.999, at step 1 the factor 1 − β_{2}^{t} is only 0.001—in other words, v is only a thousandth of its true value. Only around step 1,000 does β_{2}^{t} fall to about 0.37, at which point the bias has mostly faded."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: without bias correction, early steps are several times larger",
+            "subtitle": "Illustrative: the gradient is always 2, β_{1} = 0.9, β_{2} = 0.999. Numbers are computed from the paper's formulas for this article; step sizes are in units of α.",
+            "columns": [
+              "Step",
+              "m (uncorrected)",
+              "v (uncorrected)",
+              "Corrected step",
+              "Uncorrected step m / √v"
+            ],
+            "rows": [
+              [
+                "1",
+                "0.20",
+                "0.0040",
+                "1.00 α",
+                "3.16 α"
+              ],
+              [
+                "10",
+                "1.30",
+                "0.040",
+                "1.00 α",
+                "6.53 α"
+              ],
+              [
+                "100",
+                "2.00",
+                "0.38",
+                "1.00 α",
+                "3.24 α"
+              ],
+              [
+                "1000",
+                "2.00",
+                "2.53",
+                "1.00 α",
+                "1.26 α"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "The true gradient mean is 2 and the true squared mean is 4, so after correction m̂ = 2 and v̂ = 4, and every step equals 1 α. Without correction, v recovers much more slowly than m because β_{2} has a longer memory, so the denominator is too small and the step peaks around step 12 at about 6.6 α."
+          }
+        },
+        {
+          "p": "The paper stresses that **the closer β_{2} is to 1, the more bias correction matters**. And β_{2} close to 1 is exactly what sparse gradients need: you must average over many steps to estimate the squared gradient reliably. Without correction, RMSProp in this setting takes very large first steps and often diverges during training."
+        },
+        {
+          "quiz": {
+            "q": "Why does Adam need bias correction?",
+            "options": [
+              "To make the learning rate gradually decay",
+              "m and v start at 0, so early moving averages are pulled toward 0; dividing by 1 − β^{t} corrects them",
+              "To handle exploding gradients",
+              "To make Adam equivalent to SGD"
+            ],
+            "answer": 1,
+            "why": "The moving-average weights sum to 1 − β^{t}, not 1; the missing weight went to the initial value 0. Dividing by 1 − β^{t} restores it. With β_{2} = 0.999, this bias takes roughly a thousand steps to fade; without correction, early steps can be several times larger."
+          }
+        }
+      ]
+    },
+    {
+      "h": "How it relates to other methods",
+      "blocks": [
+        {
+          "p": "Section 5 of the paper compares Adam with several related methods. Two points are especially revealing."
+        },
+        {
+          "list": [
+            "**AdaGrad is a special case of Adam.** Set β_{1} = 0 (no momentum), let β_{2} approach 1 from below, and replace the learning rate with a schedule that decays as 1 / √t, and Adam becomes AdaGrad. This correspondence only holds when bias correction is kept; without it, β_{2} infinitesimally close to 1 would produce infinitely large bias and infinitely large updates.",
+            "**Connection to natural gradient.** v̂ can be seen as an approximation to the diagonal of the Fisher information matrix, so Adam—like natural gradient descent—adapts the step size in each direction to the geometry of the data. The difference is that Adam divides only by the **square root**, making it more conservative than natural gradient descent.",
+            "**Difference from RMSProp with momentum.** RMSProp with momentum rescales the gradient first, then applies momentum to the rescaled gradient. Adam computes running averages of the gradient's first and second moments directly, then divides them. RMSProp also has no bias correction."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Convergence: a proof that was later overturned",
+      "blocks": [
+        {
+          "p": "Section 4 of the paper analyzes convergence in the \"online convex optimization\" framework. The setup assumes each step brings a new, previously unknown convex function, and measures the algorithm by **regret**: at each step, compare the loss against the best fixed parameter in hindsight, and sum the differences."
+        },
+        {
+          "p": "The paper's theorem says that, with bounded gradients, bounded distances between parameters, a learning rate decaying as α / √t, and β_{1} decaying exponentially, Adam achieves regret O(√T), so the average regret per step tends to 0 at rate 1 / √T. The paper says this is comparable to the best known results for this class of problems and can be better than non-adaptive methods when features are sparse."
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Two caveats",
+            "text": "First, the theorem requires the learning rate and β_{1} to decay over time, while the paper's recommended defaults—and the settings people actually use—are constant. The two don't match. Second, in 2018 Reddi et al. pointed out in “On the Convergence of Adam and Beyond” that the convergence proof is flawed, and they constructed a simple convex optimization problem where Adam fails to converge. They proposed a corrected version called AMSGrad. None of this makes Adam less useful in practice, but its theoretical foundation is not as solid as the paper claims."
+          }
+        },
+        {
+          "p": "Separately, the loss functions of neural networks are not convex. The paper acknowledges that its convergence analysis does not apply to non-convex problems, and the results on multilayer networks are supported by experiments."
+        }
+      ]
+    },
+    {
+      "h": "Experiments: from logistic regression to convolutional networks",
+      "blocks": [
+        {
+          "p": "All experiments use the same parameter initialization. Hyperparameters such as learning rate and momentum are searched over a dense grid, and the best settings are reported."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "The paper's five experiments",
+            "subtitle": "From Section 6 of the paper. Results are taken from the training loss curves (Figures 1–4).",
+            "columns": [
+              "Experiment",
+              "Setup",
+              "Result"
+            ],
+            "rows": [
+              [
+                "Logistic regression · MNIST",
+                "784-dimensional images, batch size 128, learning rate decayed as 1 / √t",
+                "Adam converges at a similar rate to SGD with Nesterov momentum; both beat AdaGrad"
+              ],
+              [
+                "Logistic regression · IMDB reviews",
+                "Bag-of-words features from the 10,000 most frequent words, very sparse; 50% dropout on features",
+                "AdaGrad far ahead of SGD; Adam matches AdaGrad"
+              ],
+              [
+                "Multilayer network · MNIST",
+                "Two hidden layers of 1,000 units each, ReLU activations",
+                "Fewer iterations and less wall-clock time than SFO (a quasi-Newton method); SFO is 5–10× slower per step and fails to converge with dropout"
+              ],
+              [
+                "Convolutional network · CIFAR-10",
+                "Three convolutional layers (5×5) plus pooling, one 1,000-unit fully connected layer",
+                "Early on Adam and AdaGrad both descend quickly; later Adam and SGD clearly outpace AdaGrad"
+              ],
+              [
+                "Bias correction · variational autoencoder",
+                "β_{1} is 0 or 0.9; β_{2} is 0.99, 0.999, or 0.9999; learning rate swept over 5 orders of magnitude",
+                "With β_{2} close to 1, no correction makes training unstable; Adam is no worse than RMSProp in all settings"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The convnet experiment offers an honest observation: after a few epochs of training, v̂ becomes close to 0 and is dominated by ε, meaning the second moment does not estimate the geometry of such networks well. Adam's speedup comes mainly from the first moment (momentum), which reduces minibatch variance. The paper acknowledges that Adam improves on SGD with momentum only modestly; its main benefit is automatically adjusting learning rates across layers instead of hand-tuning them as SGD requires."
+        },
+        {
+          "callout": {
+            "kind": "myth",
+            "title": "“Adam is better than SGD on every task.”",
+            "text": "The paper's own convnet experiment shows only a modest lead. Later work on image classification and other tasks found that carefully tuned SGD with momentum can generalize as well as Adam or better. Adam's real advantage is **convenience**: the default hyperparameters work for many problems, and it handles scale differences across layers and parameters by itself. For large models that train for months and can't be re-tuned repeatedly, that property is extremely valuable."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Two extensions: AdaMax and parameter averaging",
+      "blocks": [
+        {
+          "p": "**AdaMax.** Adam uses squared gradients (the L2 norm) to scale the step size. Replace L2 with Lp, let p go to infinity, and the paper derives a surprisingly simple and stable algorithm:"
+        },
+        {
+          "formula": {
+            "expr": "u_{t} = max( β_{2} · u_{t−1}, |g_{t}| )\nθ_{t} = θ_{t−1} − ( α / (1 − β_{1}^{t}) ) · m_{t} / u_{t}",
+            "parts": [
+              {
+                "sym": "u_{t}",
+                "desc": "A decayed “historical maximum absolute gradient,” replacing Adam's √v̂"
+              },
+              {
+                "sym": "α / (1 − β_{1}^{t})",
+                "desc": "Only m needs bias correction; u needs none."
+              }
+            ],
+            "note": "Default α = 0.002. Its step-size bound is simpler: strictly no larger than α. The acknowledgments mention that a reader found an error in the original AdaMax derivation, which later versions corrected."
+          },
+          "plain": {
+            "title": "Keep only the historical high-water mark",
+            "text": "Adam sets the scale by averaging squared gradients. AdaMax instead keeps the maximum of recent gradients, and this high-water mark slowly recedes (multiplied by β₂ each step). Updating takes a single comparison—no square root and no bias correction."
+          }
+        },
+        {
+          "p": "**Parameter averaging.** The parameters at the last step jitter because of gradient noise, so applying a moving average to the parameters themselves often improves generalization. It can be implemented with one extra line in the loop and can also be bias-corrected."
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**Notation slip.** Section 3 derives the correction for v (the second moment) and says the error term ζ can be controlled by choosing the decay rate β_{1}; from context this should be β_{2}.",
+            "**“Small β_{2}” actually means “small 1 − β_{2}”.** Section 3 says sparse gradients require “choosing a smaller β_{2}” to average over many steps; but averaging over many steps actually requires β_{2} close to 1. Section 6.4 gets it right: “β_{2} close to 1 is necessary for robustness to sparse gradients.” Section 2's “small decay rate (i.e., β close to 1)” has the same wording issue.",
+            "**Appendix conclusion conflicts with the main theorem.** In the regret bound's last line in the appendix proof, the denominator of the final term is written as 2αβ_{1}(1 − λ)^{2}, while Theorem 4.1 in the main text has 2α(1 − β_{1})(1 − λ)^{2}.",
+            "**Theory and defaults don't match.** The convergence theorem requires the learning rate and β_{1} to decay, but the recommended defaults are constant—and the proof was later shown to be flawed (see above).",
+            "**“Small memory requirement” depends on scale.** Two extra values per parameter meant little in 2014, but in the large-model era they are a major chunk of GPU memory."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Afterward: nearly every large model uses it",
+      "blocks": [
+        {
+          "p": "Adam quickly became the default optimizer for deep learning. Several papers in the main series state which optimizer they used, and two trends stand out."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How the large models in the main series use Adam",
+            "subtitle": "From the training setup sections of each paper",
+            "columns": [
+              "Paper",
+              "Optimizer",
+              "β_{1}",
+              "β_{2}"
+            ],
+            "rows": [
+              [
+                "GPT-3 (2020)",
+                "Adam",
+                "0.9",
+                "0.95"
+              ],
+              [
+                "InstructGPT (2022)",
+                "Adam",
+                "0.9",
+                "0.95"
+              ],
+              [
+                "Chinchilla (2022)",
+                "AdamW",
+                "—",
+                "—"
+              ],
+              [
+                "LLaMA (2023)",
+                "AdamW",
+                "0.9",
+                "0.95"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "β_{2} generally drops from the default 0.999 to 0.95, shortening memory to about 20 steps and responding faster to changes in gradient scale. The common explanation is that this makes training more stable, though the papers themselves don't give a reason."
+          }
+        },
+        {
+          "list": [
+            "**AdamW replaces Adam.** In 2017 Loshchilov and Hutter pointed out that writing weight decay as L2 regularization inside Adam (adding it to the gradient) gets scaled together with √v̂, distorting the effect. Weight decay should be “decoupled” from the gradient update and applied separately. The Chinchilla paper compares the two directly: models trained with AdamW achieve better language modeling loss and better downstream results after fine-tuning. Interestingly, AdamW only overtakes Adam around 80% of the way through a cosine learning-rate schedule, but it finishes clearly ahead.",
+            "**A smaller β_{2}.** Dropping from the default 0.999 to 0.95 is a very common setting in large-model training."
+          ]
+        },
+        {
+          "p": "Next in this series is another component that makes deep networks trainable: **layer normalization**. Coincidentally, its first author is also Jimmy Ba."
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "If the loss function as a whole is multiplied by 1,000 (so all gradients become 1,000× larger), what happens to Adam's updates?",
+            "options": [
+              "The step size becomes 1,000× larger.",
+              "Almost unchanged: m̂ and √v̂ both grow 1,000×, and the ratio cancels out.",
+              "The step size becomes 1/1,000.",
+              "Training diverges."
+            ],
+            "answer": 1,
+            "why": "This is Adam's scale invariance (ignoring ε). SGD would enlarge its step 1,000× and often diverge outright. That's also why Adam's learning rate is much easier to set than SGD's."
+          }
+        },
+        {
+          "quiz": {
+            "q": "If a parameter's gradients keep flipping between positive and negative for a long time, what happens to Adam's step size for it?",
+            "options": [
+              "It stays at α.",
+              "It becomes very small: m̂ mostly cancels to near 0, while v̂ remains sizable.",
+              "It becomes very large.",
+              "It becomes 0 and then never updates again."
+            ],
+            "answer": 1,
+            "why": "This is the “signal-to-noise ratio”: when the direction is uncertain, take a smaller step. The paper says this naturally produces a kind of automatic annealing—the closer you get to an optimum, the more gradients resemble noise and the smaller steps become."
+          }
+        },
+        {
+          "quiz": {
+            "q": "How does the paper's convergence theorem differ from how people actually use Adam?",
+            "options": [
+              "The theorem only holds for SGD.",
+              "The theorem requires the learning rate to decay as 1 / √t and β_{1} to decay too, while the recommended defaults are constant.",
+              "The theorem requires β_{2} = 0.",
+              "There is no mismatch."
+            ],
+            "answer": 1,
+            "why": "And the proof was later shown by Reddi et al. (2018) to be wrong. Adam's popularity rests mainly on practical results, not theoretical guarantees."
+          }
+        },
+        {
+          "p": "After this close reading, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What's the problem with one shared learning rate in SGD? What do AdaGrad and RMSProp each solve?",
+            "What do Adam's m and v estimate? Roughly how many steps of memory do β_{1} and β_{2} correspond to?",
+            "Why is Adam's step size roughly bounded by α? When can it exceed that?",
+            "Why is Adam insensitive to gradient scale?",
+            "What exactly does bias correction fix? Why is it more necessary the closer β_{2} is to 1?",
+            "How does AdaGrad emerge as a special case of Adam?",
+            "How does Adam as used in large-model training differ from the paper's defaults?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Adam: A Method for Stochastic Optimization (arXiv:1412.6980, version 9)",
+      "publisher": "Kingma & Ba",
+      "date": "2017-01-30",
+      "url": "https://arxiv.org/abs/1412.6980"
+    },
+    "note": "This article is based on arXiv v9 of the paper (January 2017); the first version appeared in December 2014. Tables marked “Illustrative” were computed by this site from the paper's formulas. The convergence proof issue comes from Reddi et al. (2018), and AdamW from Loshchilov & Hutter (2017); neither is in the Adam paper used here. The GPT-3, InstructGPT, LLaMA, and Chinchilla settings are from their respective papers."
+  },
+  "claims": [
+    {
+      "text": "arXiv v9, January 2017",
+      "value": "1412.6980v9",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "arXiv:1412.6980v9 [cs.LG] 30 Jan 2017",
+      "as_written": "v9"
+    },
+    {
+      "text": "Defaults: α = 0.001, β1 = 0.9, β2 = 0.999",
+      "value": "α = 0.001",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "Good default settings for the tested machine learning problems are α = 0.001",
+      "as_written": "0.001"
+    },
+    {
+      "text": "β2 = 0.999",
+      "value": "0.999",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "β2 = 0.999",
+      "as_written": "0.999"
+    },
+    {
+      "text": "β1 = 0.9",
+      "value": "0.9",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "β1 = 0.9",
+      "as_written": "0.9"
+    },
+    {
+      "text": "AdaMax default α = 0.002",
+      "value": "0.002",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "α = 0.002",
+      "as_written": "0.002"
+    },
+    {
+      "text": "IMDB: 10,000 words",
+      "value": "10,000",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "including the first 10,000 most",
+      "as_written": "10,000"
+    },
+    {
+      "text": "50% dropout",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "50% dropout noise can be applied to the BoW features",
+      "as_written": "50%"
+    },
+    {
+      "text": "SFO is 5–10× slower per step",
+      "value": "5-10x",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "SFO is 5-10x slower per iteration",
+      "as_written": "5 to 10 times"
+    },
+    {
+      "text": "Two hidden layers of 1,000 units",
+      "value": "1000",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "two fully connected",
+      "as_written": "1000"
+    },
+    {
+      "text": "Batch size 128",
+      "value": "128",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "minibatch size of 128",
+      "as_written": "128"
+    },
+    {
+      "text": "MNIST: 784 dimensions",
+      "value": "784",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "the 784",
+      "as_written": "784"
+    },
+    {
+      "text": "β2: 0.99, 0.999, 0.9999",
+      "value": "0.9999",
+      "source_url": "https://arxiv.org/abs/1412.6980",
+      "quote": "0.9999",
+      "as_written": "0.9999"
+    },
+    {
+      "text": "GPT-3: Adam β2 = 0.95",
+      "value": "0.95",
+      "source_url": "https://arxiv.org/abs/2005.14165",
+      "quote": "To train all versions of GPT-3, we use Adam with β1 = 0.9, β2 = 0.95",
+      "as_written": "0.95"
+    },
+    {
+      "text": "InstructGPT: Adam β2 = 0.95",
+      "value": "0.95",
+      "source_url": "https://arxiv.org/abs/2203.02155",
+      "quote": "All models are trained with the Adam optimizer, with β1 = 0.9 and β2 = 0.95.",
+      "as_written": "0.95"
+    },
+    {
+      "text": "LLaMA: AdamW β2 = 0.95",
+      "value": "0.95",
+      "source_url": "https://arxiv.org/abs/2302.13971",
+      "quote": "Our models are trained using the AdamW optimizer (Loshchilov and Hutter, 2017), with the following hyper-parameters: β1 = 0.9, β2 = 0.95.",
+      "as_written": "0.95"
+    },
+    {
+      "text": "Chinchilla: AdamW improves language modeling and fine-tuned performance",
+      "value": "AdamW",
+      "source_url": "https://arxiv.org/abs/2203.15556",
+      "quote": "as this improves the language modelling loss and the downstream task performance",
+      "as_written": "AdamW"
+    },
+    {
+      "text": "Chinchilla: overtakes Adam only at about 80% of the schedule",
+      "value": "80%",
+      "source_url": "https://arxiv.org/abs/2203.15556",
+      "quote": "80% of the way through the cosine cycle",
+      "as_written": "80%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "2faf96b210c39ad8"
+}
