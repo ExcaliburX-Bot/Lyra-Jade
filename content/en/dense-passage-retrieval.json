@@ -1,0 +1,757 @@
+{
+  "slug": "dense-passage-retrieval",
+  "category": "paper",
+  "publisher": "Facebook AI · University of Washington · Princeton University",
+  "date": "2020-04-10",
+  "title": "DPR: dense passage retrieval by meaning, not keywords, with two BERTs",
+  "summary": "DPR encodes questions and Wikipedia passages into vectors with two separate BERTs. Trained only on question-passage pairs and in-batch negatives, it lifts top-20 retrieval accuracy over BM25 by 9 to 19 percentage points across four QA datasets. We also work through the in-batch loss by hand and flag places where the paper overreaches: some numbers in the introduction can't be traced to any table, and some of the claimed gains are overstated.",
+  "ai_summary": "Dense Passage Retrieval for Open-Domain Question Answering (Karpukhin et al., Facebook AI et al., 2020) introduces DPR: two independent BERT encoders for questions and passages, inner-product similarity, and offline indexing with FAISS. During training, positive passages for other questions in the same batch are reused as negatives, plus one hard BM25 negative per question. Across 21 million Wikipedia passages, DPR's top-20 accuracy beats BM25 by 9–19 points on four datasets, and it beats BM25 with only 1,000 training examples. Paired with a reader, it sets several new open-domain QA records. It underperforms BM25 on SQuAD and handles rare proper nouns poorly.",
+  "brief": [
+    "Problem: open-domain QA retrieval has long relied on BM25 keyword matching. Can a better dense retriever be trained without extra pretraining?",
+    "Method: two independent BERTs encode questions and passages and score them with a dot product; train with in-batch negatives plus one hard BM25 negative using negative log-likelihood; index with FAISS.",
+    "Results: top-20 accuracy beats BM25 by 9–19 points on four datasets. End-to-end QA sets new records and beats the more complex ORQA and REALM.",
+    "Limitations: underperforms BM25 on SQuAD, represents rare proper nouns poorly, and index building is slow. A few numbers in the paper can't be traced to any source or are overstated."
+  ],
+  "paper": {
+    "title": "Dense Passage Retrieval for Open-Domain Question Answering",
+    "authors": "Vladimir Karpukhin, Barlas Oğuz, Sewon Min, Patrick Lewis, Ledell Wu, Sergey Edunov, Danqi Chen, Wen-tau Yih",
+    "org": "Facebook AI, University of Washington, Princeton University",
+    "venue": "EMNLP 2020",
+    "year": 2020,
+    "arxiv": "2004.04906",
+    "url": "https://arxiv.org/abs/2004.04906"
+  },
+  "cover": {
+    "headline": "DPR deep read",
+    "highlight": "Finding passages by meaning",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Question encoder"
+        },
+        {
+          "label": "Inner-product retrieval",
+          "tone": "hi"
+        },
+        {
+          "label": "Passage encoder"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What the paper actually does",
+      "blocks": [
+        {
+          "p": "In April 2020, Vladimir Karpukhin, Barlas Oğuz, Sewon Min, Patrick Lewis, Ledell Wu, Sergey Edunov, Danqi Chen, and Wen-tau Yih from Facebook AI, the University of Washington, and Princeton University published this paper; it appeared at EMNLP 2020. It tackles the first step of **open-domain question answering**: **retrieval**."
+        },
+        {
+          "p": "Open-domain QA means giving the system a factual question — say, “Who first voiced Meg on Family Guy?” — and asking it to find the answer in a large corpus such as Wikipedia. It is usually split into two stages: a **retriever** first selects dozens or hundreds of potentially relevant passages from tens of millions, and then a **reader** examines those passages closely to extract the answer. At the time, retrievers almost always used keyword-matching methods such as TF-IDF or BM25.",
+          "plain": {
+            "title": "The librarian and the researcher",
+            "text": "Open-domain QA is like a library: the librarian (the retriever) first pulls a hundred or so potentially useful pages from tens of millions, and the researcher (the reader) then reads them page by page to find the answer. If the librarian picks the wrong pages, even the best researcher cannot find the answer. This paper replaces the librarian with a smarter one.",
+            "pic": "dpr-two"
+          }
+        },
+        {
+          "p": "The paper's **DPR** (Dense Passage Retriever) does away with keywords entirely. It uses two BERT models to encode questions and passages into vectors and measures relevance with an **inner product**. Its key finding: no extra pretraining is needed — with existing question-passage pairs and the right training scheme, it can substantially outperform BM25."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "Encode questions and passages with two separate BERTs. Train on question-passage pairs using the other passages in the same batch as negatives, plus one hard BM25 negative. The resulting dense retriever beats BM25 on four of five QA datasets (top-20 accuracy is 9 to 19 points higher) and helps the full QA system set new records on several. But it underperforms BM25 on SQuAD and is insensitive to rare proper nouns."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts to know first",
+            "list": [
+              "**Sparse retrieval** (TF-IDF, BM25): represents text as a very long vector of word counts. Most entries are zero, and matching relies on keyword overlap.",
+              "**Dense retrieval**: encodes text into a few hundred dimensions, all of them populated. Texts with similar meanings end up with similar vectors even when they don't share a single word (see our Sentence-BERT deep read).",
+              "**Top-k accuracy**: the fraction of questions for which at least one of the top k retrieved passages contains the answer."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Why keyword matching isn't enough",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "A case that keyword matching misses",
+            "subtitle": "Question and correct passage from the paper's introduction",
+            "columns": [
+              "",
+              "Content",
+              "Keywords shared with the question"
+            ],
+            "rows": [
+              [
+                "Question",
+                "Who is the bad guy in lord of the rings?",
+                "—"
+              ],
+              [
+                "Correct passage",
+                "Sala Baker is best known for portraying the villain Sauron in the Lord of the Rings trilogy.",
+                "Only “Lord of the Rings” overlaps; “bad guy” and “villain” share no words."
+              ],
+              [
+                "Keyword retrieval",
+                "Hard to rank this passage near the top",
+                "No “bad guy”"
+              ],
+              [
+                "Dense retrieval",
+                "Learns that “bad guy” and “villain” are close in meaning",
+                "Matches by meaning"
+              ]
+            ],
+            "note": "Dense retrieval has the opposite weakness too. In an appendix example, the question “Who played Thoros of Myr in Game of Thrones?” lets BM25 use that rare proper noun to find the right passage, while DPR gets it wrong."
+          },
+          "plain": {
+            "title": "By spelling vs. by meaning",
+            "text": "If you search a book for “who is the villain,” the index only leads you to pages where the literal word “villain” appears — but the page with the answer says “the villain Sauron.” Keyword retrieval is like using the index; dense retrieval is like someone who has read the whole book and knows that “villain” is what you're after. But for a rare name that appears only once or twice, the index is more reliable.",
+            "pic": "dpr-sparse"
+          }
+        },
+        {
+          "p": "Dense retrieval had been tried before, but it was widely believed to require huge amounts of labeled data. In 2019, ORQA became the first to beat BM25 on open-domain QA, using an extra pretraining task called the inverse cloze task: mask a sentence and predict which passage it came from. That approach is computationally expensive, and its passage encoder isn't fine-tuned on QA data. This paper asks: **can we train a better dense retriever from question-passage pairs alone, with no extra pretraining?**"
+        }
+      ]
+    },
+    {
+      "h": "Method: two encoders and an inner product",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "sim(q, p) = E_{Q}(q)^{T} E_{P}(p)",
+            "parts": [
+              {
+                "sym": "E_{Q}",
+                "desc": "Question encoder: a BERT-base model; it takes the [CLS] output, 768 dimensions."
+              },
+              {
+                "sym": "E_{P}",
+                "desc": "Passage encoder: another independent BERT-base model, also outputting 768 dimensions."
+              },
+              {
+                "sym": "^{T}",
+                "desc": "Take the inner product of the two vectors (multiply dimension by dimension, then sum). The larger the value, the more relevant the passage."
+              }
+            ],
+            "note": "Note: unlike Sentence-BERT's siamese structure, DPR uses **two BERT models with no shared parameters** for questions and passages. The similarity function must be decomposable so that every passage can be encoded in advance. The authors also tried cosine and Euclidean distance and found little difference, so they chose the simplest option, the inner product."
+          },
+          "plain": {
+            "title": "Askers and writers phrase things differently",
+            "text": "The questioner asks “who is the villain?”; the book says “best known for portraying the villain Sauron.” The two sides phrase things differently, so DPR assigns each a translator — an encoder — and maps both phrasings onto the same “meaning map,” where closeness indicates relevance.",
+            "pic": "dpr-two-tower"
+          }
+        },
+        {
+          "list": [
+            "**Offline indexing**: encode all passages with the passage encoder and build an index with FAISS, a fast vector similarity search library.",
+            "**Online retrieval**: at query time, encode just the incoming question, then find the k passages with the largest inner product in the index."
+          ]
+        },
+        {
+          "p": "**Corpus**: the December 20, 2018 English Wikipedia dump. Tables, infoboxes, lists, and disambiguation pages are removed; each article is split into non-overlapping 100-word passages, for 21,015,324 passages (about 21 million). The article title is prepended to each passage."
+        }
+      ]
+    },
+    {
+      "h": "Training: other passages in the batch become negatives",
+      "blocks": [
+        {
+          "p": "Training aims to make the inner product high for a question and its relevant passage, and low for irrelevant passages. Each training example has one question, one positive passage, and several negative passages. The loss is the negative log-likelihood of the positive passage:"
+        },
+        {
+          "formula": {
+            "expr": "L = −log( e^{sim(q, p⁺)} / ( e^{sim(q, p⁺)} + Σ_{j} e^{sim(q, p⁻_{j})} ) )",
+            "parts": [
+              {
+                "sym": "p⁺",
+                "desc": "Positive: a relevant passage that contains the answer"
+              },
+              {
+                "sym": "p⁻_{j}",
+                "desc": "The j-th negative: an irrelevant passage"
+              },
+              {
+                "sym": "Overall",
+                "desc": "A softmax is taken over the positive and all negatives, with the goal of pushing the positive's probability toward 1."
+              }
+            ]
+          },
+          "plain": {
+            "title": "A lineup of candidates",
+            "text": "Line up the correct passage with a set of wrong ones. The model scores each one, then converts the scores into the probability of being picked. If the correct passage's probability is close to 1, the loss is close to 0. If a wrong passage also scores high and steals probability, the loss grows, and training pushes that score down."
+          }
+        },
+        {
+          "p": "Positive passages are usually readily available (given in the dataset, or found by searching with the answer), so the real question is **how to choose negatives**. The authors compare three kinds: **random** passages; **BM25 negatives** — passages that BM25 ranks highly and that share many words with the question but don't contain the answer; and **positive passages from other questions**, which the paper calls “gold”."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: how in-batch negatives work",
+            "subtitle": "Illustrative: a batch of three questions q1–q3, each paired with a positive passage p1–p3. The table shows inner products between question and passage vectors (numbers set for illustration), loss = −log(positive probability).",
+            "columns": [
+              "",
+              "p1",
+              "p2",
+              "p3",
+              "Softmax probability of the positive",
+              "Loss"
+            ],
+            "rows": [
+              [
+                "q1",
+                "5",
+                "1",
+                "2",
+                "e⁵ / (e⁵ + e¹ + e²) ≈ 0.936",
+                "0.066"
+              ],
+              [
+                "q2",
+                "0",
+                "4",
+                "1",
+                "≈ 0.936",
+                "0.066"
+              ],
+              [
+                "q3",
+                "1",
+                "3",
+                "3",
+                "e³ / (e¹ + e³ + e³) ≈ 0.468",
+                "0.759"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "The diagonal entries are positives; every other position automatically becomes a negative. With B questions in a batch, one B × B matrix multiplication yields B² question-passage pairs, giving each question B − 1 negatives. In row 3, passage 2 ties with the positive — that's a hard negative, so it gets the largest loss and training works hardest to push it away."
+          },
+          "plain": {
+            "title": "Classmates' answers become one another's negatives",
+            "text": "A teacher grading a batch of essays needs to match each essay to its prompt. The easiest approach: every other student's essay in the batch is automatically a negative for this prompt, so there's no need to search elsewhere. DPR's in-batch negatives work the same way, producing many negatives at almost no extra computation.",
+            "pic": "dpr-inbatch"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Different training schemes",
+            "subtitle": "Retrieval accuracy (%) on the Natural Questions dev set, from paper Table 3",
+            "columns": [
+              "Negatives",
+              "Negatives per question",
+              "In-batch?",
+              "Top 5",
+              "Top 20",
+              "Top 100"
+            ],
+            "rows": [
+              [
+                "Random",
+                "7",
+                "No",
+                "47.0",
+                "64.3",
+                "77.8"
+              ],
+              [
+                "BM25",
+                "7",
+                "No",
+                "50.0",
+                "63.3",
+                "74.8"
+              ],
+              [
+                "Positives from other questions",
+                "7",
+                "No",
+                "42.6",
+                "63.1",
+                "78.3"
+              ],
+              [
+                "Positives from other questions",
+                "7",
+                "Yes",
+                "51.1",
+                "69.1",
+                "80.8"
+              ],
+              [
+                "Positives from other questions",
+                "127",
+                "Yes",
+                "55.8",
+                "73.0",
+                "83.1"
+              ],
+              [
+                "Positives from other questions + 1 BM25 negative",
+                "127 + 128",
+                "Yes",
+                "65.8",
+                "78.0",
+                "84.9"
+              ]
+            ],
+            "highlight": {
+              "row": 5
+            },
+            "note": "What the last row means: with batch size 128, each question gets 127 negative passages from other questions' positives, plus 128 BM25 negatives shared by the whole batch. Adding 2 BM25 negatives didn't help."
+          }
+        },
+        {
+          "list": [
+            "**In-batch training is clearly better**: with the same 7 negatives per question, in-batch training lifts top-20 accuracy from 63.1 to 69.1; larger batches help further.",
+            "**One hard negative does the most**: adding one BM25 negative per question on top of in-batch training jumps top-5 accuracy from 55.8 to 65.8.",
+            "**Similarity and loss function make little difference**: inner product and Euclidean distance are similar, both better than cosine; switching to a triplet loss gives similar results.",
+            "**Positives need not be exact**: using the BM25 top-ranked passage that contains the answer as the positive, rather than the dataset's original annotated passage, lowers accuracy by only about 1 point."
+          ],
+          "plain": {
+            "title": "Distractors that look right but aren't",
+            "text": "The hardest kind of multiple-choice option is the one that looks like the correct answer but isn't. BM25 negatives are exactly that: they share many words with the question but don't contain the answer. The model has to learn to tell apart that “similar but wrong” case before it can truly read for meaning.",
+            "pic": "dpr-hard"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Result 1: retrieval",
+      "blocks": [
+        {
+          "p": "The authors test on five QA datasets: Natural Questions (real Google search queries), TriviaQA (trivia questions), WebQuestions (Google Suggest questions whose answers are Freebase entities), CuratedTREC (from the TREC QA tracks), and SQuAD v1.1 (reading-comprehension questions). DPR is trained either on the corresponding dataset only (Single) or on all datasets except SQuAD together (Multi)."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Top-20 accuracy",
+            "subtitle": "Test sets, in %, from paper Table 2; differences are our calculation",
+            "columns": [
+              "Dataset",
+              "BM25",
+              "DPR (Single)",
+              "DPR − BM25",
+              "DPR (Multi)",
+              "BM25 + DPR (Multi)"
+            ],
+            "rows": [
+              [
+                "Natural Questions",
+                "59.1",
+                "78.4",
+                "+19.3",
+                "79.4",
+                "78.0"
+              ],
+              [
+                "TriviaQA",
+                "66.9",
+                "79.4",
+                "+12.5",
+                "78.8",
+                "79.9"
+              ],
+              [
+                "WebQuestions",
+                "55.0",
+                "73.2",
+                "+18.2",
+                "75.0",
+                "74.7"
+              ],
+              [
+                "CuratedTREC",
+                "70.9",
+                "79.8",
+                "+8.9",
+                "89.1",
+                "88.5"
+              ],
+              [
+                "SQuAD",
+                "68.8",
+                "63.2",
+                "−5.6",
+                "51.6",
+                "66.2"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            },
+            "note": "BM25 + DPR is a linear combination of the two scores: take the top 2,000 passages from each, merge them, and re-rank by BM25(q, p) + 1.1 × sim(q, p)."
+          }
+        },
+        {
+          "list": [
+            "**DPR is clearly better everywhere except SQuAD**, and the gap is larger for smaller k. On Natural Questions, for example, top-20 accuracy is 78.4% vs. 59.1%.",
+            "**Why SQuAD is different**: first, annotators saw a passage before writing each question, so questions and passages share many words — which plays to BM25's strengths. Second, SQuAD is drawn from only about 500 Wikipedia articles, so the training distribution is heavily skewed.",
+            "**Very little data is enough**: with only 1,000 training examples, DPR already beats BM25; more examples help.",
+            "**Cross-dataset generalization**: trained only on Natural Questions and tested directly on WebQuestions and CuratedTREC, DPR reaches top-20 accuracy of 69.9 and 86.3. That's 3–5 points below the best dataset-specific results, but still far above BM25 (55.0 and 70.9)."
+          ],
+          "plain": {
+            "title": "How top-k accuracy works",
+            "text": "Take 100 questions. For each, the retriever returns 20 passages. If at least one of those 20 contains the answer, the question counts as a hit. If 78 questions hit, top-20 accuracy is 78%. It only cares whether the answer is present, not how high it ranks or whether the reader can extract it."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Result 2: the full QA system",
+      "blocks": [
+        {
+          "p": "After retrieval, the authors use a BERT reader over the top k passages: it scores each passage for selection, then finds the start and end positions of the answer in the highest-scoring passage. The metric is **exact match** (EM): the answer counts only if it matches the gold answer exactly after simple normalization."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Exact-match accuracy for end-to-end QA",
+            "subtitle": "In %, from paper Table 4",
+            "columns": [
+              "Method",
+              "NQ",
+              "TriviaQA",
+              "WQ",
+              "TREC",
+              "SQuAD"
+            ],
+            "rows": [
+              [
+                "ORQA",
+                "33.3",
+                "45.0",
+                "36.4",
+                "30.1",
+                "20.2"
+              ],
+              [
+                "REALM (Wiki)",
+                "39.2",
+                "—",
+                "40.2",
+                "46.8",
+                "—"
+              ],
+              [
+                "REALM (News)",
+                "40.4",
+                "—",
+                "40.7",
+                "42.9",
+                "—"
+              ],
+              [
+                "PathRetriever",
+                "32.6",
+                "—",
+                "—",
+                "—",
+                "56.5"
+              ],
+              [
+                "BM25 + reader",
+                "32.6",
+                "52.4",
+                "29.9",
+                "24.9",
+                "38.1"
+              ],
+              [
+                "DPR + reader (Single)",
+                "41.5",
+                "56.8",
+                "34.6",
+                "25.9",
+                "29.8"
+              ],
+              [
+                "DPR + reader (Multi)",
+                "41.5",
+                "56.8",
+                "42.4",
+                "49.4",
+                "24.1"
+              ],
+              [
+                "BM25 + DPR (Multi)",
+                "38.8",
+                "57.9",
+                "41.1",
+                "50.6",
+                "35.8"
+              ]
+            ],
+            "highlight": {
+              "row": 6
+            }
+          }
+        },
+        {
+          "list": [
+            "**Better retrieval leads to better answers**: except on SQuAD, answers found from DPR-retrieved passages are more accurate than those from BM25. On Natural Questions, DPR beats ORQA by more than 8 points (41.5% vs. 33.3%).",
+            "**A simple pipeline is enough**: ORQA and the contemporary REALM both use extra pretraining and expensive end-to-end joint training. DPR simply trains the retriever separately, then the reader separately, and beats them on NQ and TriviaQA. The authors suggest that extra pretraining helps mainly when target data is scarce.",
+            "**Small datasets benefit from multi-dataset training**: WQ and TREC have only a few thousand examples, and training on several datasets together improves them substantially."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Speed and cost",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Fast retrieval, slow indexing",
+            "subtitle": "From paper Section 5.4",
+            "columns": [
+              "",
+              "DPR (FAISS)",
+              "BM25 (Lucene)"
+            ],
+            "rows": [
+              [
+                "Questions per second",
+                "995.0 (returning top 100 passages per question)",
+                "23.7 (per CPU thread)"
+              ],
+              [
+                "Encoding all passages",
+                "8 GPUs, about 8.8 hours",
+                "—"
+              ],
+              [
+                "Indexing",
+                "One server, about 8.5 hours",
+                "About 30 minutes"
+              ]
+            ],
+            "note": "Note the two speed figures aren't directly comparable: the DPR number is throughput for a whole server, while the BM25 number is per CPU thread, so you can't simply divide them."
+          },
+          "plain": {
+            "title": "Plot every page's coordinates first",
+            "text": "Dense retrieval is like marking the coordinates of 20 million pages on one large map ahead of time — it takes a full day. But once that's done, each question is answered by finding the nearest point on the map, which is nearly instant. Keyword retrieval builds an index quickly, but at query time it has to compare keywords one by one."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Rare proper nouns**: BM25 is very sensitive to highly specific keywords, while DPR is good at capturing synonymy and semantic relations but may not represent rarely occurring key phrases well. The \"Thoros of Myr\" example in the paper's appendix is a case where BM25 gets it right and DPR gets it wrong.",
+            "**Underperforms BM25 on SQuAD**: on data where question and passage wording overlaps heavily, keyword matching still has the edge.",
+            "**Index building is expensive**: encoding 20 million passages and building the FAISS index each take several hours, and the corpus must be re-encoded when it changes.",
+            "**Requires labeled question-passage pairs**: although 1,000 examples are enough to beat BM25, some supervised data is still needed."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Retrieval-augmented generation**: a few months later, Patrick Lewis et al. (including authors of this paper) combined DPR with the generative model BART to propose RAG (the next article in Track Four). The paper itself also notes that concurrent work already combined DPR with generative models such as BART and T5.",
+            "**Harder negatives**: follow-up work mentioned in the paper (ANCE) uses the retriever trained in the previous round to find new hard negatives, improving results further. This kind of \"hard negative mining\" later became standard for training retrieval models.",
+            "**Generalization problems**: the 2021 BEIR benchmark tested retrievers across a dozen or more domains and found that dense retrievers like DPR, trained on specific data, often underperform BM25 when moved to new domains. This motivated later general-purpose embedding models trained on larger, more diverse data.",
+            "**Hybrid retrieval became the norm**: today's retrieval-augmented systems often combine BM25 and dense retrieval, just as the paper's BM25 + DPR experiments show: each has strengths."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The \"9% to 19%\" claim omits SQuAD**: the abstract says DPR's top-20 accuracy beats BM25 by 9 to 19 percentage points on \"many\" open-domain QA datasets, but on one of the five datasets (SQuAD) DPR is worse (63.2 vs. 68.8). The body of the paper mentions this; the abstract does not.",
+            "**The introduction's 65.2% vs. 42.9% cannot be traced to a source**: the introduction says DPR's top-5 accuracy is 65.2% and BM25's is 42.9%, but these numbers appear in none of the paper's tables. The best top-5 accuracy in Table 3 is 65.8, and Appendix Table 5 has 66.8; neither gives a BM25 top-5 result.",
+            "**\"1% to 12% higher\"**: Section 6.2 says the DPR system beats the previous best on four of five datasets by 1% to 12%. But checking Table 4, the margins on those four datasets are about 1.1 (NQ), 1.9 (TriviaQA), 1.7 (WQ), and 3.8 (TREC) points — at most under 4 points.",
+            "**Is joint training \"worse\" or \"the same\"?** Section 6.2 says jointly training the retriever and reader yields 39.8 EM, implying the separately trained pipeline is better; Appendix D says joint training \"achieves the same 39.8 EM as regular reader training.\"",
+            "**Speed figures aren't directly comparable**: DPR's 995 questions per second is for a whole server, while BM25's 23.7 questions per second is per CPU thread.",
+            "**A few typos**: \"middle bock\" (block), \"individial\" (individual), and the column header in Appendix Table 7 \"Passage received by BM25\" (should be \"retrieved\")."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What is the biggest structural difference between DPR and Sentence-BERT?",
+            "options": [
+              "DPR doesn't use BERT.",
+              "DPR uses two BERT models with no shared parameters to encode questions and passages separately.",
+              "DPR must feed the question and passage in together.",
+              "DPR doesn't need training."
+            ],
+            "answer": 1,
+            "why": "Sentence-BERT is a siamese structure: both sentences share one BERT. DPR's questions and passages phrase things differently, so each gets its own encoder."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does “in-batch negatives” mean?",
+            "options": [
+              "Randomly sampling negatives from the whole corpus.",
+              "Treating the positive passages of other questions in the same batch as negatives for the current question.",
+              "Using only BM25 to find negatives.",
+              "Using no negatives."
+            ],
+            "answer": 1,
+            "why": "A single matrix multiplication yields B² question-passage pairs with almost no extra computation."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does DPR underperform BM25 on SQuAD?",
+            "options": [
+              "SQuAD is too large.",
+              "SQuAD questions were written with the passage in view, so wording overlaps heavily — which favors keyword matching. It is also drawn from only about 500 articles, so the distribution is heavily skewed.",
+              "SQuAD has no answers.",
+              "DPR was not tested on SQuAD."
+            ],
+            "answer": 1,
+            "why": "This also shows keyword matching is not obsolete."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What happens if you add one hard BM25 negative per question on top of in-batch training?",
+            "options": [
+              "No change.",
+              "Top-5 accuracy jumps from 55.8 to 65.8, a big improvement.",
+              "It gets worse.",
+              "It only helps on SQuAD."
+            ],
+            "answer": 1,
+            "why": "Hard negatives teach the model to distinguish passages that share wording with the question but do not contain the answer; adding two did not help."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why is open-domain QA split into retrieval and reading stages?",
+            "What are the strengths and weaknesses of sparse and dense retrieval?",
+            "Why does the similarity function have to be “decomposable”?",
+            "What are the three kinds of negatives, and which combination works best?",
+            "What do top-k accuracy and exact match each measure?",
+            "Why is DPR simpler than ORQA yet better?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Dense Passage Retrieval for Open-Domain Question Answering (arXiv v3)",
+      "publisher": "arXiv",
+      "date": "2020-09-30",
+      "url": "https://arxiv.org/abs/2004.04906"
+    },
+    "note": "This article is based on arXiv v3 (September 2020). Tables marked “Illustrative” use numbers set by this site; other table numbers come from the paper, and differences are calculated by this site. Follow-up work such as ANCE, BEIR, and RAG comes from other public sources and is not part of the original paper."
+  },
+  "claims": [
+    {
+      "text": "9% to 19%",
+      "value": "9%-19%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "BM25 system greatly by 9%-19% absolute in",
+      "as_written": "9 to 19 percentage points"
+    },
+    {
+      "text": "65.2% vs. 42.9%",
+      "value": "65.2%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "(65.2% vs. 42.9% in Top-5 accuracy)",
+      "as_written": "65.2%"
+    },
+    {
+      "text": "42.9%",
+      "value": "42.9%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "(65.2% vs. 42.9% in Top-5 accuracy)",
+      "as_written": "42.9%"
+    },
+    {
+      "text": "41.5% vs. 33.3%",
+      "value": "41.5%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "(41.5% vs. 33.3%) in the open Natural Questions",
+      "as_written": "41.5%"
+    },
+    {
+      "text": "33.3%",
+      "value": "33.3%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "(41.5% vs. 33.3%)",
+      "as_written": "33.3%"
+    },
+    {
+      "text": "78.4% vs. 59.1%",
+      "value": "78.4%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "(e.g., 78.4% vs. 59.1% for top-20 accuracy",
+      "as_written": "78.4%"
+    },
+    {
+      "text": "59.1%",
+      "value": "59.1%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "78.4% vs. 59.1%",
+      "as_written": "59.1%"
+    },
+    {
+      "text": "1% to 12%",
+      "value": "1% to 12%",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "with 1% to 12% absolute differences in exact match",
+      "as_written": "1% to 12%"
+    },
+    {
+      "text": "about 21 million passages",
+      "value": "21,015,324",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "which results in 21,015,324 passages in the end",
+      "as_written": "21 million"
+    },
+    {
+      "text": "1,000 training examples",
+      "value": "1,000",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "dense passage retriever trained using only 1,000 examples already outperforms BM25",
+      "as_written": "1,000"
+    },
+    {
+      "text": "995.0 questions per second",
+      "value": "995.0",
+      "source_url": "https://arxiv.org/abs/2004.04906",
+      "quote": "processing 995.0 questions per second",
+      "as_written": "995"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "d0b08be9148f7d5c"
+}
