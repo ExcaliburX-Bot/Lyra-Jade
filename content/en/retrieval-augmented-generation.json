@@ -1,0 +1,784 @@
+{
+  "slug": "retrieval-augmented-generation",
+  "category": "paper",
+  "publisher": "Facebook AI Research · UCL · NYU",
+  "date": "2020-05-22",
+  "title": "A close read of RAG: look it up first, then answer—swap the index to update knowledge",
+  "summary": "RAG connects a DPR retriever to a BART generator and fine-tunes them together: it finds material in 21 million Wikipedia passages, then generates an answer. We work through the scoring gap between RAG-Sequence and RAG-Token by hand, and flag several places where the paper's trainable parameter count, vector dimensions, and human-evaluation percentages are miscalculated or don't add up.",
+  "ai_summary": "“Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks” (Lewis et al., Facebook AI Research et al., 2020) introduced RAG: DPR retrieves the top-K passages from about 21 million Wikipedia passages, those passages are treated as latent variables combined with a BART generator, and the query encoder and generator are fine-tuned end to end. Its two formulations, RAG-Sequence and RAG-Token, weight documents either over the whole sequence or per token. RAG set records on NQ, WQ, and CT open-domain QA, generated more specific and factual language, nearly matched retrieval-supervised systems on FEVER, and could update knowledge by replacing the document index. It also introduced failure modes such as retrieval collapse.",
+  "brief": [
+    "Problem: A pretrained model's knowledge is locked inside its parameters—hard to update, hard to trace, and prone to fabrication. Can a generative model get a retrievable external memory?",
+    "Method: DPR retrieves Wikipedia passages and BART generates from the concatenated input; documents are treated as latent variables and marginalized; the query encoder and BART are fine-tuned end to end; the paper proposes per-sequence and per-token formulations.",
+    "Results: records on three open-domain QA tasks, beating closed-book T5-11B; more specific and factual generation; knowledge updates from swapping the index.",
+    "Limitations: retrieval can collapse, and the knowledge source carries bias. The paper also has miscalculated or inconsistent parameter counts, vector dimensions, and human-evaluation percentages."
+  ],
+  "paper": {
+    "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+    "authors": "Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, Sebastian Riedel, Douwe Kiela",
+    "org": "Facebook AI Research, University College London, New York University",
+    "venue": "NeurIPS 2020",
+    "year": 2020,
+    "arxiv": "2005.11401",
+    "url": "https://arxiv.org/abs/2005.11401"
+  },
+  "cover": {
+    "headline": "A close read of RAG",
+    "highlight": "Look it up first, then answer.",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Retrieval: DPR"
+        },
+        {
+          "label": "Document weighting",
+          "tone": "hi"
+        },
+        {
+          "label": "Generation: BART"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The short version: what this paper actually did",
+      "blocks": [
+        {
+          "p": "In May 2020, Patrick Lewis, Ethan Perez, Aleksandra Piktus, Fabio Petroni, Vladimir Karpukhin, Naman Goyal, Heinrich Küttler, Mike Lewis, Wen-tau Yih, Tim Rocktäschel, Sebastian Riedel, and Douwe Kiela—from Facebook AI Research, University College London, and New York University—published this paper, which appeared at NeurIPS 2020. Today nearly every system that connects a large model to a knowledge base is called RAG, and the name comes from this paper."
+        },
+        {
+          "p": "The paper tackles several old problems with large pretrained models: knowledge is packed into parameters, so it **cannot easily be updated or revised**; it is **not clear** where an answer comes from; and the model can **fabricate with complete confidence**—the paper uses the word “hallucination.” The authors combine two kinds of memory: **parametric memory** stored in the model parameters, plus a retrievable external document store called **non-parametric memory**.",
+          "plain": {
+            "title": "Closed-book vs. open-book exams",
+            "text": "A closed-book exam relies only on what is in your head: if you misremember, you won't know; if the question goes beyond what you studied, you can only make things up. An open-book exam lets you check the book, the answer has a source, and when the book changes, so does your knowledge. RAG gives the model an open-book exam: it first consults the book (retrieval), then writes the answer using that context (generation).",
+            "pic": "rag-openbook"
+          }
+        },
+        {
+          "p": "Concretely, RAG has two parts. The **retriever** uses the DPR model from the previous article to find the most relevant passages among about 21 million Wikipedia chunks. The **generator** is a pretrained BART that concatenates the question with the retrieved passages and **generates** an answer. Both parts are fine-tuned together, and the model never has to be told which document it should have retrieved."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "Connect a pretrained retriever (DPR) to a pretrained generator (BART), treat the retrieved documents as latent variables, weight and sum over them, and fine-tune the pair jointly. The result beats purely parametric large models such as T5-11B on open-domain QA, as well as specialized retrieve-and-extract systems; it generates language that is more specific, more factual, and more diverse; and replacing the document index alone updates the model's knowledge—no retraining required."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts you'll need",
+            "list": [
+              "**Retriever**: quickly finds a few passages relevant to the question from a large corpus. RAG uses DPR: questions and documents are each encoded into vectors, and the closest are found by inner product (see the DPR close read).",
+              "**Seq2seq generative model**: an encoder-decoder model that takes one piece of text and outputs another, such as BART or T5.",
+              "**Marginalize**: when you're not sure which document is the right one, weight the result under each document by how credible it is and sum them."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Method: retriever + generator",
+      "blocks": [
+        {
+          "p": "RAG splits the model's knowledge into two parts:",
+          "plain": {
+            "title": "What's in your head vs. what's in a notebook",
+            "text": "When a person answers a question, part of it comes from memory in their head—the parametric memory, BART's 400 million parameters—and part comes from consulting a notebook: the non-parametric memory, 21 million Wikipedia passages. What's in the head is hard to change and requires relearning. A notebook can have pages torn out or added at any time.",
+            "pic": "rag-memory"
+          }
+        },
+        {
+          "list": [
+            "**Parametric memory**: the generator, BART-large, a pretrained seq2seq transformer with about 400 million parameters. The input x and the retrieved document z are simply concatenated and fed into BART.",
+            "**Non-parametric memory**: the December 2018 English Wikipedia dump, split into non-overlapping 100-word passages—about 21 million in total—encoded by DPR's document encoder and indexed with FAISS.",
+            "**Retriever**: DPR's query encoder maps the input to a vector, finds the top-K documents by inner product, and applies softmax to those inner products to get the probability p_{η}(z | x) that a document is relevant."
+          ]
+        },
+        {
+          "p": "**Training**: there are only input-output pairs—say, questions and answers—with no annotation for which document should be retrieved. The authors treat the retrieved document as a **latent variable** and directly minimize the negative log-likelihood of the target answer; gradients flow to both the generator and the **query encoder**. The document encoder and index stay fixed. Training the document encoder too would mean repeatedly re-encoding and rebuilding an index over 21 million passages, which is too expensive—and the authors found it wasn't needed for strong performance.",
+          "plain": {
+            "title": "Don't change the library catalog; train only the person finding the books",
+            "text": "Imagine a library with twenty million books, all shelved according to one cataloging system. If every change to the rules meant reshelving every book, it would be an enormous job. RAG instead leaves the shelves and catalog alone: it trains the person looking for books—the query encoder—to describe what they need more precisely, and trains the person writing the answer—BART—to make better use of the books that come back."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Two RAG variants: one document for the sequence, or one per token",
+      "blocks": [
+        {
+          "p": "After retrieving K documents, how do you combine them to generate an answer? The paper proposes two ways:"
+        },
+        {
+          "formula": {
+            "expr": "p_{RAG-Sequence}(y | x) ≈ Σ_{z} p_{η}(z | x) · Π_{i} p_{θ}(y_{i} | x, z, y_{1:i−1})",
+            "parts": [
+              {
+                "sym": "Σ_{z}",
+                "desc": "Sum over the top-K retrieved documents"
+              },
+              {
+                "sym": "p_{η}(z | x)",
+                "desc": "Retriever's probability that document z is relevant"
+              },
+              {
+                "sym": "Π_{i} p_{θ}(…)",
+                "desc": "Generator's token-by-token probability of the answer y given document z"
+              }
+            ],
+            "note": "**RAG-Sequence**: assumes the entire answer comes from a single document. For each document, compute the probability of the whole answer conditioned on that document; then weight those probabilities by document relevance and sum."
+          }
+        },
+        {
+          "formula": {
+            "expr": "p_{RAG-Token}(y | x) ≈ Π_{i} Σ_{z} p_{η}(z | x) · p_{θ}(y_{i} | x, z, y_{1:i−1})",
+            "parts": [
+              {
+                "sym": "Π_{i}",
+                "desc": "For each token of the answer"
+              },
+              {
+                "sym": "Σ_{z}",
+                "desc": "First, for each token, sum over all documents weighted by relevance"
+              }
+            ],
+            "note": "**RAG-Token**: reweights across all documents for every token generated, so an answer can stitch together material from several documents. For classification tasks—where the answer is a single token—the two variants are equivalent."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math by hand: how the two variants score the same answer",
+            "subtitle": "Illustrative: 2 documents retrieved, answer has 2 tokens; document 1 is strong on token 2, document 2 is strong on token 1 (numbers are ours).",
+            "columns": [
+              "",
+              "Document 1",
+              "Document 2",
+              "RAG-Sequence",
+              "RAG-Token"
+            ],
+            "rows": [
+              [
+                "Retriever relevance p(z | x)",
+                "0.7",
+                "0.3",
+                "",
+                ""
+              ],
+              [
+                "Probability of generating token 1",
+                "0.2",
+                "0.9",
+                "",
+                "0.7 × 0.2 + 0.3 × 0.9 = 0.41"
+              ],
+              [
+                "Probability of generating token 2",
+                "0.9",
+                "0.2",
+                "",
+                "0.7 × 0.9 + 0.3 × 0.2 = 0.69"
+              ],
+              [
+                "Whole answer",
+                "0.2 × 0.9 = 0.18",
+                "0.9 × 0.2 = 0.18",
+                "0.7 × 0.18 + 0.3 × 0.18 = 0.18",
+                "0.41 × 0.69 ≈ 0.283"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "When the answer's information is spread across two documents, RAG-Token can borrow from the best document for each token and assign a higher probability. RAG-Sequence requires the entire answer to come from one document, so each document explains only half."
+          },
+          "plain": {
+            "title": "One book for the whole essay, or a different book every sentence?",
+            "text": "Writing a book report, RAG-Sequence is like saying the whole report may draw on only one book, and then choosing whichever book would produce the best report. RAG-Token is like saying you may switch books with every sentence: one sentence can come from this book, and the next from another.",
+            "pic": "rag-seqtok"
+          }
+        },
+        {
+          "p": "**Decoding**: RAG-Token can compute the next-token probability at every step, so it works with ordinary beam search. RAG-Sequence cannot. Instead, it runs beam search for each document, then computes missing probabilities for every candidate answer under every document and sums them—the paper calls this “thorough decoding.” To save time, candidates that did not appear in a document's beam search can be treated as having zero probability (“fast decoding”)."
+        }
+      ]
+    },
+    {
+      "h": "Experimental tasks",
+      "blocks": [
+        {
+          "list": [
+            "**Open-domain QA**: Natural Questions, TriviaQA, WebQuestions, CuratedTrec. It is compared with two families: “closed-book” methods that generate answers purely from parameters (T5), and “open-book” methods that retrieve and then **extract** an answer span from a document (REALM, DPR).",
+            "**Abstractive QA**: MS-MARCO, where the task is to generate a full sentence as the answer. The authors use only the questions and answers, not the dataset's reference passages, so some questions—such as “What is the weather in Volcano, CA?”—cannot be answered correctly without those passages.",
+            "**Jeopardy question generation**: Jeopardy asks the model to take an answer and produce the corresponding question—for example, “The World Cup” is the answer to “In 1986 Mexico became the first country to host this international sports competition twice.” This demands precise factual statements.",
+            "**Fact verification**: FEVER, where a claim must be classified as supported by Wikipedia, refuted, or not enough information. Unlike most approaches, RAG does not use supervision telling it which evidence sentences are correct."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Result one: open-domain QA",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Exact-match rates on open-domain QA",
+            "subtitle": "In %, from paper Table 1. For TriviaQA, the left side of the slash is the standard open-domain test set; the right side is the Wiki test set used for T5.",
+            "columns": [
+              "Method",
+              "NQ",
+              "TriviaQA",
+              "WQ",
+              "CT"
+            ],
+            "rows": [
+              [
+                "T5-11B (closed-book)",
+                "34.5",
+                "— / 50.1",
+                "37.4",
+                "—"
+              ],
+              [
+                "T5-11B + SSM (closed-book)",
+                "36.6",
+                "— / 60.5",
+                "44.7",
+                "—"
+              ],
+              [
+                "REALM (open-book, extractive)",
+                "40.4",
+                "—",
+                "40.7",
+                "46.8"
+              ],
+              [
+                "DPR (open-book, extractive)",
+                "41.5",
+                "57.9 / —",
+                "41.1",
+                "50.6"
+              ],
+              [
+                "RAG-Token",
+                "44.1",
+                "55.2 / 66.1",
+                "45.5",
+                "50.0"
+              ],
+              [
+                "RAG-Sequence",
+                "44.5",
+                "56.8 / 68.0",
+                "45.2",
+                "52.2"
+              ]
+            ],
+            "highlight": {
+              "row": 5
+            },
+            "note": "RAG sets records on NQ, WQ, and CT. On TriviaQA's standard test set it trails DPR; it leads only on the Wiki test set used for T5."
+          }
+        },
+        {
+          "list": [
+            "**No specialized pretraining needed**: REALM and T5 + SSM require expensive “salient span masking” pretraining; RAG does not. The paper does caution that RAG's retriever is initialized from DPR, and DPR was trained with retrieval supervision on NQ and TriviaQA.",
+            "**No re-ranker or extractive reader**: the DPR QA system additionally uses a BERT cross-encoder to re-rank documents and then extracts the answer from a passage. RAG needs neither.",
+            "**Generation is more flexible than extraction**: extractive methods can only copy an answer verbatim from a document. RAG can generate answers from documents that contain clues but not the answer text itself. On NQ, even when the correct answer appears in none of the retrieved documents, RAG still answers 11.8% correctly; extractive models can only score 0% in that setting.",
+            "**Parameter efficiency**: the appendix notes that T5-large, with 770 million parameters—the closest to RAG in size—scores only 28.9 on NQ, far below RAG-Sequence's 44.5."
+          ],
+          "plain": {
+            "title": "Copying a sentence vs. inferring from clues",
+            "text": "An extractive model is like a student who can only underline in the book: the answer has to be printed there word for word. Generative RAG is like a student who synthesizes clues: if the book says “he was born in Honolulu” and the question asks which state he was born in, it can answer “Hawaii,” even though that word never appears on the page."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Result two: generation and fact checking",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Generation and classification tasks",
+            "subtitle": "From paper Table 2. B-1 = BLEU-1, QB-1 = Q-BLEU-1, R-L = ROUGE-L. Starred “best” results use reference passages or evidence.",
+            "columns": [
+              "Method",
+              "Jeopardy B-1",
+              "Jeopardy QB-1",
+              "MS-MARCO R-L",
+              "MS-MARCO B-1",
+              "FEVER 3-way",
+              "FEVER 2-way"
+            ],
+            "rows": [
+              [
+                "Previous best",
+                "—",
+                "—",
+                "49.8*",
+                "49.9*",
+                "76.8",
+                "92.2*"
+              ],
+              [
+                "BART",
+                "15.1",
+                "19.7",
+                "38.2",
+                "41.6",
+                "64.0",
+                "81.1"
+              ],
+              [
+                "RAG-Token",
+                "17.3",
+                "22.2",
+                "40.1",
+                "41.5",
+                "72.5",
+                "89.5"
+              ],
+              [
+                "RAG-Sequence",
+                "14.7",
+                "21.4",
+                "40.8",
+                "44.2",
+                "72.5",
+                "89.5"
+              ]
+            ]
+          }
+        },
+        {
+          "list": [
+            "**MS-MARCO**: RAG-Sequence scores 2.6 points above BART on both BLEU-1 and ROUGE-L. It approaches the previous best, even though the previous best could see reference passages that contain the answer.",
+            "**Jeopardy question generation**: RAG-Token does best. Both RAG variants beat BART on Q-BLEU-1, though RAG-Sequence's BLEU-1 is slightly lower than BART's.",
+            "**FEVER**: on 3-way classification it is only 4.3% below the previous best complex pipeline systems, which used retrieval supervision. On 2-way classification it is only 2.7% below RoBERTa with access to the correct evidence sentence. The top retrieved document comes from an annotated evidence article 71% of the time, and the top 10 contain an evidence article 90% of the time."
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Human evaluation: who writes better Jeopardy questions",
+            "subtitle": "452 pairs of BART and RAG-Token outputs, from paper Table 4. The final row is our calculated total.",
+            "columns": [
+              "",
+              "Factuality",
+              "Specificity"
+            ],
+            "rows": [
+              [
+                "BART better",
+                "7.1%",
+                "16.8%"
+              ],
+              [
+                "RAG better",
+                "42.7%",
+                "37.4%"
+              ],
+              [
+                "Both good",
+                "11.7%",
+                "11.8%"
+              ],
+              [
+                "Neither good",
+                "17.7%",
+                "6.9%"
+              ],
+              [
+                "No majority",
+                "20.8%",
+                "20.1%"
+              ],
+              [
+                "Total",
+                "100.0%",
+                "93.0%"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "The specificity column sums to less than 100%; the paper does not explain where the rest went."
+          },
+          "plain": {
+            "title": "A nudge brings the memory back",
+            "text": "The paper analyzes an example: give RAG-Token “Hemingway” and ask it to generate a question. When generating the first word of the title The Sun Also Rises, it relies mainly on the document that mentions the book. Once that first word is written, however, the dependence on documents flattens quickly; BART can finish the rest from its own parameters. It is like someone prompting you with “The sun...” and you immediately remember “Also Rises.” Retrieval supplies the prompt; knowledge already in the parameters finishes the sentence.",
+            "pic": "rag-hint"
+          }
+        },
+        {
+          "p": "The paper's qualitative examples are telling. Asked to define “middle ear,” BART says it is “the part of the ear located between the middle ear and the nose”—a contradiction—while RAG says the middle ear includes the tympanic cavity and the three ossicles. Generating a question for The Divine Comedy, BART writes that it is divided into “Hell, Purgatory, and Purgatory”; RAG-Sequence correctly writes Hell, Purgatory, and Paradise. On generation diversity, RAG also produces a markedly higher share of distinct trigrams than BART."
+        }
+      ]
+    },
+    {
+      "h": "Does retrieval actually help? Ablations",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Three retriever settings",
+            "subtitle": "Development set, from paper Table 6. “Frozen” means the query encoder is not updated during training; “BM25” swaps in keyword retrieval.",
+            "columns": [
+              "Setting",
+              "NQ",
+              "TQA",
+              "WQ",
+              "CT",
+              "FEVER 3-way"
+            ],
+            "rows": [
+              [
+                "RAG-Sequence + BM25",
+                "31.8",
+                "44.1",
+                "36.6",
+                "33.8",
+                "75.1"
+              ],
+              [
+                "RAG-Sequence + frozen retriever",
+                "41.2",
+                "52.1",
+                "41.8",
+                "52.6",
+                "72.9"
+              ],
+              [
+                "RAG-Sequence (retriever trained jointly)",
+                "44.0",
+                "55.8",
+                "44.9",
+                "53.4",
+                "74.5"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            }
+          }
+        },
+        {
+          "list": [
+            "**Training the retriever together helps**: compared with a frozen retriever, nearly every task improves.",
+            "**BM25 actually wins on FEVER**: FEVER claims tend to center on a specific entity, which suits keyword matching. On the other tasks, differentiable dense retrieval is better, especially on QA.",
+            "**How many passages to retrieve**: during training, using 5 or 10 makes little difference. At test time, retrieving more passages keeps improving RAG-Sequence on NQ; RAG-Token peaks around 10."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Swap the index, update the knowledge",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Hot-swapping the index: asking who a country's current leader is",
+            "subtitle": "82 world leaders who changed between 2016 and 2018, from paper Section 4.5",
+            "columns": [
+              "",
+              "Using 2016 Wikipedia index",
+              "Using 2018 Wikipedia index"
+            ],
+            "rows": [
+              [
+                "Asking about 2016 leaders",
+                "70%",
+                "12%"
+              ],
+              [
+                "Asking about 2018 leaders",
+                "4%",
+                "68%"
+              ]
+            ],
+            "highlight": {
+              "col": 2
+            },
+            "note": "Not a single model parameter changed—only the document index."
+          },
+          "plain": {
+            "title": "Swapping in a new encyclopedia",
+            "text": "Imagine someone whose internal knowledge stops in 2016 but who checks the encyclopedia on hand. Swap the old edition for a 2018 one, and their answer to “who is the current leader?” changes—no need to go back to school. A purely parametric model has no such ability; updating its knowledge requires retraining.",
+            "pic": "rag-swap"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Costs and limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Hardware**: training ran on eight 32GB V100s, but both training and inference can also run on a single GPU. The 21 million document vectors sit in CPU memory at roughly 100 GB; FAISS compression brings that down to 36 GB.",
+            "**Retrieval collapse**: in early experiments on tasks such as story generation, the retriever learns to retrieve the same few documents regardless of input, and the generator learns to ignore them—RAG degenerates into plain BART. The authors suspect these tasks demand factual knowledge less explicitly, or that long targets give the retriever too weak a gradient signal.",
+            "**The knowledge source itself is biased**: Wikipedia—or any external knowledge source—cannot be perfectly accurate or free of bias.",
+            "**Abuse risk**: like other language models, it could be used to generate false or misleading content, impersonate people, or mass-produce spam and phishing content."
+          ]
+        },
+        {
+          "p": "The paper also tried giving RAG an “empty document” so the model could “reference nothing” when retrieval finds nothing useful, but this didn't help. On MS-MARCO, for questions that barely need retrieval, the model would consistently retrieve the same documents—effectively learning on its own that “this one doesn't require cracking the book.”",
+          "plain": {
+            "title": "The student who realizes they can write it without the book",
+            "text": "If an assignment can be done from memory, the student flips through the book a few times, finds it doesn't help, and from then on opens the same page just to go through the motions while writing entirely from their own knowledge. That is retrieval collapse: the retriever stops searching in earnest, and the generator stops reading."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**RAG became a generic term**: today “RAG” broadly refers to any system that retrieves first and then hands the results to a model for generation. It is nearly the standard way enterprises connect large models to private knowledge bases.",
+            "**The practice has changed**: in the paper, the retriever and generator are fine-tuned together. In the large language model era that followed, the more common approach is no training at all—just put the retrieved documents into the prompt and let the model use them in context. Retrievers are often replaced by general-purpose embedding models, with BM25 hybrid retrieval and cross-encoder reranking layered on top.",
+            "**Parallel and later lines of work**: the contemporaneous Fusion-in-Decoder used T5 to read more documents at once; later work such as DeepMind's RETRO and Meta's Atlas moved retrieval into the pretraining stage.",
+            "**The paper's questions remain open**: how parametric knowledge and retrieved knowledge should interact, when a model should trust retrieval results, and what to do when retrieval comes up empty are all still active research directions."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth flagging",
+      "blocks": [
+        {
+          "list": [
+            "**“Three” or “four” new records?** The abstract says RAG sets records on three open-domain QA tasks, but Section 4.1 says it sets a new state of the art “on all four open-domain QA tasks” (with TriviaQA only on the T5 test split). On the standard TriviaQA test set, RAG's 56.8 sits below DPR's 57.9.",
+            "**Is “both factual” 17% or 11.7%?** Section 4.3 says evaluators considered BART and RAG “both factual” 17% of the time. In Table 4, the “Both good” row reads 11.7%; 17.7% is the “Neither good” row.",
+            "**Human-evaluation percentages that don't add up**: in Table 4, the five specificity percentages sum to only 93%, while the factuality column sums to exactly 100%.",
+            "**The trainable parameter count is overcounted**: Appendix G says the two BERT-base encoders each have 110M parameters (though the document encoder isn't trained), and that adding BART's 406M gives “626M trainable parameters” in total. Since the document encoder isn't trained, the trainable total should be 110M + 406M = 516M; 626M is the total only if you include the untrained document encoder. Section 2.3 also calls BART-large a 400M-parameter model.",
+            "**The vector dimension is wrong**: Appendix G says the index consists of 21M “728-dimensional” vectors, totaling 15.3B values. DPR's BERT-base output is 768-dimensional; 15.3B is exactly what you get with 728 dimensions, while 768 dimensions gives about 16.1B.",
+            "**CuratedTrec counts**: in Appendix Table 7, CuratedTrec's training and test sets are both 635 examples, which conflicts with the DPR paper's 1,353 training and 694 test examples—it looks like a data-entry error.",
+            "**A few typos**: quuestion (question), compehension (comprehension)."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you actually get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "In RAG, what is the “non-parametric memory”?",
+            "options": [
+              "BART's parameters",
+              "About 21 million Wikipedia passages encoded by DPR and indexed with FAISS",
+              "The training data",
+              "The retriever's parameters"
+            ],
+            "answer": 1,
+            "why": "It isn't a trainable parameter; it can be swapped directly to update knowledge."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What is the difference between RAG-Sequence and RAG-Token?",
+            "options": [
+              "One uses BERT, the other uses BART",
+              "RAG-Sequence assumes the entire answer comes from a single document; RAG-Token can reweight across different documents for every token it generates",
+              "RAG-Token does not use retrieval",
+              "The two are exactly the same"
+            ],
+            "answer": 1,
+            "why": "RAG-Token has the edge when the answer's information is spread across multiple documents—Jeopardy question generation, for example."
+          }
+        },
+        {
+          "quiz": {
+            "q": "During training, which parts of RAG are updated?",
+            "options": [
+              "Only BART",
+              "The query encoder and BART; the document encoder and index stay fixed",
+              "All three parts",
+              "Only the document encoder"
+            ],
+            "answer": 1,
+            "why": "Updating the document encoder would mean rebuilding the index over 21 million passages again and again, which is too expensive."
+          }
+        },
+        {
+          "quiz": {
+            "q": "If you swap the 2016 Wikipedia index for the 2018 one, how does RAG's accuracy on 2018 leader questions change?",
+            "options": [
+              "It stays the same",
+              "It rises from 4% to 68%",
+              "It falls from 70% to 12%",
+              "It only changes after retraining"
+            ],
+            "answer": 1,
+            "why": "The model's parameters were untouched; only the index was swapped, and the knowledge updated."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer the following questions:"
+        },
+        {
+          "list": [
+            "What are the strengths and weaknesses of parametric vs. non-parametric memory?",
+            "Why are retrieved documents treated as latent variables? Does training require labels saying which document should have been retrieved?",
+            "What advantage does generating answers have over extracting them?",
+            "Why does BM25 retrieval actually do best on FEVER?",
+            "What is retrieval collapse?",
+            "How do today's RAG systems differ from the one described in the paper?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks (arXiv v4)",
+      "publisher": "arXiv",
+      "date": "2021-04-12",
+      "url": "https://arxiv.org/abs/2005.11401"
+    },
+    "note": "This article is based on arXiv v4 (April 2021). Tables marked “Illustrative” use numbers we set; the other tables' numbers come from the paper, and totals and parameter conversions are our own calculations. Fusion-in-Decoder, RETRO, Atlas, and the practices of today's RAG systems come from other public sources and are not covered here."
+  },
+  "claims": [
+    {
+      "text": "About 21 million passages",
+      "value": "21M documents",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "to make a total of 21M documents",
+      "as_written": "21 million"
+    },
+    {
+      "text": "400 million parameters",
+      "value": "400M",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "a pre-trained seq2seq transformer [58] with 400M parameters",
+      "as_written": "400 million"
+    },
+    {
+      "text": "11.8%",
+      "value": "11.8%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "achieving 11.8% accuracy in such",
+      "as_written": "11.8%"
+    },
+    {
+      "text": "0%",
+      "value": "0%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "where an extractive model would score 0%",
+      "as_written": "0%"
+    },
+    {
+      "text": "7.1%",
+      "value": "7.1%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "BART was more factual than RAG in only 7.1% of cases",
+      "as_written": "7.1%"
+    },
+    {
+      "text": "42.7%",
+      "value": "42.7%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "while RAG was more factual in 42.7% of cases",
+      "as_written": "42.7%"
+    },
+    {
+      "text": "17%",
+      "value": "17%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "BART were factual in a further 17% of cases",
+      "as_written": "17%"
+    },
+    {
+      "text": "4.3%",
+      "value": "4.3%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "RAG scores are within 4.3% of",
+      "as_written": "4.3%"
+    },
+    {
+      "text": "2.7%",
+      "value": "2.7%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "RAG achieves an accuracy within 2.7% of this model",
+      "as_written": "2.7%"
+    },
+    {
+      "text": "71%",
+      "value": "71%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "the top retrieved document is from a gold article in 71% of cases",
+      "as_written": "71%"
+    },
+    {
+      "text": "90%",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "a gold article is present in the top 10 retrieved articles in 90% of cases",
+      "as_written": "90%"
+    },
+    {
+      "text": "2.6 points",
+      "value": "2.6 Bleu",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "by 2.6 Bleu points and 2.6 Rouge-L points",
+      "as_written": "2.6"
+    },
+    {
+      "text": "100 GB of memory",
+      "value": "100",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "requiring ∼ 100",
+      "as_written": "100 GB"
+    },
+    {
+      "text": "36GB",
+      "value": "36GB",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "reducing the CPU memory requirement to 36GB",
+      "as_written": "36GB"
+    },
+    {
+      "text": "770 million parameters",
+      "value": "770M",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "T5-large (770M parameters)",
+      "as_written": "770 million"
+    },
+    {
+      "text": "11.7% (Table 4 “Both good”)",
+      "value": "11.7%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "11.7%",
+      "as_written": "11.7%"
+    },
+    {
+      "text": "17.7% (Table 4 “Neither good”)",
+      "value": "17.7%",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "17.7%",
+      "as_written": "17.7%"
+    },
+    {
+      "text": "32GB V100",
+      "value": "32GB",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "distributing training across 8, 32GB NVIDIA V100 GPUs",
+      "as_written": "32GB"
+    },
+    {
+      "text": "82 world leaders",
+      "value": "82 world leaders",
+      "source_url": "https://arxiv.org/abs/2005.11401",
+      "quote": "We prepare a list of 82 world leaders",
+      "as_written": "82"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "6ac56632339cf8d1"
+}
