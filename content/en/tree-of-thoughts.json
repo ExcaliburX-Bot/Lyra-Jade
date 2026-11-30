@@ -1,0 +1,902 @@
+{
+  "slug": "tree-of-thoughts",
+  "category": "paper",
+  "publisher": "Princeton University · Google DeepMind",
+  "date": "2023-05-17",
+  "title": "Tree of Thoughts, in depth: how LLMs can think several moves ahead and backtrack when a move fails",
+  "summary": "Tree of Thoughts has the model propose several candidate thoughts at each step, evaluate which look promising, and then use breadth- or depth-first search to decide where to go next and when to backtrack. On Game of 24, GPT-4 jumps from 4% to 74%. We work through one step of filtering by hand and flag issues such as the paper's cost table not matching its token counts.",
+  "ai_summary": "“Tree of Thoughts: Deliberate Problem Solving with Large Language Models” (Yao et al., Princeton and Google DeepMind, 2023) treats problem solving as search through a tree of thoughts: the language model both proposes next-step candidate thoughts and uses written reasoning to evaluate partial solutions (by scoring or voting), combined with breadth-first or depth-first search for lookahead and backtracking. Without training, GPT-4 substantially outperforms chain-of-thought on Game of 24, creative writing, and 5x5 mini crosswords, at the cost of generating several to over a hundred times more text.",
+  "brief": [
+    "Problem: chain-of-thought writes one path from left to right; if the first step is wrong, it cannot backtrack, so it struggles with tasks that require trial and error and planning.",
+    "Method: generate multiple candidate thoughts at each step, let the model judge which have promise, and use breadth-first or depth-first search with pruning and backtracking.",
+    "Results: Game of 24 goes from 4% to 74%, creative writing becomes more coherent, and crossword word accuracy reaches 60%; generation is the bottleneck, and costs run several to over a hundred times higher.",
+    "Details: Game of 24 costs don't match the token counts, Table 8 has the wrong caption, and the algorithm notation is inconsistent."
+  ],
+  "paper": {
+    "title": "Tree of Thoughts: Deliberate Problem Solving with Large Language Models",
+    "authors": "Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Thomas L. Griffiths, Yuan Cao, Karthik Narasimhan",
+    "org": "Princeton University, Google DeepMind",
+    "venue": "NeurIPS 2023",
+    "year": 2023,
+    "arxiv": "2305.10601",
+    "url": "https://arxiv.org/abs/2305.10601"
+  },
+  "cover": {
+    "headline": "Tree of Thoughts (ToT), in depth",
+    "highlight": "Think several moves ahead; backtrack when a move fails.",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Propose candidates"
+        },
+        {
+          "label": "Self-evaluation",
+          "tone": "hi"
+        },
+        {
+          "label": "Search and backtracking"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "First, the short version: what this paper actually does",
+      "blocks": [
+        {
+          "p": "In May 2023, researchers at Princeton University and Google DeepMind—Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Thomas L. Griffiths, Yuan Cao, and Karthik Narasimhan—published this paper; it was later included in NeurIPS 2023. The first author is the same person behind the earlier ReAct paper in this series."
+        },
+        {
+          "p": "The previous pieces in this series covered chain-of-thought (CoT), which has the model produce reasoning step by step, but it is still **a single path**: each step writes one thought, and a wrong step never gets revisited. This paper proposes “Tree of Thoughts” (ToT): at each step, have the model generate several candidate thoughts, then have the model itself evaluate which are promising. Keep going on promising ones, drop unpromising ones, and when necessary return to the previous step and try another path."
+        },
+        {
+          "p": "The authors illustrate the problem with a single comparison: on Game of 24, GPT-4 with chain-of-thought prompting solves only 4% of 100 problems; with Tree of Thoughts, it solves 74%.",
+          "plain": {
+            "title": "A maze: follow one path all the way, or check the forks?",
+            "text": "Chain-of-thought is like a person in a maze who picks a branch by instinct at every fork and keeps going; a dead end means failure. Tree of Thoughts is like a more careful person: at every fork, they peek a little way down each branch, judge which is more likely to lead to the exit, and take the most promising one; if they hit a dead end, they return to the previous fork and try another.",
+            "pic": "tt-maze"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "Treat problem solving as search in a tree: each node is a partially written solution. The language model plays two roles at once—one proposes several candidate next thoughts, the other evaluates how promising those partial solutions are—and breadth-first or depth-first search decides where to go and when to turn back. With no additional training, GPT-4 beats chain-of-thought by a wide margin on three tasks that require planning and trial and error—Game of 24, creative writing, and mini crosswords—at the cost of several to a hundred times more generated text."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three quick concepts you need",
+            "list": [
+              "**Chain-of-thought (CoT)**: have the model write intermediate reasoning steps before giving an answer (see the chain-of-thought close read).",
+              "**Self-consistency (CoT-SC)**: sample several independent chains of thought and take the most common answer (Wang et al., 2022).",
+              "**Breadth-first / depth-first search**: two ways of traversing a tree. Breadth-first goes level by level, keeping some number of the best at each level; depth-first follows one path as far as it will go, then backs up when it gets stuck."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Starting point: the model's “fast thinking” and human “slow thinking”",
+      "blocks": [
+        {
+          "p": "The authors borrow the dual-system theory from cognitive science: people make decisions in two modes—one fast, automatic, and unconscious (System 1), and one slow and deliberate (System 2). A language model generates token by token, left to right; each step sees only the immediate context, much like System 1. The authors argue it can be paired with a System 2 process: keep several possibilities open, evaluate current progress, and when necessary look several steps ahead or backtrack.",
+          "plain": {
+            "title": "Fast thinking and slow thinking",
+            "text": "Ask someone “what is 2 plus 3?” and they answer instantly: that's fast thinking. In chess you stop and think: “If I move here, how might the opponent reply? That would leave me worse off; let me try another move.” That's slow thinking. Language models are naturally fast thinkers; Tree of Thoughts tries to teach them to slow down on hard problems.",
+            "pic": "tt-sys"
+          }
+        },
+        {
+          "p": "Another inspiration is early AI work: from the 1950s, Newell, Shaw, and Simon described human problem solving as search through a “problem space”—a tree whose nodes are partial solutions and whose branches are modifications, with heuristic rules deciding which branch to take first. The authors argue existing language-model methods have two flaws: locally, they never explore different continuations within a single reasoning process (the tree's branches); globally, they have no planning, lookahead, or backtracking."
+        }
+      ]
+    },
+    {
+      "h": "From input-output to Tree of Thoughts: four methods side by side",
+      "blocks": [
+        {
+          "p": "The paper first writes several existing methods in a unified form. Let p_{θ} denote a pretrained language model, x the input (the problem), y the output (the answer), and z an intermediate “thought.”"
+        },
+        {
+          "formula": {
+            "expr": "IO: y ∼ p_{θ}(y | x)    CoT: [z_{1…n}, y] ∼ p_{θ}(z_{1…n}, y | x)    CoT-SC: sample k chains of thought and take the most frequent y",
+            "parts": [
+              {
+                "sym": "IO",
+                "desc": "Input-output prompting: ask the model directly for the answer, optionally with a few examples."
+              },
+              {
+                "sym": "z_{1…n}",
+                "desc": "The chain of intermediate thoughts in CoT; in practice it is generated as one continuous passage, and how long a single “thought” is remains unspecified."
+              },
+              {
+                "sym": "CoT-SC",
+                "desc": "Self-consistency: majority voting works only when the answer space is limited (for example, multiple-choice questions)."
+              }
+            ]
+          }
+        },
+        {
+          "formula": {
+            "expr": "Tree of Thoughts: node s = [x, z_{1…i}]",
+            "parts": [
+              {
+                "sym": "s",
+                "desc": "A state: the problem plus the thoughts written so far—in other words, a partial solution."
+              },
+              {
+                "sym": "z_{i}",
+                "desc": "A “thought”: a coherent piece of text that serves as one intermediate step toward a solution."
+              }
+            ],
+            "note": "Tree of Thoughts treats problem solving as search among such states. The authors note that IO, CoT, CoT-SC, and “self-refinement” can all be seen as special cases of Tree of Thoughts with limited depth and breadth."
+          }
+        },
+        {
+          "p": "To apply Tree of Thoughts to a specific problem, four questions need to be answered:"
+        },
+        {
+          "list": [
+            "**How to decompose thoughts**: how large should a single “thought” be?",
+            "**How to generate thoughts**: from a state, how do we get k candidate next thoughts?",
+            "**How to evaluate states**: how do we judge how far a partial solution is from a finished one?",
+            "**Which search algorithm**: breadth-first or depth-first?"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Questions 1 and 2: thought size and how to generate thoughts",
+      "blocks": [
+        {
+          "p": "**Thought size** depends on the problem: in crosswords, a thought is a few letters (one word); in Game of 24, it is one line of arithmetic; in creative writing, it is a whole paragraph of writing plan. The principle: a thought must be small enough that the model can generate varied, reliable candidates (writing a whole book at once is hard to keep coherent), but big enough that the model can judge whether it has promise (a single word alone is impossible to evaluate).",
+          "plain": {
+            "title": "How big a step to take",
+            "text": "When planning a trip, if one step is “spend a month traveling in Europe,” it is too big to compare alternatives. If one step is “turn left out the door,” it is too small to tell whether it is right. A good step is “first stop Paris for three days”: big enough to judge, small enough to come up with several alternatives.",
+            "pic": "tt-size"
+          }
+        },
+        {
+          "p": "**Generating candidate thoughts** can be done in two ways:"
+        },
+        {
+          "list": [
+            "**Independent sampling**: use a chain-of-thought prompt to sample k times independently, getting one thought per sample. This suits cases where the thought space is large (for example, each thought is a full paragraph) because independent samples naturally differ. Creative writing uses this method.",
+            "**Proposing several at once**: use a “propose prompt” to have the model list k candidates in a single response. This suits cases where the thought space is constrained (for example, each thought is only a word or a line of arithmetic), because listing them in the same context avoids duplicates. Game of 24 and crosswords use this method."
+          ]
+        },
+        {
+          "p": "The difference: with independent sampling, each generation cannot see the other candidates, so collisions are likely when the space is small. When proposing several at once, the model sees the first candidate while writing the second and naturally tries a different direction.",
+          "plain": {
+            "title": "Think separately vs. list together",
+            "text": "Ask five people separately to think of “what to eat this weekend,” and you will likely get several answers of “hotpot.” Ask one person to write down five options, and once they have written hotpot they won't write it again. When the option space is small, the second approach yields richer candidates.",
+            "pic": "tt-propose"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Question 3: making the model score its own partial solutions",
+      "blocks": [
+        {
+          "p": "Search needs a “heuristic function” to judge which states are more promising. Previously, heuristics were either human-written rules (like IBM's Deep Blue chess program) or trained models (like AlphaGo's value network). This paper offers a third option: have the language model evaluate directly through written reasoning. The authors argue this is more flexible than hand-written rules and more sample-efficient than training a model. Evaluation also has two modes:"
+        },
+        {
+          "list": [
+            "**Score individually**: ask about each state separately and have the model give a score (say 1 to 10) or a category (such as “sure / likely / impossible”), which is then converted to a score. The model can look ahead by simulating a few steps (“5, 5, 14 can make 24, because 5 + 5 + 14”) or use common sense to rule things out (“1, 2, 3 are too small to make 24”).",
+            "**Vote together**: give the model several states at once and have it compare them and vote for the most promising. This suits cases that are hard to score directly, such as whether a passage is coherent."
+          ]
+        },
+        {
+          "p": "Both approaches can be queried multiple times and aggregated, trading more computation for more reliable judgment. The authors stress that evaluation does not need to be perfect, only broadly useful."
+        },
+        {
+          "p": "Individual scoring is like an examiner grading each paper alone; voting is like judges placing several works side by side to pick the best. Some things are hard to score in isolation—which of two passages reads more smoothly, for example—but much easier to compare side by side.",
+          "plain": {
+            "title": "Score or vote?",
+            "text": "Ask someone to rate a cup of coffee from 1 to 10 and they may hesitate; put two cups in front of them and ask which tastes better, and they answer quickly. Judging “coherence” in creative writing is this kind of case, so the paper uses voting.",
+            "pic": "tt-vote"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Question 4: breadth-first or depth-first?",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "Breadth-first: S_{t} = the b states in S′_{t} with the highest scores under V_{t}",
+            "parts": [
+              {
+                "sym": "S′_{t}",
+                "desc": "All candidates at step t: for each state kept from the previous step, generate k next thoughts."
+              },
+              {
+                "sym": "V_{t}",
+                "desc": "The scores the evaluator assigns to those candidates."
+              },
+              {
+                "sym": "b",
+                "desc": "Width limit: keep only the b most promising states at each step."
+              }
+            ],
+            "note": "After T steps, generate the final answer from the highest-scoring state. Game of 24 and creative writing have shallow trees (at most 3 steps) and use breadth-first search."
+          }
+        },
+        {
+          "p": "**Depth-first**: always pursue the most promising candidate downward until it reaches a complete answer, or until the evaluator decides the current state can no longer solve the problem (score below threshold v_{th}); at that point, prune this subtree, return to the parent state, and try the next candidate. Crosswords can take up to 10 steps and use depth-first."
+        },
+        {
+          "p": "Breadth-first compares all candidates at each level and keeps only the best few to continue; depth-first commits to one path and keeps going until it hits a wall, then backs up. When the tree is shallow and each level can be compared, breadth-first is safer; when the tree is deep and it takes many steps to see results, depth-first is cheaper.",
+          "plain": {
+            "title": "Two ways to look for keys",
+            "text": "Looking for keys at home. Breadth-first: first scan every room, pick the two or three most likely rooms, then search them carefully. Depth-first: go into the most likely bedroom first, search the drawers, the wardrobe, under the bed, all the way through; once sure they are not there, back out and go to the next room.",
+            "pic": "tt-search"
+          }
+        },
+        {
+          "p": "The authors list four advantages of Tree of Thoughts: **general** (several existing prompting methods are special cases), **modular** (the model, decomposition, generation, evaluation, and search can each be swapped independently), **adaptable** (it can fit different problems, model capabilities, and budgets), and **convenient** (no extra training is needed; an off-the-shelf pretrained model is enough)."
+        }
+      ]
+    },
+    {
+      "h": "Three new tasks",
+      "blocks": [
+        {
+          "p": "The authors deliberately designed three tasks that even GPT-4 with chain-of-thought does poorly. The experiments were run between May 5 and 16, 2023, using GPT-4 in chat-completion mode with a sampling temperature of 0.7."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Three tasks",
+            "subtitle": "From Table 1 of the paper",
+            "columns": [
+              "",
+              "Game of 24",
+              "Creative Writing",
+              "5x5 mini crosswords"
+            ],
+            "rows": [
+              [
+                "Input",
+                "4 numbers (e.g., 4 9 10 13)",
+                "4 random sentences",
+                "10 clues (5 across, 5 down)"
+              ],
+              [
+                "Output",
+                "An equation equal to 24, e.g., (13−9)×(10−4)=24",
+                "A passage of 4 paragraphs, each ending with one of the 4 sentences",
+                "A grid of 25 letters"
+              ],
+              [
+                "One thought",
+                "One line of intermediate arithmetic, e.g., 13−9=4 (left: 4 4 10)",
+                "A short writing plan",
+                "A word filled in for a clue"
+              ],
+              [
+                "Steps",
+                "3",
+                "1",
+                "5 to 10 (variable)"
+              ],
+              [
+                "Search",
+                "Breadth-first, b = 5",
+                "Breadth-first, b = 1",
+                "Depth-first"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Game of 24: from 4% to 74%",
+      "blocks": [
+        {
+          "p": "Game of 24 means using four numbers and addition, subtraction, multiplication, and division to make 24. The data comes from 1,362 problems on 4nums.com, sorted from easy to hard by human solving time; the test set uses the harder problems 901 through 1,000. An answer counts as success only if the expression is valid, equals 24, and uses each input number exactly once."
+        },
+        {
+          "p": "Tree of Thoughts splits the task into 3 steps, each one line of intermediate arithmetic. At each node, the remaining numbers are passed to the model, and a propose prompt asks it to list possible next moves; the model then judges each candidate as “sure / likely / impossible” to make 24, with each candidate evaluated 3 times. It uses breadth-first search, keeping the best b = 5 at each step."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked by hand: how first-step candidates are filtered",
+            "subtitle": "Illustrative: input 4 9 10 13; the evaluation results and scoring rule are set by this site (sure = 2 points, likely = 1 point, impossible = 0 points, summed over three evaluations); “can actually make 24” was verified by exhaustive search on this site.",
+            "columns": [
+              "Candidate first step",
+              "Remaining",
+              "Three evaluations",
+              "Score",
+              "Actually solvable?"
+            ],
+            "rows": [
+              [
+                "13 − 9 = 4",
+                "4 4 10",
+                "sure sure sure",
+                "6",
+                "Yes: (10−4)×4"
+              ],
+              [
+                "10 − 4 = 6",
+                "6 9 13",
+                "sure likely sure",
+                "5",
+                "Yes: 6×(13−9)"
+              ],
+              [
+                "13 − 10 = 3",
+                "3 4 9",
+                "likely sure likely",
+                "4",
+                "Yes: (9−3)×4"
+              ],
+              [
+                "9 + 10 = 19",
+                "4 13 19",
+                "likely likely likely",
+                "3",
+                "Yes: 4×(19−13)"
+              ],
+              [
+                "4 + 9 = 13",
+                "10 13 13",
+                "likely impossible likely",
+                "2",
+                "No"
+              ],
+              [
+                "10 − 9 = 1",
+                "1 4 13",
+                "impossible likely impossible",
+                "1",
+                "No"
+              ],
+              [
+                "4 × 9 = 36",
+                "10 13 36",
+                "impossible ×3 (too large)",
+                "0",
+                "No"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "b = 5: keep the top 5 rows; the bottom 2 are pruned. Row 5 cannot actually make 24, but the evaluator failed to rule it out; it will be filtered out at the next step. This is exactly what the authors mean by “evaluation does not need to be perfect”: it only needs to prune obviously hopeless cases and rank promising ones ahead."
+          },
+          "plain": {
+            "title": "Try a couple of moves first",
+            "text": "When playing Game of 24, an expert does not compute the whole problem at once but first tests one move: “13 minus 9 gives 4, leaving 4, 4, 10; hmm, 10 minus 4, then times 4—that works.” That is “looking ahead by simulating a few steps.” Seeing “10, 13, 36 left” and knowing immediately that it is too large is “using common sense to rule it out.”",
+            "pic": "tt-g24"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Game of 24 results",
+            "subtitle": "From Tables 2 and 7 of the paper; success rate is the share of 100 problems solved.",
+            "columns": [
+              "Method",
+              "Success rate",
+              "Notes"
+            ],
+            "rows": [
+              [
+                "IO prompting",
+                "7.3%",
+                "5 examples, 100 samples per problem, averaged"
+              ],
+              [
+                "CoT prompting",
+                "4.0%",
+                "Adds 3 lines of intermediate arithmetic to the examples"
+              ],
+              [
+                "CoT-SC (k = 100)",
+                "9.0%",
+                "Majority vote over 100 chains of thought"
+              ],
+              [
+                "IO + self-refinement (up to 10 rounds)",
+                "27%",
+                "Each round tells the model whether the answer was right (uses the ground-truth answer)"
+              ],
+              [
+                "IO (best of 100)",
+                "33%",
+                "Counts as solved if any of 100 attempts is correct"
+              ],
+              [
+                "CoT (best of 100)",
+                "49%",
+                "Same as above"
+              ],
+              [
+                "ToT (b = 1)",
+                "45%",
+                ""
+              ],
+              [
+                "ToT (b = 5)",
+                "74%",
+                ""
+              ]
+            ],
+            "highlight": {
+              "row": 7
+            }
+          }
+        },
+        {
+          "list": [
+            "**Chain-of-thought is worse than answering directly**: CoT reaches only 4.0%, below IO's 7.3%.",
+            "**“Best of 100” is a very loose upper bound**: it assumes someone can pick the correct answer out of 100 candidates. Even so, chain-of-thought reaches only 49%, below Tree of Thoughts' 74%.",
+            "**The first step decides everything**: the authors measured where chain-of-thought failed. About 60% of samples were already impossible to make 24 after the first step (that is, after the first three tokens such as “4 + 9”). That is the problem with writing left to right in one shot."
+          ]
+        },
+        {
+          "p": "Most chain-of-thought failures happen at the first step, and it has no way back: once it writes “4 + 9 = 13,” no later arithmetic can reach 24. Tree of Thoughts considers several openings at the first step and prunes the obviously wrong ones.",
+          "plain": {
+            "title": "A wrong first move ruins everything that follows",
+            "text": "In chess, if you play a bad opening move, every later move may be good and still not repair the game. Chain-of-thought is like the player who moves based only on the position in front of them; Tree of Thoughts is like the player who mentally plays out several possible moves before committing.",
+            "pic": "tt-first"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Creative writing: first compare plans, then compare the writing",
+      "blocks": [
+        {
+          "p": "The input is four random sentences, and the task is to write a coherent four-paragraph passage, each paragraph ending with one of those sentences. There is no ground-truth answer, so the authors evaluate coherence in two ways: GPT-4 scores each passage from 1 to 10 (five scores per passage, averaged), and some of the authors blind-compare chain-of-thought and Tree of Thoughts passages."
+        },
+        {
+          "p": "Tree of Thoughts has only two levels: the model first writes five writing plans, votes five times to choose the best one, then writes five passages based on that plan and votes again to choose the best. Each step keeps only one, so b = 1."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Creative writing results",
+            "subtitle": "From Figure 5 and Table 6 of the paper; GPT-4 scores (1 to 10) are averaged over 100 problems.",
+            "columns": [
+              "Method",
+              "GPT-4 generated",
+              "GPT-3.5 generated"
+            ],
+            "rows": [
+              [
+                "IO",
+                "6.19",
+                "4.47"
+              ],
+              [
+                "CoT",
+                "6.93",
+                "5.16"
+              ],
+              [
+                "ToT",
+                "7.56",
+                "6.62"
+              ],
+              [
+                "IO + self-refinement",
+                "7.67",
+                "—"
+              ],
+              [
+                "ToT + self-refinement",
+                "7.91",
+                "—"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "In 100 blind human comparisons of paired passages, 41 favored the Tree of Thoughts version as more coherent, 21 favored the chain-of-thought version, and 38 were about the same. The authors also note that self-refinement is quite effective on natural language tasks like this, and suggest it can be seen as a third way to generate thoughts in Tree of Thoughts: revise an old thought into a new one."
+        }
+      ]
+    },
+    {
+      "h": "Mini crosswords: deep search with backtracking",
+      "blocks": [
+        {
+          "p": "The 5x5 mini crossword gives 5 across and 5 down clues and requires filling in all 25 letters. The data comes from 156 puzzles on GooBix; because neighboring puzzles have similar clues, the authors take 1 out of every 5 puzzles and use 20 for testing. Evaluation has three levels: letter accuracy, word accuracy, and the share of puzzles fully solved."
+        },
+        {
+          "p": "Tree of Thoughts uses depth-first search: at each step, the words already filled in are converted into letter constraints for the remaining clues (for example, “v1. pile: t m _ _ _”), and a propose prompt asks the model five times which word to fill in next, with the model giving a confidence level. The responses are aggregated and tried in order of confidence. During evaluation, each remaining clue is judged as to whether it can still be filled; if any clue is judged “impossible,” that subtree is pruned and the search backs up. To keep the search tractable, words already filled in cannot be changed, so there are at most 10 steps. The whole search is capped at 100 steps, and the state that reached the greatest depth is output."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Mini crossword results",
+            "subtitle": "From Table 3 of the paper; unit: %; numbers in parentheses are this site's conversion to puzzles out of 20.",
+            "columns": [
+              "Method",
+              "Letters",
+              "Words",
+              "Full puzzle"
+            ],
+            "rows": [
+              [
+                "IO",
+                "38.7",
+                "14",
+                "0"
+              ],
+              [
+                "CoT",
+                "40.6",
+                "15.6",
+                "1"
+              ],
+              [
+                "ToT",
+                "78",
+                "60",
+                "20 (4 puzzles)"
+              ],
+              [
+                "ToT, best state chosen after the fact",
+                "82.4",
+                "67.5",
+                "35 (7 puzzles)"
+              ],
+              [
+                "ToT, no pruning",
+                "65.4",
+                "41.5",
+                "5 (1 puzzle)"
+              ],
+              [
+                "ToT, no backtracking",
+                "54.6",
+                "20",
+                "5 (1 puzzle)"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            }
+          }
+        },
+        {
+          "list": [
+            "**The output rule could be improved**: if each puzzle's best state found during search were chosen as the output (which requires knowing the ground-truth answer), the method would solve 7 puzzles. That suggests the simple rule of outputting the deepest state reached can be improved.",
+            "**Pruning sometimes cuts correct branches**: sometimes the grid is actually already filled correctly, but the evaluator judges a word “impossible” and prunes it. The reason may be that crosswords use rare or outdated words that GPT-4 does not know. For example, agend is an obsolete spelling of agendum, but GPT-4 treats it as a misspelling of agenda.",
+            "**But no pruning is worse overall**: removing pruning reduces overall performance. Even so, it actually found correct answers in 4 puzzles (it only managed to output the right one once), and 3 of those were puzzles the pruning version could not solve within 100 steps. So better pruning rules are crucial.",
+            "**Backtracking matters**: with backtracking removed, a 20-step limit, and permission to overwrite previously filled words (equivalent to greedy breadth-first search with b = 1), word accuracy drops to just 20%."
+          ]
+        },
+        {
+          "p": "Depth-first search plus pruning means this: after each word is filled in, check the remaining cells. If a clue can no longer be filled with any legal word, some earlier step must be wrong; there is no point continuing, so back up and try a different word.",
+          "plain": {
+            "title": "You can tell at a glance it won't work",
+            "text": "When doing a crossword, you fill TASKS into the first row, so the first down column becomes T _ _ _ _. If the down clue is “pile” and the second row is then filled with MOTOR, the first column becomes T M _ _ _. You think: no word starts with TM, so one of the earlier words must be wrong—erase it and start over.",
+            "pic": "tt-prune"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Appendix: more models, more tasks, and cost",
+      "blocks": [
+        {
+          "list": [
+            "**Gains on common tasks are limited**: the authors tested a generic zero-shot Tree of Thoughts—first write five strategies and vote to choose one, then write five solutions and vote to choose one—on 100 GSM8K and 100 StrategyQA problems. GSM8K goes from 86 with chain-of-thought to 90, and StrategyQA goes from 82 to 83. The authors argue these tasks are already not hard for GPT-4, and StrategyQA's bottleneck is external knowledge rather than reasoning.",
+            "**Switching to GPT-3.5**: on the two tasks, the ordering still holds—ToT beats chain-of-thought, and chain-of-thought beats direct answering. But on Game of 24, GPT-3.5 with ToT reaches only 19%, far below GPT-4's 74%.",
+            "**The bottleneck is generation, not evaluation**: with GPT-4 generating and GPT-3.5 evaluating, Game of 24 success is 64%; with GPT-3.5 generating and GPT-4 evaluating, it is only 31%. The authors take this as evidence that generation and evaluation can use different models to save cost."
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Cost",
+            "subtitle": "From Tables 7 and 8 of the paper; generated / prompt tokens are per problem.",
+            "columns": [
+              "Task and method",
+              "Generated / prompt tokens",
+              "Cost per problem (USD)",
+              "Success rate"
+            ],
+            "rows": [
+              [
+                "Game of 24: IO (best of 100)",
+                "1.8k / 1.0k",
+                "0.13",
+                "33%"
+              ],
+              [
+                "Game of 24: CoT (best of 100)",
+                "6.7k / 2.2k",
+                "0.47",
+                "49%"
+              ],
+              [
+                "Game of 24: ToT",
+                "5.5k / 1.4k",
+                "0.74",
+                "74%"
+              ],
+              [
+                "Creative writing: IO",
+                "0.9k / 0.4k",
+                "0.06",
+                "—"
+              ],
+              [
+                "Creative writing: CoT",
+                "0.9k / 0.4k",
+                "0.07",
+                "—"
+              ],
+              [
+                "Creative writing: ToT",
+                "4k / 2.9k",
+                "0.32",
+                "—"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "The authors estimate the main Game of 24 and creative writing experiments cost about $106 in total, and the crossword experiments also came in under $100. Overall, ToT can generate 5 to 100 times as much text as chain-of-thought, and cost depends on the prompts and search algorithm. The authors suggest using ToT only on tasks where chain-of-thought struggles and genuine deliberation is needed, and they note that breadth, number of votes, and cheaper models can be adjusted to trade off quality and cost."
+        },
+        {
+          "p": "Tree of Thoughts is fundamentally about trading more computation for better answers: at each step, considering several candidates and evaluating each multiple times naturally costs more. At the time this looked like a drawback, but later it became an important direction: spending more computation at inference can make the same model perform better.",
+          "plain": {
+            "title": "Thinking several moves ahead takes time",
+            "text": "In fast chess, each move allows only a few seconds; in slow chess, each move can take minutes. The same player usually plays better in slow chess, at the cost of a game taking hours. Tree of Thoughts makes the model play “slow chess.”"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Many tasks don't need it**: for tasks GPT-4 already does well, deliberate search may not be necessary. The paper only studies three relatively simple new tasks.",
+            "**High cost**: it requires far more computation and API calls than sampling methods.",
+            "**Dependence on the evaluator**: evaluator mistakes can prune correct branches (such as rare words in crosswords), and the output rule is also fairly crude.",
+            "**Requires manual design**: how to decompose thoughts, which generation and evaluation methods to use, and which search algorithm to use all have to be hand-designed for each task, and prompts need to be written specifically.",
+            "**Only uses off-the-shelf models**: the model was not trained to learn the ability to think of several options and compare them; the authors see this as a promising future direction."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Afterward",
+      "blocks": [
+        {
+          "list": [
+            "**More “thought structures”**: later work organized thoughts into graphs rather than only trees (for example, “graph of thoughts”), and combined Monte Carlo tree search with language models (the paper mentions the concurrent work RAP as one example).",
+            "**From prompting to training**: Tree of Thoughts implements “slow thinking” through prompting and external search. Since 2024, reasoning models such as OpenAI o1 and DeepSeek-R1 use reinforcement learning to let the model itself try, check, and backtrack within a very long chain of thought. External tree search has largely been absorbed into the exploration and reflection the model learns internally.",
+            "**Inference-time compute becomes a new dimension**: Tree of Thoughts is one of the early examples of spending more computation at inference to get better results. This idea later developed into test-time scaling, which a later piece in this series, “s1,” will cover.",
+            "**Process evaluation**: Tree of Thoughts has the model evaluate how good each intermediate step is. Using a specially trained model to score each step—a process reward model—is the subject of the next piece, “Let's Verify Step by Step.”"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**Game of 24 cost doesn't match token counts**: in Table 7, ToT generates 5.5k tokens and uses 1.4k prompt tokens per problem, both fewer than CoT (100 samples)'s 6.7k and 2.2k, yet the cost is $0.74, higher than CoT's $0.47. Using the GPT-4 prices at the time ($0.03 per 1,000 prompt tokens and $0.06 per 1,000 generated tokens), this site estimates: IO about $0.14, CoT about $0.47, and creative-writing ToT about $0.33—all matching the table—while Game of 24 ToT would be only about $0.37, roughly half the table's figure. Either the token counts or the cost is likely wrong. The main text's statement that “ToT's generation volume is close to 100 CoT samples” is also based on these token counts.",
+            "**Table 8's caption is wrong**: Table 8 shows creative writing cost, but its caption reads “Cost analysis on Game of 24,” the same as Table 7's.",
+            "**Notation in Algorithm 2**: the pruning condition in the depth-first algorithm is written as V(p_{θ}, {s′})(s) > v_{thres}. From context, it should evaluate the new state s′, i.e. (s′); the threshold is written v_{th} in the main text but v_{thres} in the algorithm.",
+            "**Duplicate reference**: references [10] and [11] are the same A* paper (Hart, Nilsson, Raphael, 1968).",
+            "**“Best of 100” requires knowing the answer**: in Table 2, the IO and CoT “best of 100” numbers are selected after the fact using the ground-truth answer, while ToT's 74% does not. Meanwhile, “IO + self-refinement” tells the model each round whether its answer is correct, so it also uses the ground truth. When reading the table, keep in mind these comparisons are not exactly like for like.",
+            "**Several typos**: “the tree depth is limit,” “it is natural to to instead,” “we exact the remaining numbers” (should be “extract”), “obselete,” “random flipped,” “our framework are designed.”"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What is the biggest difference between Tree of Thoughts and chain-of-thought?",
+            "options": [
+              "Tree of Thoughts uses a larger model",
+              "Tree of Thoughts considers multiple candidate thoughts at each step, evaluates them, chooses, and backtracks when necessary",
+              "Tree of Thoughts requires extra training",
+              "Tree of Thoughts does not write intermediate steps"
+            ],
+            "answer": 1,
+            "why": "Chain-of-thought follows one path all the way; Tree of Thoughts searches through a tree."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In Game of 24, roughly what share of chain-of-thought samples are already doomed after the first step?",
+            "options": [
+              "About 10%",
+              "About 30%",
+              "About 60%",
+              "About 90%"
+            ],
+            "answer": 2,
+            "why": "This shows that when writing left to right in one shot, a first-step mistake cannot be undone."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does creative writing use voting rather than scoring each candidate individually?",
+            "options": [
+              "Voting is cheaper",
+              "“Coherence” is hard to score in isolation; comparing side by side is easier",
+              "GPT-4 cannot score",
+              "To get five evaluations"
+            ],
+            "answer": 1,
+            "why": "When direct scoring is hard, comparing several candidates and picking the best is more natural."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In the appendix, where is the main bottleneck for Game of 24?",
+            "options": [
+              "Evaluation",
+              "Thought generation",
+              "Search algorithm",
+              "Prompt length"
+            ],
+            "answer": 1,
+            "why": "GPT-4 generation with GPT-3.5 evaluation reaches 64%; the reverse reaches only 31%."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What four design questions does Tree of Thoughts require answering?",
+            "Why can't a “thought” be too large or too small?",
+            "In what situations do the two ways of generating candidates each work best?",
+            "Which tasks use breadth-first and depth-first search respectively, and why?",
+            "In crosswords, what roles do pruning and backtracking each play?",
+            "What is Tree of Thoughts' main cost? How did later reasoning models carry the idea forward?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Tree of Thoughts: Deliberate Problem Solving with Large Language Models (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2023-12-03",
+      "url": "https://arxiv.org/abs/2305.10601"
+    },
+    "note": "This piece is based on arXiv v2 (the NeurIPS 2023 version). In tables marked “Illustrative,” the evaluation results and scoring rules are set by this site, and whether a set of numbers can make 24 was verified by exhaustive search on this site. Cost estimates use the GPT-4 prices OpenAI published in 2023. Later developments such as graph of thoughts and reasoning models come from other public sources and are not part of the paper."
+  },
+  "claims": [
+    {
+      "text": "4%",
+      "value": "4%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "solved 4% of tasks",
+      "as_written": "4%"
+    },
+    {
+      "text": "74%",
+      "value": "74%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "our method achieved a success rate of 74%",
+      "as_written": "74%"
+    },
+    {
+      "text": "about 60%",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "60% of CoT samples already failed the task after generating the first step",
+      "as_written": "60%"
+    },
+    {
+      "text": "word accuracy drops to 20%",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "performs poorly with a word level success of only 20%",
+      "as_written": "20%"
+    },
+    {
+      "text": "GPT-3.5 with Tree of Thoughts reaches only 19%",
+      "value": "19%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "19% is far worse than GPT-4+ToT’s 74%",
+      "as_written": "19%"
+    },
+    {
+      "text": "64%",
+      "value": "64%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "GPT-4 generation + GPT-3.5 evaluation (64%)",
+      "as_written": "64%"
+    },
+    {
+      "text": "31%",
+      "value": "31%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "GPT-4 evaluation (31%)",
+      "as_written": "31%"
+    },
+    {
+      "text": "$0.74",
+      "value": "$0.74",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "$0.74",
+      "as_written": "$0.74"
+    },
+    {
+      "text": "$0.47",
+      "value": "$0.47",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "$0.47",
+      "as_written": "$0.47"
+    },
+    {
+      "text": "$106",
+      "value": "106 dollars",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "106 dollars",
+      "as_written": "$106"
+    },
+    {
+      "text": "CoT reaches only 4.0%",
+      "value": "4.0%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "achieving only 7.3%, 4.0%, and 9.0% success rates",
+      "as_written": "4.0%"
+    },
+    {
+      "text": "IO's 7.3%",
+      "value": "7.3%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "achieving only 7.3%, 4.0%, and 9.0% success rates",
+      "as_written": "7.3%"
+    },
+    {
+      "text": "chain-of-thought also reaches only 49%",
+      "value": "49%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "49%, but still much worse than exploring more nodes in ToT",
+      "as_written": "49%"
+    },
+    {
+      "text": "word accuracy 60%",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "success rate of 60% and solving 4 out of 20 games",
+      "as_written": "60%"
+    },
+    {
+      "text": "under $100",
+      "value": "100 dollars",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "within 100 dollars",
+      "as_written": "$100"
+    },
+    {
+      "text": "5 to 100 times",
+      "value": "5-100 times",
+      "source_url": "https://arxiv.org/abs/2305.10601",
+      "quote": "could require 5-100 times more generated tokens than CoT",
+      "as_written": "100 times"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "c774c5d24ee5e41b"
+}
