@@ -1,4 +1,4 @@
-# 候选清单（2026-11-29 18:57 UTC）
+# 候选清单（2026-11-30 01:06 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
@@ -22,13 +22,13 @@
 | 2.1 | [I'm Scared of AI](https://thesoapbox.email/archive/3) | Hacker News | discovery | 0 |
 | 2.1 | [AI on brink of making online security useless, mathematicians fear](https://www.thetimes.com/uk/technology-uk/article/ai-making-online-security-useless-smr73d3n8) | Hacker News | discovery | 0 |
 | 2.1 | [The group chat where your AI talks behind your back](https://construct22.com/) | Hacker News | discovery | 0 |
-| 2.1 | [AI made self-hosting fun again](https://janlukas.blog/posts/ai-self-hosting) | Hacker News | discovery | 0 |
 | 2 | [Muse can turn camera photos into product shots that sell.](https://x.com/alexandr_wang/status/2123883550382674150) | @alexandr_wang | official | 0 |
 | 2 | [Setting up a Perplexity teammate is now as easy as typing in the prompt box.](https://x.com/AravSrinivas/status/2123811155605164259) | @AravSrinivas | official | 0 |
 | 2 | [Muse email is now rolling out to everyone in supported markets.](https://x.com/alexandr_wang/status/2123596935231856931) | @alexandr_wang | official | 0 |
 | 2 | [You can now talk to Perplexity Teammates on the phone via voice.](https://x.com/AravSrinivas/status/2123490843428622413) | @AravSrinivas | official | 0 |
 | 2 | [Perplexity Decider-v1.3 and Flash stay free on OpenRouter for 3 more weeks.](https://x.com/AravSrinivas/status/2123478424761368980) | @AravSrinivas | official | 0 |
 | 1.9 | [Inside the AI Training Data Market — Gabe Greenberg, G2i](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/inside_the_ai_training_data_market_gabe_greenberg_g2i) | Latent Space | discovery | 0 |
+| 1.6 | [AI made self-hosting fun again](https://janlukas.blog/posts/ai-self-hosting) | Hacker News | discovery | 0 |
 | 1.6 | [Tracking Diseases Cured by AI](https://diseasescuredbyai.com/) | Hacker News | discovery | 0 |
 | 1.6 | [The New York Times warns photographers not to update Photoshop over AI features](https://www.theverge.com/ai-artificial-intelligence/1041227/the-new-york-times-warns-photographers-not-to-update-photoshop-over-ai-features) | Hacker News | discovery | 0 |
 | 1.6 | [Marginalia Search, Money, C++, Rust, AI, Stuff](https://www.marginalia.nu/log/a_141_marginalia_update/) | Hacker News | discovery | 0 |
