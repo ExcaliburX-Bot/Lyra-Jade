@@ -1,31 +1,10 @@
-# 候选清单（2026-11-30 01:06 UTC）
+# 候选清单（2026-11-30 10:07 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 2.6 | [Hill-climbing Inkling 2 Mini inference on one RTX PRO 6000](https://huggingface.co/blog/inkling-2-mini-inference-hillclimb) | Hugging Face | primary | 0 |
-| 2.6 | [Microduck Obstacle Avoidance: A Sim2Real Workflow with Isaac Lab and Newton](https://huggingface.co/blog/nvidia/microduck-obstacle-avoidance) | Hugging Face | primary | 0 |
-| 2.6 | [RoboTrack: Point tracking for real-world robotic manipulation](https://huggingface.co/blog/allenai/robotrack) | Hugging Face | primary | 0 |
-| 2.6 | [Muse Chrome extension is now available, with a sidebar for easier browser use.](https://x.com/alexandr_wang/status/2123591819300934128) | @alexandr_wang | official | 0 |
-| 2.6 | [Welcome Inkling 2 Mini, Cutting-edge Performance for your Local Setup](https://huggingface.co/blog/inkling2mini) | Hugging Face | primary | 0 |
-| 2.6 | [DaisyRose-27B: Pushing the Frontier of Post-Training Efficiency](https://huggingface.co/blog/RadixArk/daisyrose-27b-pushing-the-frontier-of-post-trainin) | Hugging Face | primary | 0 |
-| 2.6 | [Why your fine-tuning job takes longer than the FLOPs say](https://huggingface.co/blog/Dharma-AI/predicting-fine-tuning-time) | Hugging Face | primary | 0 |
-| 2.6 | [180B Parameters, 32GB of RAM: Pushing MoE Inference to the Limit with Transformers](https://huggingface.co/blog/moe-expert-streaming) | Hugging Face | primary | 0 |
-| 2.4 | [We've added Agent monitors to the Monitor API](https://x.com/perplexitydevs/status/2124937019839443452) | @perplexitydevs | discovery | 0 |
-| 2.4 | [Pandex – Official European Law for AI Agents, over MCP](https://www.pandex.io) | Hacker News | discovery | 0 |
-| 2.4 | [ClawDOS – An AI coding agent for DOS](http://ricapar.net/ClawDOS/) | Hacker News | discovery | 0 |
-| 2.4 | [Restricting AI agents in mobile operating systems platforms from capturing data](https://signal.org/blog/protecting-your-privacy/) | Hacker News | discovery | 0 |
-| 2.4 | [Pete warden on local AI, open models, voice interfaces, the future of hardware](https://thedataexchange.media/pete-warden-moonshine/) | Hacker News | discovery | 0 |
-| 2.4 | [AI agents ask better questions than KPMG accountants in audit trial](https://europeanbusinessmagazine.com/ai-agents-better-questions-kpmg/) | Hacker News | discovery | 0 |
-| 2.4 | [Harvard researchers find AI coding agents shifted the bottleneck to code review](https://complexdiscovery.com/harvard-researchers-find-ai-coding-agents-shifted-the-bottleneck-to-code-review/) | Hacker News | discovery | 0 |
-| 2.1 | [Why stop at Emacs? Native apps you or an AI reprogram in Clojure while they run](https://github.com/RiccardoSottini/AffrescoUI) | Hacker News | discovery | 0 |
-| 2.1 | [Woman evicted after landlord's AI assistant told her she could delay rent](https://drmahfouz.substack.com/p/woman-evicted-after-landlords-ai) | Hacker News | discovery | 0 |
-| 2.1 | [I'm Scared of AI](https://thesoapbox.email/archive/3) | Hacker News | discovery | 0 |
-| 2.1 | [AI on brink of making online security useless, mathematicians fear](https://www.thetimes.com/uk/technology-uk/article/ai-making-online-security-useless-smr73d3n8) | Hacker News | discovery | 0 |
-| 2.1 | [The group chat where your AI talks behind your back](https://construct22.com/) | Hacker News | discovery | 0 |
-| 2 | [Muse can turn camera photos into product shots that sell.](https://x.com/alexandr_wang/status/2123883550382674150) | @alexandr_wang | official | 0 |
-| 2 | [Setting up a Perplexity teammate is now as easy as typing in the prompt box.](https://x.com/AravSrinivas/status/2123811155605164259) | @AravSrinivas | official | 0 |
-| 2 | [Muse email is now rolling out to everyone in supported markets.](https://x.com/alexandr_wang/status/2123596935231856931) | @alexandr_wang | official | 0 |
-| 2 | [You can now talk to Perplexity Teammates on the phone via voice.](https://x.com/AravSrinivas/status/2123490843428622413) | @AravSrinivas | official | 0 |
+| 5.9 | [字节跳动发布 Seed Audio 1.5：能给没声音的视频配对白、音效和音乐，单次最长生成 6 分钟](https://x.com/BytePlusGlobal/status/2127297773590712359) | @BytePlusGlobal | official | 0 |
+| 5.4 | [Anthropic 公开知识 wiki 最经济搭法：资料先整理成 wiki 再让小模型来查，分数只比大模型翻原文低 0.9，花费约 1/15](https://github.com/anthropics/claude-quickstarts/tree/main/managed-agents/knowledge-wiki) | GitHub | primary | 0 |
+| 5.1 | [Qwen-Audio-3.1-Live](https://www.qwencloud.com/models/qwen-audio-3.1-live) | Qwen | official | 0 |
 | 2 | [Perplexity Decider-v1.3 and Flash stay free on OpenRouter for 3 more weeks.](https://x.com/AravSrinivas/status/2123478424761368980) | @AravSrinivas | official | 0 |
 | 1.9 | [Inside the AI Training Data Market — Gabe Greenberg, G2i](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/inside_the_ai_training_data_market_gabe_greenberg_g2i) | Latent Space | discovery | 0 |
 | 1.6 | [AI made self-hosting fun again](https://janlukas.blog/posts/ai-self-hosting) | Hacker News | discovery | 0 |
@@ -42,5 +21,23 @@
 | 1.6 | [AI is giving everyone the same advice](https://a90.com/experiments/same-advice/) | Hacker News | discovery | 0 |
 | 1.6 | [Global stock markets slump as Anthropic's record IPO fails to stem AI sell-off](https://www.theguardian.com/business/2026/nov/20/global-stock-markets-slump-anthropic-ipo-ai-sell-off) | Hacker News | discovery | 0 |
 | 1.6 | [Frostbite: A new CPU architecture discovered, designed and verified by AI](https://architectlabs.com/blog/frostbite) | Hacker News | discovery | 0 |
+| 1.6 | [Should governments slow frontier AI? Jacob Coxon and Robin Hanson debate [video]](https://www.youtube.com/watch?v=lwfewYL7X0o) | Hacker News | discovery | 0 |
+| 1.6 | [Chrome AI features wasting much bandwidth](https://perishablepress.com/chrome-ai-wasting-much-bandwidth/) | Hacker News | discovery | 0 |
+| 1.6 | [AI isn't replacing your job. It's turning it into low-paid gig work](https://restofworld.org/2026/ai-jobs-skills-gig-work/) | Hacker News | discovery | 0 |
+| 1.6 | [Fuck Your AI Safeguards](https://ounapuu.ee/posts/2026/11/19/unsafeguards/) | Hacker News | discovery | 0 |
+| 1.6 | [The AI Superintelligence Debate Has Serious Flaws](https://spectrum.ieee.org/ai-superintelligence-debate) | Hacker News | discovery | 0 |
+| 1.6 | [AI will not make you rich (2025)](https://colossus.com/article/ai-will-not-make-you-rich/) | Hacker News | discovery | 0 |
+| 1.6 | [Black high school students sue after AI mistakes Doritos bag for gun](https://www.lawyerscommittee.org/lawyers-committee-files-lawsuit-on-behalf-of-black-students-detained-and-searched-due-to-ai-alert-falsely-identifying-a-bag-of-chips-as-a-firearm/) | Hacker News | discovery | 0 |
+| 1.6 | ["Anthropic Is Not a Safe AI Company" – Coalition Challenges Anthropic Safety](https://www.businesswire.com/news/home/20261118974464/en/Anthropic-is-Not-a-Safe-AI-Company---Broad-Coalition-of-Scientists-Legal-Scholars-and-Tech-Leaders-Challenge-Anthropics-Safety-Branding-Ahead-of-IPO) | Hacker News | discovery | 0 |
+| 1.6 | [AI is killing All About Berlin](https://nicolasbouliane.com/blog/death-by-ai) | Hacker News | discovery | 0 |
+| 1.6 | [Google's AI answers reducing search traffic by 40%](https://revscope.co/blog/search-seo-geo-2026/) | Hacker News | discovery | 0 |
+| 1.6 | [AI 自我改进走到哪一步：OpenAI 首席研究官说「AI 研究实习生」已经有了，递归自我改进才走了 25% 到 50%](https://xiaohu.ai/article/a16z-rsi-chen-schulman/) | 小互 | discovery | 0 |
+| 1.6 | [Baidu, Xiaomi CEOs warn of growing gap between AI hype and returns](https://www.scmp.com/tech/big-tech/article/3374774/baidu-xiaomi-ceos-warn-growing-gap-between-ai-hype-and-returns) | Hacker News | discovery | 0 |
+| 1.6 | [Ask HN: If AI tools are so good, why isn't your bug backlog empty?](https://news.ycombinator.com/item?id=50520076) | Hacker News | discovery | 0 |
+| 1.4 | [The Revolution vs The Renaissance — Thariq Shihipar, OpenAI](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/the_revolution_vs_the_renaissance_thariq_shihipar_openai) | Latent Space | discovery | 0 |
+| 1.4 | [Scaling Linear’s GTM to $100M ARR — Cristina Cordova, COO](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/scaling_linear_s_gtm_to_100m_arr_cristina_cordova_coo) | Latent Space | discovery | 0 |
+| 1.4 | [Why Linear says Issue Tracking is Dead — Cristina Cordova, COO](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/why_linear_says_issue_tracking_is_dead_cristina_cordova_coo) | Latent Space | discovery | 0 |
+| 1.4 | [⚡️Anthropic: Know Before You IPO — Tanay Jaipuria, Wing VC](https://www.youtube.com/watch?v=wX8nDtGIfYA) | Latent Space | discovery | 0 |
+| 1.4 | [Building Visual Intelligence — Andreas Blattmann & Dustin Podell, Black Forest Labs](https://latent.space/p/bfl) | Latent Space | discovery | 0 |
 
 **超过 30 天没有新内容的源**：Mistral 新闻、Kimi 博客
