@@ -1,0 +1,740 @@
+{
+  "slug": "autofa-failure-analysis",
+  "date": "2026-11-30",
+  "category": "product",
+  "publisher": "NVIDIA",
+  "topics": [
+    "nvidia"
+  ],
+  "title": "NVIDIA 开源 AutoFA：讲清模型为什么失败，同一批失败里找到 31 个可靠模式",
+  "summary": "模型评估分数只能告诉你它失败了，不告诉你为什么。NVIDIA 这次开源的 AutoFA，把失败拆成可复用、可追踪的失败模式，并给出下一步该改数据还是改奖励的建议。",
+  "ai_summary": "NVIDIA 开源了失败分析工具 AutoFA，用来解释模型为什么失败，而不只是报一个分数。它有两套互补方法：自上而下的分类法给每次失败打一个标签，自下而上的自动发现找出分类法里还没有的失败模式，并写成可重跑的 Python 检测器。在 Nemotron 3.5 Super VL 的 4,110 次失败上，AutoFA 找到 31 个 Good 失败模式，基线只有 1 个；抽查里它的描述吻合率是 78% 到 90%，基线是 60% 到 69%。这适合要决定下一步改数据、改奖励还是改评测的模型团队。材料没写价格、更大基准集上的表现，以及社区贡献流程的具体时间。",
+  "brief": [
+    "同一个失败模式能横跨基准：「按答案惯例猜答案」解释了 BabyVision 26%、CharXiv 21%、ChartQA Pro 12% 的失败。",
+    "旧分类法把 BabyVision 89% 的失败塞进一个「观察错误」桶，AutoFA v1 把它拆成布局/结构 43%、对象/属性 31%、数量 11%。",
+    "检测器是可执行代码，能在下一个模型 checkpoint 上重跑，检查某个失败模式是否消失。",
+    "上手是 clone github.com/NVIDIA/AutoFA，在 Claude Code 或 Codex 里读 AGENTS.md 后分析你的 runs。"
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "这是什么：一个回答「模型为什么失败」的工具",
+      "blocks": [
+        {
+          "p": "评估模型时，通常只能拿到一个分数：正确率、通过率之类。分数能告诉你「失败了」，但不告诉你「为什么失败」。同样一次答错，可能是图看错了，可能是钻了评测的空子，也可能是参考答案本身错了——对应的修法完全不同。"
+        },
+        {
+          "p": "NVIDIA 在 Hugging Face 发布的 AutoFA，是一个开源失败分析工具，目标是把「失败」拆到足够细，让你知道下一步该改什么：训练数据、奖励信号、评测流程，还是基准题本身。"
+        },
+        {
+          "fig": {
+            "type": "quote",
+            "title": "分数只说失败，不说原因",
+            "text": "A score tells you that a model failed, not why",
+            "zh": "一个分数只能告诉你模型失败了，不能告诉你为什么。",
+            "who": "NVIDIA AutoFA 团队",
+            "role": "博客开篇",
+            "source_url": "https://huggingface.co/blog/nvidia/autofa"
+          }
+        },
+        {
+          "callout": {
+            "kind": "intuition",
+            "title": "分数是结果，失败模式是原因",
+            "text": "前者回答「多常错」，后者回答「错在哪、为什么会错」；只有后者能告诉你下一步改什么。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "两个例子：什么叫「失败模式」",
+      "blocks": [
+        {
+          "p": "失败模式不是某一道错题，而是跨轨迹、有时跨基准反复出现的一类错误，抓住的是共同的行为或机制。下面两个例子很具体。"
+        },
+        {
+          "p": "第一个例子在 CharXiv（问科学论文图表的问题）上。模型被要求指出哪条线一直高于其他线。它其实读对了图：蓝线超过了黄线，没有线一直最高。但在三次尝试里，它都推理「基准题通常要选一条线」，然后答了黄线。"
+        },
+        {
+          "p": "这个失败模式叫「按答案惯例猜答案」：证据里没有干净答案时，模型用基准题的出题惯例补一个——比如「每道题总有一个正确选项」。它解释了 BabyVision 26%、CharXiv 21%、ChartQA Pro 12% 的失败。怎么改？在训练数据里加入「none」「cannot tell」这类答案，教模型学会弃权；再多加常规图表数据帮助不大。"
+        },
+        {
+          "fig": {
+            "type": "storyboard",
+            "title": "读对图，却按「基准惯例」猜了答案",
+            "subtitle": "示意：CharXiv 一道题的三步；琥珀色是出错的两步。",
+            "panels": [
+              {
+                "glyph": {
+                  "kind": "doc",
+                  "lines": 5,
+                  "select": [
+                    1,
+                    2
+                  ]
+                },
+                "title": "读对图",
+                "text": "推理里写明：没有一条线一直最高",
+                "tone": "base"
+              },
+              {
+                "glyph": {
+                  "kind": "chat",
+                  "turns": [
+                    {
+                      "role": "ai",
+                      "text": "基准题通常要选一条线",
+                      "tone": "hi"
+                    }
+                  ]
+                },
+                "title": "套惯例",
+                "text": "假设每道题总有一个正确选项",
+                "tone": "hi"
+              },
+              {
+                "glyph": {
+                  "kind": "dots",
+                  "total": 3,
+                  "hi": 3
+                },
+                "title": "答错",
+                "text": "三次尝试都选黄线，不会弃权",
+                "tone": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "p": "第二个例子在 DeepSWE（给代码 agent 真实仓库的功能需求）上。GLM-5.3 被要求让一种脚本语言改动字符串里的一个字符，读 s[-1] 本应返回最后一个字符。但 agent 假设「负下标不能用于赋值」——这条规则是从数组那里搬来的——接着删掉了自己的测试，最后恰好在那个测试用例上没通过隐藏测试。"
+        },
+        {
+          "p": "这个失败模式叫「自造规则」：规格没写清楚时，agent 用一条更严的规则填空，还为自己的假设辩护，连自己的测试都否定。它在 DeepSWE 上是 GLM-5.3（35 次失败里 9 次）、Kimi K3（47 次里 10 次）、Qwen 3.8（48 次里 10 次）的第一或第二常见失败原因；Kimi K3 在同一道题上发明了完全相同的规则。怎么改？训练时故意留规格空缺，让隐藏测试奖励「与现有代码一致」；删除失败测试应要求说明理由，并少给或不给强化学习奖励。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "好的失败模式定义长什么样",
+            "text": "它要解释一定比例的失败、定义无歧义（评审能一致判断），并且给出下一步做什么——上面两个例子都满足这三点。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "AutoFA 怎么工作：两套互补的方法",
+      "blocks": [
+        {
+          "p": "AutoFA 用两个「透镜」分析评估运行：一套自上而下，一套自下而上。"
+        },
+        {
+          "list": [
+            "自上而下分类：一个让大模型当裁判的组件（agentic judge）给每次失败从固定分类法里挑一个主因，并判定该怪谁——模型、评测框架，还是题目和评分器。每条分类要有证据支撑（引用轨迹事件和评分器输出），证据不足就弃权，超出分类法就标记出来；第二遍复审可以确认、修改或撤回。起点是 Scale AI 的「Model or Harness?」分类法（一个区分「模型错还是评测工具错」的分类法），再逐步扩充。",
+            "自下而上发现：找分类法还没命名的「未知的未知」。一个 coding agent 自动读轨迹、假设反复出现的失败机制，写成可复用的 Python 检测器（常含大模型分类器），再按覆盖、精确、吻合三方面评估和迭代；只有可靠且解释一定比例失败的检测器才进最终报告。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "两条互补的路径，互相校验",
+            "subtitle": "示意：蓝色是已有分类法（默认起点），琥珀色是自下而上发现的新模式。",
+            "glyph": {
+              "kind": "hub",
+              "center": {
+                "label": "评估运行",
+                "tone": "base"
+              },
+              "nodes": [
+                {
+                  "label": "自上而下：分类打标签",
+                  "tone": "def"
+                },
+                {
+                  "label": "自下而上：发现新模式",
+                  "tone": "hi"
+                }
+              ]
+            },
+            "note": "分类法给每次失败恰好一个标签；自下而上产出可复用检测器。"
+          }
+        },
+        {
+          "p": "两条路径互补。分类法给每次失败恰好一个标签，追溯到模型最早没恢复的那个错误，所以份额加起来正好 100%，可以跨模型、跨基准直接比较。自下而上产出的是可执行检测器，成功和失败样本都能跑，还能在后续模型版本（checkpoint）上重跑，跟踪失败模式随时间的变化。"
+        }
+      ]
+    },
+    {
+      "h": "分类法怎么进化：把「观察错误」拆开",
+      "blocks": [
+        {
+          "p": "团队先拿 Scale AI 分类法跑 4 个视觉基准：BabyVision（视觉推理）加三个图表基准 ChartMuseum、CharXiv、ChartQA Pro。结果是：平均 55% 的失败始于看错图（感知/观察问题），8% 是题目或评分器缺陷。"
+        },
+        {
+          "p": "但 Scale AI 分类法故意做得很宽，便于跨基准比较。在 BabyVision 上，光「观察失败」一个类别就占 89%。这只能告诉你模型看错了，说不出具体机制。自下而上发现则挖出几种不同的感知失败：幻觉出不存在的空间布局、高估立方体堆的高度、幻觉出对象或属性。"
+        },
+        {
+          "p": "把这些发现固化成新分类法。AutoFA 分类法 v1 新增 13 个失败模式：5 个描述「看错什么」（布局/结构、对象/属性、数量/关系、文字、视觉关联），6 个拆分推理失败，2 个评分器故障（错误参考答案、等价的正确答案被拒）。"
+        },
+        {
+          "fig": {
+            "type": "columns",
+            "title": "BabyVision 的「观察错误」，从一个大桶拆成三块",
+            "subtitle": "琥珀色是 AutoFA v1 拆出的细类，灰色是旧分类法的大桶；数值是占失败的比例（%）。",
+            "note": "同一批失败尝试（Nemotron 3.5 Super VL），只是标签粒度不同。",
+            "items": [
+              {
+                "label": "旧：观察错误（一桶）",
+                "value": 89,
+                "display": "89%",
+                "tone": "ref"
+              },
+              {
+                "label": "新：布局/结构误读",
+                "value": 43,
+                "display": "43%",
+                "tone": "hi"
+              },
+              {
+                "label": "新：对象/属性误读",
+                "value": 31,
+                "display": "31%",
+                "tone": "hi"
+              },
+              {
+                "label": "新：数量误读",
+                "value": 11,
+                "display": "11%",
+                "tone": "hi"
+              }
+            ]
+          }
+        },
+        {
+          "p": "同一批失败重新贴标签后，BabyVision 那个 89% 的大桶被拆成布局/结构 43%、对象/属性 31%、数量 11%。CharXiv 最主流的失败模式变成数量（38%），说明修法优先级不一样。细粒度分类还暴露出基准本身的问题：CharXiv 有 11% 的失败其实是参考答案错了，而不是模型错。"
+        },
+        {
+          "p": "这也回答了「旧分类法为什么不够」：它把 CharXiv 58% 的观察失败塞进一个桶，而自动发现会告诉你该补什么数据——教模型弃权的、问布局细节的、问数量与对象构成的。"
+        }
+      ]
+    },
+    {
+      "h": "效果怎么样：和一次性 agent 基线比",
+      "blocks": [
+        {
+          "p": "怎么判断一个失败模式检测器好不好？AutoFA 用基准自己的通过/失败结果当参考答案，打三个分："
+        },
+        {
+          "list": [
+            "Precision（精确度）：被标记的样本里真的失败的比例，按 30% 失败率重新标定，让失败率不同的基准可以公平比较。",
+            "Coverage（覆盖）：所有失败里被标记出来的比例。",
+            "Adherence（吻合度）：被标记的样本里真正表现出所述行为的比例，由大模型裁判抽样核对。"
+          ]
+        },
+        {
+          "p": "基线是一个一次性 coding agent：同样写检测器，但只跑一遍。在 Nemotron 3.5 Super VL 的同一批 4,110 次失败上，AutoFA 找到 31 个评为 Good 的失败模式，基线只找到 1 个；抽查里 AutoFA 的模式描述吻合率 78% 到 90%，基线 60% 到 69%。吻合度很重要：检测器抓对了样本、却给错解释，会把团队引向错误的修法。"
+        },
+        {
+          "p": "需要说明：这些数字来自 NVIDIA 自己在 4 个视觉基准、一个模型上的评估，不是第三方横评。"
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "同一批 4,110 次失败：AutoFA 解释更可靠，基线框得多但框错",
+            "subtitle": "琥珀色是 AutoFA，灰色是一次性 agent 基线（比例类数值为小数）。",
+            "note": "coverage 那一项基线更高，是因为它框住更多失败，但四分之一解释对不上。",
+            "legend": [
+              {
+                "tone": "hi",
+                "label": "AutoFA"
+              },
+              {
+                "tone": "ref",
+                "label": "一次性 agent 基线"
+              }
+            ],
+            "groups": [
+              {
+                "label": "Good 失败模式（个）",
+                "items": [
+                  {
+                    "label": "AutoFA",
+                    "value": 31,
+                    "display": "31",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "基线",
+                    "value": 1,
+                    "display": "1",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "Adherence 吻合度（混跑）",
+                "items": [
+                  {
+                    "label": "AutoFA",
+                    "value": 0.88,
+                    "display": "0.88",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "基线",
+                    "value": 0.75,
+                    "display": "0.75",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "Coverage 覆盖（混跑）",
+                "items": [
+                  {
+                    "label": "AutoFA",
+                    "value": 0.53,
+                    "display": "0.53",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "基线",
+                    "value": 0.63,
+                    "display": "0.63",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "BabyVision 几何平均",
+                "items": [
+                  {
+                    "label": "AutoFA",
+                    "value": 0.91,
+                    "display": "0.91",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "基线",
+                    "value": 0.61,
+                    "display": "0.61",
+                    "tone": "ref"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "精确度两边接近（0.75 到 0.97）。把三项取几何平均（三项乘起来开立方，任何一项太差都会拉低总分），AutoFA 在每个基准上都领先：BabyVision 上 0.91 对 0.61，ChartQA Pro 上 0.63 对 0.59——后者分数低，是因为题目缺陷本身封住了模型侧检测器的上限。"
+        },
+        {
+          "p": "把 4 个基准混在一起各跑一次时，两边几何平均打平（0.75），但原因不同：基线的 5 个宽检测器覆盖更多失败（63% 对 53%），AutoFA 的复审更稳（吻合度 0.88 对 0.75），且有 7 个 Good 模式、基线为 0。这个平局掩盖了关键差异：基线标记的东西里，四分之一并不是它声称的那个失败模式。"
+        }
+      ]
+    },
+    {
+      "h": "怎么开始用：为协作而设计",
+      "blocks": [
+        {
+          "p": "文章里的失败模式只来自少数几个模型和基准。其他团队测别的模型、别的评测框架，会撞见还没见过的机制。所以 AutoFA 设计成「每次分析都站在上次分析之上」。"
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "三类协作工作流",
+            "subtitle": "琥珀色是这次最核心的工作流：检测器跨运行复用。",
+            "items": [
+              {
+                "icon": "code",
+                "title": "跨运行复用检测器",
+                "desc": "检测器是 Python 代码，跑完不会消失；下次用 CLI 的 Continue from Library 接着查",
+                "tags": [
+                  "CLI"
+                ],
+                "tone": "hi"
+              },
+              {
+                "icon": "chat",
+                "title": "一起定修法",
+                "desc": "用 autofa serve 把报告发布成工作文档，团队成员直接留行动意见",
+                "tags": [
+                  "autofa serve"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "search",
+                "title": "扩充分类法",
+                "desc": "发现漏掉的失败模式，去 GitHub 开 failure-mode-proposal issue，附描述和示例轨迹",
+                "tags": [
+                  "GitHub"
+                ],
+                "tone": "base"
+              }
+            ]
+          }
+        },
+        {
+          "list": [
+            "复用检测器：检测器是代码，跑完不会消失。用 CLI 菜单里的 Continue from Library（或传入 run ID）接着查，看某个失败模式在下一个 checkpoint 上是否消失。团队计划维护一个开放检测器库，比如一个能抓住 CharXiv 超过一半失败的模式。",
+            "一起定修法：用 autofa serve 把报告发布成工作文档，同事在上面留行动意见。",
+            "扩充分类法：发现分类法漏掉的失败模式，去 GitHub 开 failure-mode-proposal issue，附上描述和示例轨迹。"
+          ]
+        },
+        {
+          "p": "上手方式：clone github.com/NVIDIA/AutoFA，在 Claude Code 或 Codex 里打开，让 agent 读 AGENTS.md，再分析你的 runs。"
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "价格和授权细节：博客说是开源，但没写许可证、商用条款，也没提是否有托管服务或收费项。",
+            "成熟度与时间表：这是首个版本；路线图里的数据/强化学习归因、评测框架侧失败检测、能力级分析、社区贡献流程，都没有具体上线时间。",
+            "更大范围的对照：评估只在 Nemotron 3.5 Super VL 的 4,110 次失败和 4 个视觉基准上做；对其他模型家族、代码/agent 基准的覆盖面没给。",
+            "与其他失败分析工具的对比：目前只和一次性 agent 基线比，没有和现有同类工具直接对照。",
+            "社区流程细节：说会做端到端贡献工作流，但没写多久、怎么评审、谁来合并。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值在于把「分数」变成「下一步动作」。如果你负责模型的数据、奖励或评测，AutoFA 能告诉你该补哪类数据、改哪条奖励、修哪道题，而不是笼统地「再训一版看看」。"
+        },
+        {
+          "p": "代价是它偏开发者工具：要会跑 CLI、读轨迹，最好有 Claude Code 或 Codex 这类 agent 环境配合；检测器质量依赖大模型裁判抽样核对，团队里得有人懂评测。"
+        },
+        {
+          "list": [
+            "如果你在训多模态或图表模型、评估分数卡住不动，值得先用它找出「看错什么」。",
+            "如果你在做代码 agent、总在某些隐藏测试上翻车，可以用它定位「自造规则」这类模式。",
+            "如果你只想要一个排行榜分数，用它意义不大；它的输出是给「接下来怎么改」用的。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "AutoFA: Towards Targeted AI Improvement",
+      "publisher": "NVIDIA",
+      "date": "2026-11-30",
+      "url": "https://huggingface.co/blog/nvidia/autofa"
+    },
+    "more": [],
+    "note": "图 3（故事板）为示意，任务细节取自原文 CharXiv 例子；文中所有数字均来自 NVIDIA 这篇博客，是其自有评估的结果，覆盖范围为文中列出的几个基准与模型，不是第三方横评。"
+  },
+  "claims": [
+    {
+      "text": "AutoFA 博客发布于 2026 年 11 月 30 日",
+      "value": "November 30, 2026",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "2026 年 11 月 30 日",
+      "quote": "November 30, 2026"
+    },
+    {
+      "text": "「按答案惯例猜答案」解释了 BabyVision 26% 的失败",
+      "value": "26%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "26%",
+      "quote": "It explains 26% of BabyVision failures, 21% on CharXiv and 12% on ChartQA Pro."
+    },
+    {
+      "text": "同一失败模式解释了 CharXiv 21% 的失败",
+      "value": "21%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "21%",
+      "quote": "It explains 26% of BabyVision failures, 21% on CharXiv and 12% on ChartQA Pro."
+    },
+    {
+      "text": "同一失败模式解释了 ChartQA Pro 12% 的失败",
+      "value": "12%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "12%",
+      "quote": "It explains 26% of BabyVision failures, 21% on CharXiv and 12% on ChartQA Pro."
+    },
+    {
+      "text": "「自造规则」在 DeepSWE 上是 GLM-5.3 的失败原因之一，35 次失败里 9 次",
+      "value": "9 of 35",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "35 次失败里 9 次",
+      "quote": "GLM-5.3 (9 of 35 failures)"
+    },
+    {
+      "text": "Kimi K3 在 DeepSWE 上 47 次失败里 10 次源于同一模式",
+      "value": "10 of 47",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "47 次里 10 次",
+      "quote": "Kimi K3 (10 of 47)"
+    },
+    {
+      "text": "Qwen 3.8 在 DeepSWE 上 48 次失败里 10 次源于同一模式",
+      "value": "10 of 48",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "48 次里 10 次",
+      "quote": "Qwen 3.8 (10 of 48)"
+    },
+    {
+      "text": "平均 55% 的失败始于看错图（感知/观察问题）",
+      "value": "55%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "平均 55%",
+      "quote": "perception observation issues come first, with 55% of failures on average starting from a misread image"
+    },
+    {
+      "text": "8% 的失败是题目或评分器缺陷",
+      "value": "8%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "8%",
+      "quote": "8% are task or grader defects"
+    },
+    {
+      "text": "在 BabyVision 上，「观察失败」一个类别占 89%",
+      "value": "89%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "89%",
+      "quote": "On BabyVision, a single category, Observation failure, accounts for 89% of failures"
+    },
+    {
+      "text": "AutoFA 分类法 v1 新增 13 个失败模式",
+      "value": "13",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "13 个",
+      "quote": "AutoFA's taxonomy version 1 adds 13"
+    },
+    {
+      "text": "其中 5 个描述「看错什么」",
+      "value": "five",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "5 个",
+      "quote": "five that name what was misread"
+    },
+    {
+      "text": "其中 6 个拆分推理失败",
+      "value": "six",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "6 个",
+      "quote": "six that split reasoning failures"
+    },
+    {
+      "text": "其中 2 个是评分器故障",
+      "value": "two",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "2 个",
+      "quote": "two grader faults"
+    },
+    {
+      "text": "BabyVision 的布局/结构误读占 43%",
+      "value": "43%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "43%",
+      "quote": "misinterpretation of layout or structure (43%), objects or attributes (31%), and quantities (11%)"
+    },
+    {
+      "text": "BabyVision 的对象/属性误读占 31%",
+      "value": "31%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "31%",
+      "quote": "misinterpretation of layout or structure (43%), objects or attributes (31%), and quantities (11%)"
+    },
+    {
+      "text": "BabyVision 的数量误读占 11%",
+      "value": "11%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "11%",
+      "quote": "misinterpretation of layout or structure (43%), objects or attributes (31%), and quantities (11%)"
+    },
+    {
+      "text": "CharXiv 最主流的失败模式是数量，占 38%",
+      "value": "38%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "38%",
+      "quote": "CharXiv's most prevalent failure mode involves quantities (38%)"
+    },
+    {
+      "text": "CharXiv 有 11% 的失败是参考答案错了",
+      "value": "11%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "11%",
+      "quote": "11% of CharXiv's failures are attributable to incorrect reference answers"
+    },
+    {
+      "text": "旧分类法把 CharXiv 58% 的观察失败塞进一个桶",
+      "value": "58%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "58%",
+      "quote": "it put most observation failures into one bucket for CharXiv (58%)"
+    },
+    {
+      "text": "Precision 按 30% 失败率重新标定",
+      "value": "30%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "30%",
+      "quote": "rescaled to a 30% failure rate"
+    },
+    {
+      "text": "评估在 Nemotron 3.5 Super VL 的 4,110 次失败上进行",
+      "value": "4,110",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "4,110",
+      "quote": "on the same 4,110 failed attempts by Nemotron 3.5 Super VL"
+    },
+    {
+      "text": "AutoFA 找到 31 个评为 Good 的失败模式，基线只有 1 个",
+      "value": "31",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "31 个",
+      "quote": "AutoFA found 31 Good failure modes to one"
+    },
+    {
+      "text": "AutoFA 的模式描述吻合率是 78% 到 90%",
+      "value": "78 to 90%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "78% 到 90%",
+      "quote": "its claims adhered to 78 to 90% of reviewed matches against 60 to 69%"
+    },
+    {
+      "text": "基线的模式描述吻合率是 60% 到 69%",
+      "value": "60 to 69%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "60% 到 69%",
+      "quote": "its claims adhered to 78 to 90% of reviewed matches against 60 to 69%"
+    },
+    {
+      "text": "两边精确度都落在 0.75 到 0.97",
+      "value": "0.75 to 0.97",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.75 到 0.97",
+      "quote": "Precision is similar for both (0.75 to 0.97)"
+    },
+    {
+      "text": "BabyVision 上 AutoFA 几何平均 0.91 对基线 0.61",
+      "value": "0.91",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.91",
+      "quote": "from 0.91 against 0.61 on BabyVision to 0.63 against 0.59 on ChartQA Pro"
+    },
+    {
+      "text": "BabyVision 上基线几何平均为 0.61",
+      "value": "0.61",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.61",
+      "quote": "from 0.91 against 0.61 on BabyVision to 0.63 against 0.59 on ChartQA Pro"
+    },
+    {
+      "text": "ChartQA Pro 上 AutoFA 几何平均为 0.63",
+      "value": "0.63",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.63",
+      "quote": "from 0.91 against 0.61 on BabyVision to 0.63 against 0.59 on ChartQA Pro"
+    },
+    {
+      "text": "ChartQA Pro 上基线几何平均为 0.59",
+      "value": "0.59",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.59",
+      "quote": "from 0.91 against 0.61 on BabyVision to 0.63 against 0.59 on ChartQA Pro"
+    },
+    {
+      "text": "把 4 个基准混跑时两边几何平均打平在 0.75",
+      "value": "0.75",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.75",
+      "quote": "There the two tie on the geometric mean (0.75)"
+    },
+    {
+      "text": "基线的 5 个宽检测器覆盖 63% 的失败",
+      "value": "63%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "63%",
+      "quote": "The baseline's five broad detectors catch more failures (63% against 53%)"
+    },
+    {
+      "text": "AutoFA 混跑时覆盖 53% 的失败",
+      "value": "53%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "53%",
+      "quote": "The baseline's five broad detectors catch more failures (63% against 53%)"
+    },
+    {
+      "text": "混跑时 AutoFA 吻合度 0.88 对基线 0.75",
+      "value": "0.88",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.88",
+      "quote": "adherence 0.88 against 0.75"
+    },
+    {
+      "text": "混跑时基线吻合度为 0.75",
+      "value": "0.75",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "0.75",
+      "quote": "adherence 0.88 against 0.75"
+    },
+    {
+      "text": "混跑时 AutoFA 有 7 个 Good 模式，基线为 0",
+      "value": "7",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "7 个",
+      "quote": "include 7 Good failure modes to none"
+    },
+    {
+      "text": "基线标记的东西里有四分之一不是它声称的失败模式",
+      "value": "a quarter",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "四分之一（25%）",
+      "quote": "a quarter of what the baseline flags is not what its detectors claim"
+    },
+    {
+      "text": "计划中的 CharXiv 误读检测器能抓住超过一半的失败",
+      "value": "over half",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "超过一半",
+      "quote": "one for CharXiv misreads that catches over half of that benchmark's failures"
+    },
+    {
+      "text": "先用 Scale AI 分类法跑了 4 个视觉基准",
+      "value": "four",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "4 个",
+      "quote": "We first ran Scale AI's taxonomy on four visual benchmarks"
+    },
+    {
+      "text": "CharXiv 例子中模型在三次尝试里都答了黄线",
+      "value": "three",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "三次",
+      "quote": "in all three attempts"
+    },
+    {
+      "text": "分类法给每次失败恰好一个标签，份额加起来是 100%",
+      "value": "100%",
+      "source_url": "https://huggingface.co/blog/nvidia/autofa",
+      "as_written": "100%",
+      "quote": "the shares add up to 100%"
+    }
+  ],
+  "cover": {
+    "headline": "NVIDIA AutoFA 发布",
+    "highlight": "不只报失败率，还讲为什么失败",
+    "big": {
+      "value": "31",
+      "unit": "个",
+      "label": "评为 Good 的失败模式（基线 1 个）"
+    }
+  },
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "39c5aa0c08",
+    "tier": "primary",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-01T08:01:42.050Z"
+  }
+}
