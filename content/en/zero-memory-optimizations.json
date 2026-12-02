@@ -1,0 +1,733 @@
+{
+  "slug": "zero-memory-optimizations",
+  "category": "paper",
+  "publisher": "Microsoft",
+  "date": "2019-10-04",
+  "title": "ZeRO: stop making every GPU carry the full ledger—data parallelism trains 100B-parameter models",
+  "summary": "ZeRO partitions the optimizer state, gradients, and parameters that data-parallel training would otherwise duplicate on every GPU. The first two stages cut per-GPU memory to about one-fourth and one-eighth without adding any communication; the third stage makes memory fall linearly with GPU count. We checked the memory tables against the formulas, recomputed activations and throughput, and found one configuration whose parameter count doesn't add up, plus a few inconsistent figures.",
+  "ai_summary": "“ZeRO: Memory Optimizations Toward Training Trillion Parameter Models” (Rajbhandari, Rasley, Ruwase, and He, Microsoft, SC20) analyzes where memory goes in large-model training: about 16 bytes per parameter of model state under mixed-precision Adam, plus residual state such as activations, buffers, and fragmentation. ZeRO-DP shards optimizer state, gradients, and parameters in three stages; the first two keep data-parallel communication volume unchanged, while the third adds 50%. ZeRO-R partitions activation checkpoints, caps buffer size, and defragments memory. The implemented ZeRO-100B reaches about 15 PetaFLOPS on 400 V100 GPUs, can train a 170-billion-parameter model, and powered the 17-billion-parameter Turing-NLG.",
+  "brief": [
+    "The problem: data parallelism duplicates the full model state on every GPU, so large models don't fit; model parallelism becomes very inefficient once it spans multiple servers.",
+    "The method: shard optimizer state, gradients, and parameters across GPUs in three stages, then use activation partitioning, fixed-size buffers, and memory defragmentation to save the rest.",
+    "The result: about 15 PetaFLOPS on 400 V100s, enough to train a 170B-parameter model; 13B-parameter models can be trained without model parallelism.",
+    "Caveats: one configuration in Table 4 doesn't produce the stated parameter count; the paper gives two different activation-memory figures for the 100B model, 60GB and 33GB."
+  ],
+  "paper": {
+    "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+    "authors": "Samyam Rajbhandari, Jeff Rasley, Olatunji Ruwase, Yuxiong He",
+    "org": "Microsoft",
+    "venue": "SC20",
+    "year": 2019,
+    "arxiv": "1910.02054",
+    "url": "https://arxiv.org/abs/1910.02054"
+  },
+  "cover": {
+    "headline": "Zero Redundancy Optimizer",
+    "highlight": "Each GPU keeps only a shard",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "A full copy per GPU"
+        },
+        {
+          "label": "Sharded across GPUs",
+          "tone": "hi"
+        },
+        {
+          "label": "Memory drops linearly"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "Bottom line: what this paper actually did",
+      "blocks": [
+        {
+          "p": "In October 2019, Microsoft's Samyam Rajbhandari, Jeff Rasley, Olatunji Ruwase, and Yuxiong He posted the paper. This article is based on the May 2020 v3, which was later included at the SC20 supercomputing conference. The ZeRO (Zero Redundancy Optimizer) it introduces is the core of Microsoft's open-source training library DeepSpeed; the “ZeRO-1/2/3” stages people refer to today come from this paper, and PyTorch FSDP follows the same idea."
+        },
+        {
+          "p": "Memory is the problem. The most common approach, data parallelism, keeps a full copy of the model parameters, gradients, and optimizer state on every GPU and splits only the data. Once a model gets large enough, it no longer fits on one device: the paper says data parallelism runs out of memory beyond 1.4 billion parameters on a 32GB V100. Model parallelism—splitting each layer across GPUs—saves memory, but it communicates often, and efficiency collapses once it spans more than one server.",
+          "plain": {
+            "title": "Everyone carries the whole dictionary.",
+            "text": "Four people split up a translation project, each taking different chapters (data parallelism), but each person still has to hold a full set of dictionaries and notes. The more people, the more duplicated dictionaries. ZeRO's idea: tear the dictionary into four parts, give everyone one part, and let them borrow the rest when they need it.",
+            "pic": "zr-copy"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-paragraph version",
+            "text": "ZeRO shards the “model state” that data-parallel training would otherwise duplicate on every GPU. Shard only the optimizer state (P_os), and per-GPU memory drops to about one-fourth with no change in communication; add gradient sharding (P_os+g), and it drops to about one-eighth, still with no change; add parameter sharding (P_os+g+p), and memory falls linearly with GPU count while communication rises by half. The paper implements the first two stages plus a set of optimizations for activations, buffers, and fragmentation (ZeRO-R), trains models in the 100B-parameter class at about 15 PetaFLOPS on 400 V100s, can train a 13B-parameter model without model parallelism, and powered Turing-NLG (17B parameters), then the largest language model."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts you'll need",
+            "list": [
+              "**Data parallelism vs. model parallelism**: data parallelism puts a full model on every GPU and splits the data; model parallelism splits the model itself across GPUs.",
+              "**Mixed-precision training**: forward and backward passes run in 16-bit floating point, while the optimizer keeps a 32-bit copy of parameters for speed without giving up stability.",
+              "**Adam optimizer**: in addition to parameters and gradients, it stores two states per parameter, momentum and variance (see our Adam explainer)."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Where all the memory goes",
+      "blocks": [
+        {
+          "p": "The paper opens with an example: a 1.5B-parameter GPT-2 needs only 3GB to store its parameters in 16-bit precision, yet it won't train on a 32GB GPU. Two things fill the memory:"
+        },
+        {
+          "formula": {
+            "expr": "Model state = 2Ψ + 2Ψ + KΨ = 16Ψ bytes",
+            "parts": [
+              {
+                "sym": "Ψ",
+                "desc": "Number of parameters"
+              },
+              {
+                "sym": "2Ψ + 2Ψ",
+                "desc": "fp16 parameters and fp16 gradients"
+              },
+              {
+                "sym": "K",
+                "desc": "Multiplier for optimizer state; mixed-precision Adam stores an fp32 parameter copy, momentum, and variance at 4 bytes each, so K = 12."
+              }
+            ],
+            "note": "For a 1.5B-parameter GPT-2: 16 bytes/param × 1.5B params = 24GB, far more than the 3GB the parameters themselves occupy."
+          },
+          "plain": {
+            "title": "Every parameter carries 16 bytes.",
+            "text": "A parameter itself uses only 2 bytes, but trailing behind it are its gradient (2 bytes) and the optimizer's three books: an fp32 copy, momentum, and variance, 4 bytes each. The books are the bulk of the cost.",
+            "pic": "zr-16"
+          }
+        },
+        {
+          "p": "**Residual state**: this includes activations, temporary buffers, and fragmented memory. For a 1.5B-parameter GPT-2 with sequence length 1K and batch size 32, activations need about 60GB. Activation checkpointing—storing only a subset and recomputing during the backward pass—cuts that to about 8GB at the cost of roughly 33% recomputation. Flattening all gradients into a single fp32 buffer for communication takes 6GB for 1.5B parameters. When fragmentation is severe, training can report out-of-memory even with more than 30% of GPU memory still free."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math: how large are activations?",
+            "subtitle": "Using the paper's footnote estimate: activation elements ≈ 12 × hidden dimension × batch size × sequence length × layers, stored in 16 bits. Model configurations come from Table 4; calculations are ours.",
+            "columns": [
+              "Case (batch 32, sequence 1024)",
+              "Calculation",
+              "Result"
+            ],
+            "rows": [
+              [
+                "GPT-2 1.5B (48 layers, hidden 1600), all activations",
+                "12 × 1600 × 32 × 1024 × 48 × 2 bytes",
+                "About 60.4GB"
+              ],
+              [
+                "100B (125 layers, hidden 8192), one checkpoint per layer",
+                "8192 × 32 × 1024 × 125 × 2 bytes",
+                "About 67GB"
+              ]
+            ],
+            "note": "The first row matches the paper's “about 60GB.” The second corresponds to two statements in the paper: Section 3.2 says the 100B model needs about 60GB even with checkpointing, while Section 6.1 says storing checkpoints per GPU under the same settings takes about 33GB. Computing in 16-bit gives about 67GB; 33GB is exactly the element count (about 33.5 billion), not the byte count (see “A few details worth noticing” below)."
+          }
+        }
+      ]
+    },
+    {
+      "h": "ZeRO-DP: slicing the model state",
+      "blocks": [
+        {
+          "p": "The authors make three observations. Data parallelism has coarse-grained computation and little communication, so it scales better than model parallelism, but it duplicates model state on every GPU and wastes memory. And both data and model parallelism keep all model state for the entire training run, even though not all of it is needed at every moment."
+        },
+        {
+          "list": [
+            "**P_os (optimizer state partitioning)**: each of the N_d GPUs stores and updates 1/N_d of the optimizer state and its corresponding parameters, then all-gathers the full updated parameters at the end of each step. Per-GPU model state falls from 4Ψ + KΨ to 4Ψ + KΨ/N_d; for large N_d this is about 4Ψ, or one-fourth.",
+            "**P_os+g (adding gradient sharding)**: each GPU only needs gradients for the parameters it owns, so during backprop the gradients are reduce-scattered directly to the owning GPU and freed everywhere else. Per-GPU memory is about 2Ψ, or one-eighth.",
+            "**P_os+g+p (adding parameter sharding)**: each GPU also keeps only its share of the parameters. When the forward or backward pass reaches a layer, the owning GPU broadcasts that layer's parameters, then they're discarded once used. Per-GPU memory is about 16Ψ/N_d, falling linearly with GPU count."
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Per-GPU memory for a 7.5B model (GB)",
+            "subtitle": "From Table 1 of the paper; the formula row was rechecked by us with Ψ = 7.5B and K = 12.",
+            "columns": [
+              "Data-parallel degree N_d",
+              "P_os",
+              "P_os+g",
+              "P_os+g+p"
+            ],
+            "rows": [
+              [
+                "1 (plain data parallelism)",
+                "120",
+                "120",
+                "120"
+              ],
+              [
+                "4",
+                "52.5",
+                "41.3",
+                "30"
+              ],
+              [
+                "16",
+                "35.6",
+                "21.6",
+                "7.5"
+              ],
+              [
+                "64",
+                "31.4",
+                "16.6",
+                "1.88"
+              ],
+              [
+                "1024",
+                "30.1",
+                "15.1",
+                "0.12"
+              ],
+              [
+                "Formula",
+                "30 + 90/N_d",
+                "15 + 105/N_d",
+                "120/N_d"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "Recalculating from the formulas, the entire 7.5B column matches. The 128B and 1T columns in Table 1 also largely agree; a few values are truncated rather than rounded (for example, for the 1T model at N_d = 64, P_os+g is 2218.75 by formula but the table prints 2218)."
+          },
+          "plain": {
+            "title": "Three stages of sharding",
+            "text": "The first stage splits only the thickest ledger (optimizer state), the second also splits gradients, and the third splits the parameters themselves. Each additional stage shrinks what every worker has to hold.",
+            "pic": "zr-stages"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math: what fits on a 32GB GPU with 64-way data parallelism",
+            "subtitle": "Model state only, excluding activations; computed by us from the formulas above.",
+            "columns": [
+              "Setup",
+              "Bytes per parameter per GPU",
+              "Maximum parameter count",
+              "Paper's claim"
+            ],
+            "rows": [
+              [
+                "Plain data parallelism",
+                "16",
+                "2B",
+                "Measured under 1.5B"
+              ],
+              [
+                "P_os",
+                "4 + 12/64 ≈ 4.19",
+                "About 7.6B",
+                "7.5B"
+              ],
+              [
+                "P_os+g",
+                "2 + 14/64 ≈ 2.22",
+                "About 14.4B",
+                "14B"
+              ],
+              [
+                "P_os+g+p",
+                "16/64 = 0.25",
+                "128B",
+                "128B"
+              ]
+            ],
+            "note": "At N_d = 1024, P_os+g+p needs only 16 bytes ÷ 1024 × 1 trillion ≈ 15.6GB per GPU—that's where the claim “1024 GPUs can hold a trillion-parameter model” comes from."
+          },
+          "plain": {
+            "title": "The dictionary, kept in pieces.",
+            "text": "A trillion parameters, with each parameter's ledger and gradient taking 16 bytes, add up to 16TB. Split across 1024 GPUs, each GPU keeps only about 15.6GB—fits on a 32GB card.",
+            "pic": "zr-share"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Communication: sharding isn't free",
+      "blocks": [
+        {
+          "p": "Plain data parallelism does one all-reduce over gradients per step. An efficient implementation breaks that into two steps: reduce-scatter, then all-gather, each moving Ψ elements, for a total of 2Ψ."
+        },
+        {
+          "list": [
+            "**P_os+g**: gradients only need a reduce-scatter to the owning GPUs (Ψ); after the update, an all-gather collects the parameters (Ψ), still 2Ψ—exactly the same as plain data parallelism. In other words, the first two stages save memory for free.",
+            "**P_os+g+p**: each layer's parameters are all-gathered once in the forward pass (Ψ) and again in the backward pass (Ψ); with the gradient reduce-scatter (Ψ), that's 3Ψ, or 1.5× plain data parallelism."
+          ],
+          "plain": {
+            "title": "The communication ledger",
+            "text": "Previously, the summary sheet was sent out and then brought back: two trips. The first two stages just change how it's sent, still two trips. The third stage borrows parameters once in the forward pass and once in backward, adding a trip: three.",
+            "pic": "zr-comm"
+          }
+        }
+      ]
+    },
+    {
+      "h": "ZeRO-R: cleaning up the remaining memory",
+      "blocks": [
+        {
+          "list": [
+            "**Partitioned activation checkpoints (P_a)**: model parallelism requires each GPU to hold a full copy of the input activations, which is wasteful. ZeRO splits activation checkpoints across the model-parallel GPUs and all-gathers them when needed, so activation memory drops with the model-parallel degree. For very large models, the slices can also go to CPU memory (P_a+cpu). In Megatron-LM, each Transformer block normally does six all-reduces; P_a adds one all-gather, increasing communication by less than 10%.",
+            "**Fixed-size buffers (C_B)**: for efficient communication, implementations often flatten all parameters or gradients into one large buffer, but that grows linearly with the model (a 3B-parameter fp32 buffer needs 12GB). ZeRO instead uses a buffer that is large enough but fixed in size.",
+            "**Memory defragmentation (M_D)**: activation checkpoints and parameter gradients are long-lived, while discarded activations and activation gradients are short-lived. Interleaving them causes fragmentation. ZeRO pre-allocates contiguous memory blocks and moves long-lived tensors into them as needed."
+          ]
+        },
+        {
+          "p": "Model parallelism still has a role: with P_a, it can reduce activation memory for very large models, and when data parallelism alone would force a batch size too large for good convergence, a little model parallelism can help. Combined, ZeRO and model parallelism can theoretically cut per-GPU memory to 1/(N_d × N_m).",
+          "plain": {
+            "title": "Empty parking spots",
+            "text": "A parking lot has seven empty spaces, but a bus needs six contiguous ones. The empty spots are scattered, so the bus can't park. ZeRO's fix is to reserve a continuous zone for long-term parking instead of mixing those cars with short-term visitors.",
+            "pic": "zr-frag"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiments: ZeRO-100B",
+      "blocks": [
+        {
+          "p": "The implemented version is called ZeRO-100B: P_os+g plus all of ZeRO-R, but no parameter partitioning (P_p). The hardware is 400 V100 GPUs (25 DGX-2 nodes with 800Gbps between nodes). Models are GPT-2-style Transformers of varying depth and width, compared against PyTorch Distributed Data Parallel and Megatron-LM from September 2019."
+        },
+        {
+          "list": [
+            "**Bigger models**: with model parallelism, ZeRO-100B efficiently trains a 170B-parameter model. Megatron alone becomes inefficient beyond 40B parameters because once model parallelism spans multiple servers, GPU-to-GPU bandwidth drops from 300GB/s per link on NVSwitch to 12.5GB/s on InfiniBand.",
+            "**Faster**: for models from 8B to 100B parameters, average throughput is 15 PetaFLOPS—over 30% of hardware peak—and up to 10× faster than the baseline.",
+            "**Superlinear scaling**: for a 60B-parameter model going from 64 to 400 GPUs, throughput more than doubles when GPU count doubles, because each GPU holds less model state and can fit a larger batch, raising compute efficiency.",
+            "**No model changes needed**: it trains a 13B-parameter model without model parallelism, averaging over 40 TFLOPS per GPU on 128 GPUs. Without ZeRO, data parallelism maxes out at 1.4B parameters and under 20 TFLOPS per GPU.",
+            "**Turing-NLG**: trained with ZeRO-100B, this 17B-parameter language model was the world's largest as of May 2020, at 41.4 TFLOPS per GPU."
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math: throughput and time",
+            "subtitle": "Raw numbers come from Sections 1, 9, and 10 of the paper; conversions are ours.",
+            "columns": [
+              "Item",
+              "Calculation",
+              "Result"
+            ],
+            "rows": [
+              [
+                "400-GPU total throughput",
+                "38 TFLOPS per GPU × 400",
+                "15.2 PFLOPS, consistent with “over 15”"
+              ],
+              [
+                "Fraction of peak",
+                "15 ÷ (400 × 125 TFLOPS)",
+                "About 30%, consistent with “over 30%”"
+              ],
+              [
+                "Megatron 40B model across two DGX-2 nodes",
+                "About 5 TFLOPS per GPU ÷ 125",
+                "About 4%, consistent with “under 5%”"
+              ],
+              [
+                "Training time for a trillion-parameter model",
+                "BERT-Large's 67 minutes × 3000",
+                "About 140 days, consistent with the paper"
+              ],
+              [
+                "“3000×” compute",
+                "1 trillion ÷ 330 million",
+                "About 3030"
+              ]
+            ],
+            "note": "Peak is based on the V100 Tensor Core figure of 125 TFLOPS. The authors also admit that even if memory fits, a trillion-parameter model on the clusters of that time could take more than a year and requires exascale computing."
+          },
+          "plain": {
+            "title": "The more GPUs, the more each one can do.",
+            "text": "Normally, adding workers yields linear speedup at best, or less because of coordination overhead. With ZeRO, every new GPU reduces what each GPU has to carry; the freed memory lets it process more data, so each GPU works more efficiently.",
+            "pic": "zr-super"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Theoretical max model vs. measured",
+            "subtitle": "From Table 2 (32GB per GPU); “measured ÷ theoretical” is computed by us.",
+            "columns": [
+              "Model-parallel degree",
+              "GPU count",
+              "P_os theoretical",
+              "P_os measured",
+              "Measured ÷ theoretical"
+            ],
+            "rows": [
+              [
+                "1",
+                "64",
+                "7.6B",
+                "6.2B",
+                "About 82%"
+              ],
+              [
+                "4",
+                "256",
+                "30.4B",
+                "25B",
+                "About 82%"
+              ],
+              [
+                "16",
+                "1024",
+                "121.6B",
+                "100B",
+                "About 82%"
+              ]
+            ],
+            "note": "Table 2's caption says the measured sizes “match the theoretical maximum”; they are actually about 80% of theoretical, with the gap made up by activations, buffers, and other residual state."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**A trillion parameters is only a theoretical analysis**: the implemented ZeRO-100B does not include parameter partitioning; the “1024 GPUs train a trillion parameters” claim is extrapolated from the memory formulas, and there wasn't enough compute at the time to actually train such a model.",
+            "**Depends on high-bandwidth networking**: P_os+g has the same communication volume as plain data parallelism, but still needs sufficient inter-node bandwidth; P_p adds another 50%.",
+            "**Superlinear speedup depends on batch size**: the throughput gains come from larger per-GPU batch sizes, and a global batch that is too large can hurt convergence; the paper only mentions this in a footnote.",
+            "**Dated baseline**: Megatron-LM is the September 2019 open-source release, and the paper doesn't compare throughput against contemporaneous pipeline-parallel schemes like GPipe or PipeDream."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**ZeRO-3 and FSDP**: DeepSpeed later implemented parameter sharding (ZeRO stage 3); PyTorch Fully Sharded Data Parallel (FSDP) adopted the same sharding approach and became a common tool for training large models.",
+            "**ZeRO-Offload and ZeRO-Infinity (2021)**: they offload optimizer state and computation to the CPU, and even to NVMe storage, letting a single GPU train models with tens of billions of parameters.",
+            "**3D parallelism**: data parallelism (ZeRO), tensor parallelism (Megatron), and pipeline parallelism are combined to train very large models, such as the 530-billion-parameter Megatron-Turing NLG from Microsoft and NVIDIA.",
+            "**The GPT-3 era**: two weeks after this paper appeared, the 175-billion-parameter GPT-3 paper was released (see our GPT-3 explainer), and the “world's largest language model” record was soon overtaken."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noticing",
+      "blocks": [
+        {
+          "list": [
+            "**One row in Table 4 can't produce the stated parameter count**: the 40B–60B row lists 88 and 132 layers with hidden dimension 4096. Using about 12 × hidden dimension² parameters per layer gives only about 17.7 billion and 26.6 billion; change the hidden dimension to 6144 and you get about 39.9 billion and 59.8 billion. Every other row in the table checks out.",
+            "**The paper gives two activation-memory figures for the same 100B model**: Section 3.2 says it still needs about 60GB even with activation checkpointing, while Section 6.1 says storing the checkpoints under the same batch size and sequence length takes about 33GB. Using Table 4's configuration (125 layers, hidden 8192), one checkpoint per layer comes to about 33.5 billion elements, or about 67GB in 16-bit storage. The 33GB figure looks like the element count mistaken for bytes.",
+            "**The “8×” claim rests on a shifting baseline**: Section 1 puts ZeRO's 170B next to “Megatron cannot efficiently exceed 40B” and then says “model size increases by more than 8×”; but 170B ÷ 40B is about 4.3×. The 8× only works against the 16B–20B range for Megatron on a single DGX-2 quoted in Section 9.",
+            "**Three different data-parallel ceilings**: Section 1 says it runs out of memory beyond 1.4B parameters, Section 5.4 says under 1.5B, and Table 2's measured result is 1.3B.",
+            "**“Measured matches theory”**: Table 2's caption says the measured P_os model sizes match the theoretical maximum, but they are actually only about 80%.",
+            "**Wrong dataset name**: Section 10.6 says Turing-NLG has perplexity 10.21 on “Webtext-103”; it should be WikiText-103.",
+            "**Minor typos**: “pptimizer”, “hiders”, one occurrence of P_os+g+p written as “P_os+p+g”, and Table 2's caption still uses the old name “ZeRO-OS”."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and confirmed",
+            "list": [
+              "All 15 values for the 7.5B model in Table 1 match the formulas; the 128B and 1T columns show only single-digit differences caused by truncation.",
+              "Table 2 theoretical maxima: 32 ÷ (4 + 12/64) ≈ 7.6B, 32 ÷ (2 + 14/64) ≈ 14.4B, 32 × 64 ÷ 16 = 128B; each doubling of model parallelism doubles each column.",
+              "The other Table 4 configurations: 48 layers × 1600 ≈ 1.5B, 72 layers × 3072 ≈ 8.2B, 125 layers × 8192 ≈ 100.7B, 212 layers × 8192 ≈ 170.7B, 75 layers × 8192 ≈ 60.4B.",
+              "The fp32 buffer is 6GB for 1.5B parameters and 12GB for 3B parameters; 16TB ÷ 1024 ≈ 15.6GB; Megatron's communication is about 12 × message size per block, and P_a adds only one more message size, about 8%, matching “under 10%.”"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "In mixed-precision Adam training, about how many bytes of model state does each parameter require?",
+            "options": [
+              "2",
+              "4",
+              "16",
+              "32"
+            ],
+            "answer": 2,
+            "why": "fp16 parameters 2 + fp16 gradients 2 + fp32 parameters, momentum, and variance 4 each = 16 bytes."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Relative to plain data parallelism, how much communication does ZeRO stage 2 (P_os+g) require?",
+            "options": [
+              "The same.",
+              "1.5×.",
+              "2×.",
+              "N_d×."
+            ],
+            "answer": 0,
+            "why": "reduce-scatter gradients Ψ + all-gather parameters Ψ = 2Ψ total, the same as all-reduce."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does P_os+g+p have 1.5× the communication of plain data parallelism?",
+            "options": [
+              "It has to send optimizer state.",
+              "The forward and backward passes each all-gather parameters once, plus a gradient reduce-scatter, for 3Ψ.",
+              "It has to send activations.",
+              "It has to synchronize random number generators."
+            ],
+            "answer": 1,
+            "why": "Plain data parallelism is 2Ψ."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does ZeRO-100B show superlinear speedup?",
+            "options": [
+              "The more GPUs, the less communication.",
+              "Each GPU holds less model state, so it can use a larger per-GPU batch and compute more efficiently.",
+              "It uses better algorithms.",
+              "Measurement error."
+            ],
+            "answer": 1,
+            "why": "This comes from ZeRO-DP memory dropping as GPU count rises."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer the following questions:"
+        },
+        {
+          "list": [
+            "What do model state and residual state each include?",
+            "How much memory does each of ZeRO-DP's three sharding stages save, and how much communication does each require?",
+            "Why do the first two sharding stages have the same communication volume as plain data parallelism?",
+            "What redundancy does partitioning activation checkpoints solve?",
+            "Which optimizations did the paper actually implement, and which are only theoretical analysis?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (arXiv v3)",
+      "publisher": "arXiv",
+      "date": "2020-05-13",
+      "url": "https://arxiv.org/abs/1910.02054"
+    },
+    "note": "This article is based on arXiv v3. The memory-formula checks, maximum model sizes, activation estimates, Table 4 parameter counts, and throughput and time conversions were computed by us from the paper's figures. Later developments such as ZeRO-3, FSDP, ZeRO-Offload, ZeRO-Infinity, and Megatron-Turing NLG are drawn from other public sources and are not covered here."
+  },
+  "claims": [
+    {
+      "text": "1.4 billion",
+      "value": "1.4B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "runs out of memory for models with more than 1.4B parameters",
+      "as_written": "1.4 billion"
+    },
+    {
+      "text": "33%",
+      "value": "33%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "the total activations at the expense of 33% re-computation overhead",
+      "as_written": "33%"
+    },
+    {
+      "text": "30%",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "resulting in out of memory issue with over 30% of memory still available",
+      "as_written": "30%"
+    },
+    {
+      "text": "10×",
+      "value": "10x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "8x increase in model size and 10x increase in achievable performance",
+      "as_written": "10×"
+    },
+    {
+      "text": "170 billion",
+      "value": "170B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "ZeRO-100B runs 170B parameter models efficiently",
+      "as_written": "170 billion"
+    },
+    {
+      "text": "17 billion",
+      "value": "17B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "world’s largest language model (17B parameters)",
+      "as_written": "17 billion"
+    },
+    {
+      "text": "13 billion",
+      "value": "13B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "can train large models of up to 13B parameters",
+      "as_written": "13 billion"
+    },
+    {
+      "text": "100 billion",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "ZeRO runs 100B parameter models on a 400 Nvidia V100 GPU cluster",
+      "as_written": "100 billion"
+    },
+    {
+      "text": "1.5 billion",
+      "value": "1.5B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 1.5B parameter GPT-2 model requires 3GB of memory",
+      "as_written": "1.5 billion"
+    },
+    {
+      "text": "3GB",
+      "value": "3GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 1.5B parameter GPT-2 model requires 3GB of memory",
+      "as_written": "3GB"
+    },
+    {
+      "text": "60GB",
+      "value": "60 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "32 requires about 60 GB of memory",
+      "as_written": "60GB"
+    },
+    {
+      "text": "8GB",
+      "value": "8 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "the activation memory consumption of this model to about 8 GB.",
+      "as_written": "8GB"
+    },
+    {
+      "text": "33GB",
+      "value": "33 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "it would require about 33 GB of memory per GPU",
+      "as_written": "33GB"
+    },
+    {
+      "text": "32GB",
+      "value": "32GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "bound for a GPU (e.g., with 32GB of on-device memory).",
+      "as_written": "32GB"
+    },
+    {
+      "text": "16TB",
+      "value": "16 terabytes",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "requires approximately 16 terabytes (TB) of memory",
+      "as_written": "16TB"
+    },
+    {
+      "text": "6GB",
+      "value": "6 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "parameters, a flattened fp32 buffer would required 6 GB of memory.",
+      "as_written": "6GB"
+    },
+    {
+      "text": "12GB",
+      "value": "12 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 32-bit fused buffer will require 12 GB of memory.",
+      "as_written": "12GB"
+    },
+    {
+      "text": "1.5×",
+      "value": "1.5x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "DP system to 1.5x, while enabling memory reduction proportional to Nd",
+      "as_written": "1.5×"
+    },
+    {
+      "text": "40 billion",
+      "value": "40B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "Megatron alone cannot scale efficiently beyond 40B parameters",
+      "as_written": "40 billion"
+    },
+    {
+      "text": "300GB",
+      "value": "300GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "communication bandwidth drop from 300GB/sec per link",
+      "as_written": "300GB"
+    },
+    {
+      "text": "12.5GB",
+      "value": "12.5 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "to 12.5 GB/sec per link (Infiniband EDR)",
+      "as_written": "12.5GB"
+    },
+    {
+      "text": "8 billion",
+      "value": "8B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "on average for models with 8B to 100B",
+      "as_written": "8 billion"
+    },
+    {
+      "text": "60 billion",
+      "value": "60B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "scalability results for a 60B parameter model going from 64 to 400 GPUs",
+      "as_written": "60 billion"
+    },
+    {
+      "text": "8×",
+      "value": "8x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "This is an over 8x increase in model size compared to SOTA.",
+      "as_written": "8×"
+    },
+    {
+      "text": "16 billion",
+      "value": "16 - 20B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "can train with acceptable throughput is a 16 - 20B parameter model",
+      "as_written": "16 billion to 20 billion"
+    },
+    {
+      "text": "10%",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "overhead of Pa is less than 10% of the original communication volume",
+      "as_written": "10%"
+    },
+    {
+      "text": "1.3 billion",
+      "value": "1.3B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "1.3B",
+      "as_written": "1.3 billion"
+    },
+    {
+      "text": "50%",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a modest 50% increase in communication volume.",
+      "as_written": "50%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "6107c672c3d92fae"
+}
