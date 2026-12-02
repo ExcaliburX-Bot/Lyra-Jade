@@ -1,0 +1,735 @@
+{
+  "slug": "zero-memory-optimizations",
+  "category": "paper",
+  "publisher": "微软",
+  "date": "2019-10-04",
+  "title": "精读《ZeRO》：不再让每块 GPU 都背整本账，数据并行也能训千亿模型",
+  "summary": "ZeRO 把数据并行中每块 GPU 重复保存的优化器状态、梯度和参数切分开，前两级不增加通信就把显存降到约四分之一和八分之一，第三级随 GPU 数线性下降。我们按公式复核了显存表、算了激活值和吞吐，也找出一行算不出参数量的配置和前后不一的数字。",
+  "ai_summary": "《ZeRO: Memory Optimizations Toward Training Trillion Parameter Models》（Rajbhandari、Rasley、Ruwase、He，微软，SC20）分析了大模型训练的显存构成：混合精度 Adam 每参数约 16 字节的模型状态，以及激活、缓冲区和碎片等剩余状态。ZeRO-DP 分三级切分优化器状态、梯度和参数，前两级通信量与数据并行相同，第三级增加 50%；ZeRO-R 切分激活检查点、固定缓冲区大小并整理碎片。实现的 ZeRO-100B 在 400 块 V100 上达到约 15 PetaFLOPS，可训练 1700 亿参数模型，并支撑了 170 亿参数的 Turing-NLG。",
+  "brief": [
+    "问题：数据并行让每块 GPU 重复保存全部模型状态，大模型放不下；模型并行跨机后效率很差。",
+    "方法：把优化器状态、梯度、参数分三级切分到各卡；另用激活切分、固定缓冲区和碎片整理节省剩余显存。",
+    "结果：400 块 V100 上约 15 PetaFLOPS，可训 1700 亿参数模型；不用模型并行可训 130 亿参数模型。",
+    "细节：表 4 有一行配置算不出对应参数量；100B 模型的激活显存前后给出 60GB 和 33GB 两个数。"
+  ],
+  "paper": {
+    "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+    "authors": "Samyam Rajbhandari, Jeff Rasley, Olatunji Ruwase, Yuxiong He",
+    "org": "微软",
+    "venue": "SC20",
+    "year": 2019,
+    "arxiv": "1910.02054",
+    "url": "https://arxiv.org/abs/1910.02054"
+  },
+  "cover": {
+    "headline": "零冗余优化器",
+    "highlight": "每块卡只保管一份",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "每卡一整份"
+        },
+        {
+          "label": "切分到各卡",
+          "tone": "hi"
+        },
+        {
+          "label": "显存线性下降"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "2019 年 10 月，微软的 Samyam Rajbhandari、Jeff Rasley、Olatunji Ruwase 和 Yuxiong He 发表了这篇论文（本文依据 2020 年 5 月的第 3 版），后来收录于 SC20 超算大会。它提出的 ZeRO（零冗余优化器）是微软开源训练库 DeepSpeed 的核心，今天训练大模型时常说的“ZeRO-1／2／3”就来自这里，PyTorch 的 FSDP 也采用了同样的思路。"
+        },
+        {
+          "p": "问题是显存。最常用的数据并行，让每块 GPU 各自保存一份完整的模型参数、梯度和优化器状态，只把数据分开。模型一大，单卡就放不下：论文说，在 32GB 的 V100 上，数据并行超过 14 亿参数就会显存不足。模型并行（把每一层切开放到多块卡上）能省显存，但通信很频繁，一旦跨出单台服务器，效率就急剧下降。",
+          "plain": {
+            "title": "每个人都背整本字典",
+            "text": "四个人分工翻译一本书，每人翻不同的章节（数据并行），可每个人手里都得抱着一整套字典和笔记。人越多，重复的字典越多。ZeRO 的想法是：字典拆成四份，每人只保管一份，谁要查别的部分就临时去借。",
+            "pic": "zr-copy"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "ZeRO 把数据并行里重复保存的“模型状态”切分到各块 GPU 上：只切优化器状态（P_os），每卡显存约降为四分之一，通信量不变；再切梯度（P_os+g），约降为八分之一，通信量仍不变；再切参数（P_os+g+p），显存随 GPU 数线性下降，通信量增加一半。论文实现了前两级加上一组针对激活、缓冲区和碎片的优化（ZeRO-R），在 400 块 V100 上以约 15 PetaFLOPS 的吞吐训练了 1000 亿参数级的模型，不用模型并行也能训练 130 亿参数的模型，并支撑了当时最大的语言模型 Turing-NLG（170 亿参数）。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**数据并行与模型并行**：数据并行是每块卡放完整模型、各算一部分数据；模型并行是把模型本身切开放在多块卡上。",
+              "**混合精度训练**：前向和反向用 16 位浮点数计算，优化器保留一份 32 位的参数副本，兼顾速度和稳定。",
+              "**Adam 优化器**：除了参数和梯度，还要为每个参数保存“动量”和“方差”两个状态（见《Adam》精读）。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "显存都去哪了",
+      "blocks": [
+        {
+          "p": "论文开头举了一个例子：15 亿参数的 GPT-2，用 16 位存参数只要 3GB，可在 32GB 的 GPU 上却训练不起来。显存被两类东西占满："
+        },
+        {
+          "formula": {
+            "expr": "模型状态 ＝ 2Ψ ＋ 2Ψ ＋ KΨ ＝ 16Ψ 字节",
+            "parts": [
+              {
+                "sym": "Ψ",
+                "desc": "参数个数"
+              },
+              {
+                "sym": "2Ψ ＋ 2Ψ",
+                "desc": "fp16 参数和 fp16 梯度"
+              },
+              {
+                "sym": "K",
+                "desc": "优化器状态的倍数；混合精度 Adam 要存 fp32 参数副本、动量、方差各 4 字节，K ＝ 12"
+              }
+            ],
+            "note": "15 亿参数的 GPT-2：16 × 1.5 ＝ 24GB，远超参数本身的 3GB。"
+          },
+          "plain": {
+            "title": "每个参数背着 16 个字节",
+            "text": "每个参数真正“出场”时只用 2 个字节，但背后还跟着它的梯度（2 字节）和优化器的三本账（fp32 副本、动量、方差，各 4 字节）。账本才是大头。",
+            "pic": "zr-16"
+          }
+        },
+        {
+          "p": "**剩余状态**：包括激活值、临时缓冲区和内存碎片。15 亿参数的 GPT-2 在序列长度 1K、批大小 32 时，激活值约需 60GB；用激活检查点（只存一部分、反向时重算）可以降到约 8GB，代价是约 33% 的重算开销。把所有梯度拼成一个 fp32 缓冲区做通信时，15 亿参数就要 6GB。内存碎片严重时，甚至会在还有 30% 以上显存空闲时报“显存不足”。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：激活值有多大",
+            "subtitle": "按论文脚注的估算：激活元素数 ≈ 12 × 隐藏维度 × 批大小 × 序列长度 × 层数，16 位存储；模型配置来自论文表 4，计算由本站完成",
+            "columns": [
+              "情形（批 32，序列 1024）",
+              "计算",
+              "结果"
+            ],
+            "rows": [
+              [
+                "GPT-2 1.5B（48 层，隐藏 1600），全部激活",
+                "12×1600×32×1024×48 × 2 字节",
+                "约 60.4GB"
+              ],
+              [
+                "100B（125 层，隐藏 8192），每层一个检查点",
+                "8192×32×1024×125 × 2 字节",
+                "约六十七 GB"
+              ]
+            ],
+            "note": "第一行与论文“约 60GB”一致。第二行对应论文两处说法：第 3.2 节说 100B 模型即使用检查点也约需 60GB，第 6.1 节说同样设置下每块 GPU 存检查点约需 33GB。按 16 位计算是约六十七 GB；33GB 正好是元素个数（约三百三十五亿个）而不是字节数（见下文“几处值得留意的细节”）。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "ZeRO-DP：把模型状态切开",
+      "blocks": [
+        {
+          "p": "作者的三个观察：数据并行计算粒度大、通信少，扩展效率比模型并行好；但它在每块卡上重复保存模型状态，显存效率差；而且无论数据并行还是模型并行，都在整个训练过程中一直保存所有模型状态，可实际上并不是每时每刻都需要全部状态。"
+        },
+        {
+          "list": [
+            "**P_os（优化器状态切分）**：N_d 块 GPU 各保存、更新 1／N_d 的优化器状态和对应参数，每步结束时用 all-gather 收集更新后的完整参数。每卡模型状态从 4Ψ ＋ KΨ 降到 4Ψ ＋ KΨ／N_d，N_d 很大时约为 4Ψ，即约四分之一。",
+            "**P_os+g（再切梯度）**：每块卡只需要自己负责的那部分参数的梯度，所以反向传播时把梯度直接“归约”到负责的卡上（reduce-scatter），别的卡用完就释放。每卡约为 2Ψ，即约八分之一。",
+            "**P_os+g+p（再切参数）**：每块卡也只保存自己那份参数；前向和反向计算到某一层时，由负责的卡把这层参数广播出去，算完就扔。每卡约为 16Ψ／N_d，随 GPU 数线性下降。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "7.5B 模型的每卡显存（GB）",
+            "subtitle": "来自论文表 1；最后一行公式由本站按 Ψ ＝ 7.5B、K ＝ 12 复核",
+            "columns": [
+              "数据并行度 N_d",
+              "P_os",
+              "P_os+g",
+              "P_os+g+p"
+            ],
+            "rows": [
+              [
+                "1（普通数据并行）",
+                "120",
+                "120",
+                "120"
+              ],
+              [
+                "4",
+                "52.5",
+                "41.3",
+                "30"
+              ],
+              [
+                "16",
+                "35.6",
+                "21.6",
+                "7.5"
+              ],
+              [
+                "64",
+                "31.4",
+                "16.6",
+                "1.88"
+              ],
+              [
+                "1024",
+                "30.1",
+                "15.1",
+                "0.12"
+              ],
+              [
+                "公式",
+                "30 ＋ 90／N_d",
+                "15 ＋ 105／N_d",
+                "120／N_d"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "按公式重算，7.5B 这一列全部对得上。表 1 里 128B 和 1T 两列也基本吻合，个别数值是截断而不是四舍五入（例如 1T 模型 P_os+g 在 N_d ＝ 64 时公式值为 2218.75，表中写 2218）。"
+          },
+          "plain": {
+            "title": "三级切分",
+            "text": "第一级只把最厚的账本（优化器状态）分掉，第二级再把梯度分掉，第三级连参数本身也分掉。每多分一级，每个人手里的东西就少一截。",
+            "pic": "zr-stages"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：32GB 的卡、64 路数据并行能放多大的模型",
+            "subtitle": "只算模型状态，不含激活；由本站按上面的公式计算",
+            "columns": [
+              "方案",
+              "每卡每参数字节",
+              "最大参数量",
+              "论文的说法"
+            ],
+            "rows": [
+              [
+                "普通数据并行",
+                "16",
+                "20 亿",
+                "实测不到 15 亿"
+              ],
+              [
+                "P_os",
+                "4 ＋ 12／64 ≈ 4.19",
+                "约 76 亿",
+                "75 亿"
+              ],
+              [
+                "P_os+g",
+                "2 ＋ 14／64 ≈ 2.22",
+                "约 144 亿",
+                "140 亿"
+              ],
+              [
+                "P_os+g+p",
+                "16／64 ＝ 0.25",
+                "1280 亿",
+                "1280 亿"
+              ]
+            ],
+            "note": "N_d ＝ 1024 时，P_os+g+p 每卡只需 16 字节 ÷ 1024 × 1 万亿 ≈ 15.6GB，这就是“1024 块 GPU 能放下万亿参数模型”的由来。"
+          },
+          "plain": {
+            "title": "字典分着保管",
+            "text": "一万亿个参数，每个参数连账本带梯度要 16 字节，一共 16TB。分给 1024 块卡，每块卡只保管约 15.6GB，32GB 的卡放得下。",
+            "pic": "zr-share"
+          }
+        }
+      ]
+    },
+    {
+      "h": "通信量：切分不是白来的",
+      "blocks": [
+        {
+          "p": "普通数据并行每步要对梯度做一次 all-reduce。高效实现分两步：先 reduce-scatter，再 all-gather，每步各传输 Ψ 个元素，共 2Ψ。"
+        },
+        {
+          "list": [
+            "**P_os+g**：梯度只需 reduce-scatter 到负责的卡（Ψ），更新后再 all-gather 收集参数（Ψ），共 2Ψ，和普通数据并行完全一样。也就是说，前两级的显存节省是“免费”的。",
+            "**P_os+g+p**：前向时每层参数要 all-gather 一次（Ψ），反向时还要再来一次（Ψ），加上梯度的 reduce-scatter（Ψ），共 3Ψ，是普通数据并行的 1.5 倍。"
+          ],
+          "plain": {
+            "title": "通信账本",
+            "text": "原来每天要把汇总表发出去、再收回来，一共两趟；前两级切分只是换了一种发法，还是两趟。第三级因为前向和反向都要临时借一次参数，多跑了一趟，变成三趟。",
+            "pic": "zr-comm"
+          }
+        }
+      ]
+    },
+    {
+      "h": "ZeRO-R：处理剩下的显存",
+      "blocks": [
+        {
+          "list": [
+            "**切分激活检查点（P_a）**：模型并行要求每块卡都有一份完整的输入激活，造成重复。ZeRO 把激活检查点切分到模型并行的各块卡上，用到时再 all-gather 拼回来，激活显存按模型并行度下降；模型特别大时，还能把这些切片放到 CPU 内存（P_a+cpu）。以 Megatron-LM 为例，每个 Transformer 块原本要做 6 次 all-reduce，P_a 只多加 1 次 all-gather，额外通信不到原来的十分之一。",
+            "**固定大小的缓冲区（C_B）**：为了通信高效，常把所有参数或梯度拼成一个大缓冲区，但它随模型线性变大（30 亿参数的 fp32 缓冲区就要 12GB）。ZeRO 改用足够大但固定大小的缓冲区。",
+            "**显存碎片整理（M_D）**：激活检查点和参数梯度是“长寿”的，被丢弃的激活和激活梯度是“短命”的，两者交错分配就产生碎片。ZeRO 预先分配连续的显存块，把长寿的张量随时拷进去。"
+          ]
+        },
+        {
+          "p": "模型并行仍有用处：配合 P_a 可以减少超大模型的激活显存；只用数据并行时总批大小可能大到影响收敛，这时可以加一些模型并行。ZeRO 和模型并行组合时，每卡显存理论上可以降到 1／(N_d × N_m)。",
+          "plain": {
+            "title": "停车场的空位",
+            "text": "停车场还有七个空位，可一辆大巴需要连着的六个车位，偏偏空位都是零星分散的，大巴就停不进去。ZeRO 的办法是给“长期停车”的车划出一片连续的专用区，不让它们和临时停车的车混在一起。",
+            "pic": "zr-frag"
+          }
+        }
+      ]
+    },
+    {
+      "h": "实验：ZeRO-100B",
+      "blocks": [
+        {
+          "p": "论文实现的版本叫 ZeRO-100B，包括 P_os+g 和全部 ZeRO-R，但不含参数切分（P_p）。硬件是 400 块 V100（25 台 DGX-2，节点间 800Gbps），模型是不同层数和宽度的类 GPT-2 Transformer，对比的是 PyTorch 的分布式数据并行和 2019 年 9 月版的 Megatron-LM。"
+        },
+        {
+          "list": [
+            "**更大的模型**：结合模型并行，ZeRO-100B 能高效训练 1700 亿参数的模型；单用 Megatron 在 400 亿以上效率就很差，因为模型并行跨出单台服务器后，卡间带宽从 NVSwitch 的每链路 300GB/s 跌到 InfiniBand 的 12.5GB/s。",
+            "**更快**：对 80 亿到 1000 亿参数的模型，平均吞吐 15 PetaFLOPS，超过硬件峰值的 30%，比基线最多快 10 倍。",
+            "**超线性扩展**：600 亿参数的模型从 64 块卡扩到 400 块卡，卡数翻倍时吞吐不止翻倍，因为每卡的模型状态变少，可以放下更大的批，计算效率更高。",
+            "**不用改模型**：不用模型并行就能训练 130 亿参数的模型，128 块卡上平均每卡超过 40 TFLOPS；不用 ZeRO 时数据并行最大只能到 14 亿参数，每卡不到 20 TFLOPS。",
+            "**Turing-NLG**：用 ZeRO-100B 训练的 170 亿参数语言模型，截至 2020 年 5 月是世界上最大的语言模型，每卡吞吐 41.4 TFLOPS。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：吞吐和时间账",
+            "subtitle": "原始数字来自论文第 1、9、10 节；换算由本站完成",
+            "columns": [
+              "项目",
+              "计算",
+              "结果"
+            ],
+            "rows": [
+              [
+                "400 卡总吞吐",
+                "每卡 38 TFLOPS × 400",
+                "15.2 PFLOPS，与“超过 15”一致"
+              ],
+              [
+                "占峰值比例",
+                "15 ÷（400 × 125 TFLOPS）",
+                "约 30%，与“超过 30%”一致"
+              ],
+              [
+                "Megatron 跨两台 DGX-2 的 40B 模型",
+                "每卡约 5 TFLOPS ÷ 125",
+                "约 4%，与“不到 5%”一致"
+              ],
+              [
+                "万亿参数模型训练时间",
+                "BERT-Large 的 67 分钟 × 3000",
+                "约 140 天，与论文一致"
+              ],
+              [
+                "“3000 倍”计算量",
+                "1 万亿 ÷ 3.3 亿",
+                "约 3030"
+              ]
+            ],
+            "note": "峰值按 V100 张量核心的 125 TFLOPS 计算。作者也承认，即使显存放得下，万亿参数模型在当时的集群上可能要训一年以上，需要“E 级”算力。"
+          },
+          "plain": {
+            "title": "卡越多，每张卡越能干",
+            "text": "通常加人只能线性提速，甚至因为协调成本还达不到。ZeRO 里每加一块卡，每块卡要背的东西就少一些，腾出的空间可以多处理一些数据，于是每块卡都干得更有效率。",
+            "pic": "zr-super"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "理论最大模型与实测",
+            "subtitle": "来自论文表 2（每卡 32GB）；“实测 ÷ 理论”由本站计算",
+            "columns": [
+              "模型并行度",
+              "GPU 数",
+              "P_os 理论",
+              "P_os 实测",
+              "实测 ÷ 理论"
+            ],
+            "rows": [
+              [
+                "1",
+                "64",
+                "7.6B",
+                "6.2B",
+                "约 82%"
+              ],
+              [
+                "4",
+                "256",
+                "30.4B",
+                "25B",
+                "约 82%"
+              ],
+              [
+                "16",
+                "1024",
+                "121.6B",
+                "100B",
+                "约 82%"
+              ]
+            ],
+            "note": "表 2 说明称实测“与理论最大值吻合”，实际是理论值的约八成，差额是激活、缓冲区等剩余状态。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "局限",
+      "blocks": [
+        {
+          "list": [
+            "**万亿参数只是理论分析**：论文实测的 ZeRO-100B 不含参数切分，“1024 块卡训练万亿参数”是按显存公式推算的，当时也没有足够的算力真正训练。",
+            "**依赖高带宽网络**：P_os+g 的通信量与普通数据并行相同，但依然要求节点间有足够带宽；P_p 还要多 50% 的通信。",
+            "**超线性依赖批大小**：吞吐提升来自更大的每卡批大小，总批过大可能影响收敛，论文只在脚注里一笔带过。",
+            "**对比的基线较早**：Megatron-LM 用的是 2019 年 9 月的开源版本，没有和同期的流水线并行方案（如 GPipe、PipeDream）做吞吐对比。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**ZeRO-3 与 FSDP**：DeepSpeed 随后实现了参数切分（ZeRO 第 3 级）；PyTorch 的全分片数据并行（FSDP）采用同样的切分思路，成为训练大模型的常用工具。",
+            "**ZeRO-Offload 与 ZeRO-Infinity（2021）**：把优化器状态和计算卸载到 CPU，乃至 NVMe 硬盘，让单张 GPU 也能训练上百亿参数的模型。",
+            "**三维并行**：数据并行（ZeRO）、张量并行（Megatron）和流水线并行组合起来训练超大模型，例如微软和英伟达的五千三百亿参数 Megatron-Turing NLG。",
+            "**GPT-3 时代**：论文发表半个月后，一千七百五十亿参数的 GPT-3 论文发布（见《GPT-3》精读），“世界最大语言模型”的纪录很快被刷新。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**表 4 有一行配置算不出对应的参数量**：40B～60B 一行写的是 88 层和 132 层、隐藏维度 4096。按每层约 12 × 隐藏维度² 个参数算，只有约一百七十七亿和两百六十六亿；隐藏维度改成 6144，才是约三百九十九亿和五百九十八亿。表中其他各行都对得上。",
+            "**同一个 100B 模型的激活显存有两个说法**：第 3.2 节说即使用激活检查点也约需 60GB，第 6.1 节说同样批大小、序列长度下存检查点约需 33GB。按表 4 的配置（125 层、隐藏 8192）计算，每层一个检查点共约三百三十五亿个元素，16 位存储约六十七 GB。33GB 更像是把元素个数当成了字节数。",
+            "**“8 倍”的参照对象不一致**：第 1 节把 ZeRO 的 1700 亿和“Megatron 无法高效超过 400 亿”放在一起，紧接着说“模型规模提高 8 倍以上”；但 1700 亿 ÷ 400 亿约为四点三倍。8 倍要以第 9 节说的 Megatron 在单台 DGX-2 上的 160 亿～200 亿为基准才成立。",
+            "**数据并行的上限有三个数**：第 1 节说超过 14 亿参数就显存不足，第 5.4 节说不到 15 亿，表 2 实测是 13 亿。",
+            "**“实测与理论吻合”**：表 2 说明说 P_os 的实测模型大小与理论最大值吻合，实际只有约八成。",
+            "**数据集名称写错**：第 10.6 节说 Turing-NLG 在“Webtext-103”上困惑度 10.21，应为 WikiText-103。",
+            "**小笔误**：“pptimizer”“hiders”，P_os+g+p 有一处写成“P_os+p+g”，表 2 说明里还沿用了旧名“ZeRO-OS”。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "表 1 中 7.5B 模型的 15 个数值全部符合公式；128B、1T 两列只有截断造成的个位差异。",
+              "表 2 理论最大值：32 ÷ (4 ＋ 12／64) ≈ 7.6B，32 ÷ (2 ＋ 14／64) ≈ 14.4B，32 × 64 ÷ 16 ＝ 128B；模型并行度每翻一倍，各列也翻一倍。",
+              "表 4 其余配置：48 层 × 1600 ≈ 1.5B，72 层 × 3072 ≈ 8.2B，125 层 × 8192 ≈ 100.7B，212 层 × 8192 ≈ 170.7B，75 层 × 8192 ≈ 60.4B。",
+              "15 亿参数的 fp32 缓冲区 6GB、30 亿参数 12GB；16TB ÷ 1024 ≈ 15.6GB；Megatron 的通信每块约 12 × 消息大小，P_a 只多一倍消息大小，比例约百分之八，与“不到 10%”一致。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "混合精度 Adam 训练中，每个参数大约占多少字节的模型状态？",
+            "options": [
+              "2",
+              "4",
+              "16",
+              "32"
+            ],
+            "answer": 2,
+            "why": "fp16 参数 2 ＋ fp16 梯度 2 ＋ fp32 参数、动量、方差各 4，共 16 字节。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "ZeRO 第二级（P_os+g）相对普通数据并行，通信量是多少？",
+            "options": [
+              "一样",
+              "1.5 倍",
+              "2 倍",
+              "N_d 倍"
+            ],
+            "answer": 0,
+            "why": "reduce-scatter 梯度 Ψ ＋ all-gather 参数 Ψ，共 2Ψ，与 all-reduce 相同。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "为什么 P_os+g+p 的通信量是普通数据并行的 1.5 倍？",
+            "options": [
+              "要多传优化器状态",
+              "前向和反向各要 all-gather 一次参数，再加梯度的 reduce-scatter，共 3Ψ",
+              "要传激活值",
+              "要同步随机数"
+            ],
+            "answer": 1,
+            "why": "普通数据并行是 2Ψ。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "ZeRO-100B 为什么会出现超线性加速？",
+            "options": [
+              "GPU 越多通信越少",
+              "每卡模型状态变少，可以用更大的每卡批大小，计算效率更高",
+              "用了更好的算法",
+              "测量误差"
+            ],
+            "answer": 1,
+            "why": "这是 ZeRO-DP 显存随 GPU 数下降带来的。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "模型状态和剩余状态分别包括什么？",
+            "ZeRO-DP 的三级切分各节省多少显存、各需要多少通信？",
+            "为什么前两级切分的通信量和普通数据并行一样？",
+            "切分激活检查点解决的是什么冗余？",
+            "论文实际实现了哪些优化，哪些只是理论分析？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models（arXiv v3）",
+      "publisher": "arXiv",
+      "date": "2020-05-13",
+      "url": "https://arxiv.org/abs/1910.02054"
+    },
+    "note": "本文依据 arXiv 第 3 版。显存公式复核、最大模型规模、激活值估算、表 4 参数量、吞吐与时间换算由本站按论文数字计算。ZeRO-3、FSDP、ZeRO-Offload、ZeRO-Infinity、Megatron-Turing NLG 等后续进展来自其他公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "14 亿",
+      "value": "1.4B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "runs out of memory for models with more than 1.4B parameters",
+      "as_written": "14 亿"
+    },
+    {
+      "text": "33%",
+      "value": "33%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "the total activations at the expense of 33% re-computation overhead",
+      "as_written": "33%"
+    },
+    {
+      "text": "30%",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "resulting in out of memory issue with over 30% of memory still available",
+      "as_written": "30%"
+    },
+    {
+      "text": "10 倍",
+      "value": "10x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "8x increase in model size and 10x increase in achievable performance",
+      "as_written": "10 倍"
+    },
+    {
+      "text": "1700 亿",
+      "value": "170B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "ZeRO-100B runs 170B parameter models efficiently",
+      "as_written": "1700 亿"
+    },
+    {
+      "text": "170 亿",
+      "value": "17B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "world’s largest language model (17B parameters)",
+      "as_written": "170 亿"
+    },
+    {
+      "text": "130 亿",
+      "value": "13B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "can train large models of up to 13B parameters",
+      "as_written": "130 亿"
+    },
+    {
+      "text": "1000 亿",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "ZeRO runs 100B parameter models on a 400 Nvidia V100 GPU cluster",
+      "as_written": "1000 亿"
+    },
+    {
+      "text": "15 亿",
+      "value": "1.5B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 1.5B parameter GPT-2 model requires 3GB of memory",
+      "as_written": "15 亿"
+    },
+    {
+      "text": "3GB",
+      "value": "3GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 1.5B parameter GPT-2 model requires 3GB of memory",
+      "as_written": "3GB"
+    },
+    {
+      "text": "60GB",
+      "value": "60 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "32 requires about 60 GB of memory",
+      "as_written": "60GB"
+    },
+    {
+      "text": "8GB",
+      "value": "8 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "the activation memory consumption of this model to about 8 GB.",
+      "as_written": "8GB"
+    },
+    {
+      "text": "33GB",
+      "value": "33 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "it would require about 33 GB of memory per GPU",
+      "as_written": "33GB"
+    },
+    {
+      "text": "32GB",
+      "value": "32GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "bound for a GPU (e.g., with 32GB of on-device memory).",
+      "as_written": "32GB"
+    },
+    {
+      "text": "16TB",
+      "value": "16 terabytes",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "requires approximately 16 terabytes (TB) of memory",
+      "as_written": "16TB"
+    },
+    {
+      "text": "6GB",
+      "value": "6 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "parameters, a flattened fp32 buffer would required 6 GB of memory.",
+      "as_written": "6GB"
+    },
+    {
+      "text": "12GB",
+      "value": "12 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a 32-bit fused buffer will require 12 GB of memory.",
+      "as_written": "12GB"
+    },
+    {
+      "text": "1.5 倍",
+      "value": "1.5x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "DP system to 1.5x, while enabling memory reduction proportional to Nd",
+      "as_written": "1.5 倍"
+    },
+    {
+      "text": "400 亿",
+      "value": "40B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "Megatron alone cannot scale efficiently beyond 40B parameters",
+      "as_written": "400 亿"
+    },
+    {
+      "text": "300GB",
+      "value": "300GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "communication bandwidth drop from 300GB/sec per link",
+      "as_written": "300GB"
+    },
+    {
+      "text": "12.5GB",
+      "value": "12.5 GB",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "to 12.5 GB/sec per link (Infiniband EDR)",
+      "as_written": "12.5GB"
+    },
+    {
+      "text": "80 亿",
+      "value": "8B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "on average for models with 8B to 100B",
+      "as_written": "80 亿"
+    },
+    {
+      "text": "600 亿",
+      "value": "60B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "scalability results for a 60B parameter model going from 64 to 400 GPUs",
+      "as_written": "600 亿"
+    },
+    {
+      "text": "8 倍",
+      "value": "8x",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "This is an over 8x increase in model size compared to SOTA.",
+      "as_written": "8 倍"
+    },
+    {
+      "text": "160 亿",
+      "value": "16 - 20B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "can train with acceptable throughput is a 16 - 20B parameter model",
+      "as_written": "160 亿～200 亿"
+    },
+    {
+      "text": "10%",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "overhead of Pa is less than 10% of the original communication volume",
+      "as_written": "10%"
+    },
+    {
+      "text": "13 亿",
+      "value": "1.3B",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "1.3B",
+      "as_written": "13 亿"
+    },
+    {
+      "text": "50%",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/1910.02054",
+      "quote": "a modest 50% increase in communication volume.",
+      "as_written": "50%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
