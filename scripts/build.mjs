@@ -14,6 +14,7 @@ import { coverHtml, ogCardHtml } from "./lib/cover.mjs";
 import { sourceHash } from "./lib/translate.mjs";
 import { qrSvg } from "./lib/qr.mjs";
 import { topicsOf, topicList } from "./lib/topics.mjs";
+import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 
 const SITE_NAME = "玲珑玉 Lyra-Jade";
@@ -116,8 +117,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "app.js", "components.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|app\.js|components\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -136,7 +137,8 @@ function buildLang(L) {
     min: a.readMinutes || (en ? Math.max(3, Math.ceil(wordLen(a) / 230)) : Math.max(3, Math.ceil(textLen(a) / 450))), verified: !!a.verified, pod: null,
     v: parseInt(sha(a.slug, 4), 16) % 5, h: parseInt(sha(a.slug + "h", 4), 16) % 360,
     cv: coverHtml(a),  /* 按内容生成的封面（见 lib/cover.mjs） */
-    tp: a._topics      /* 专题（见 lib/topics.mjs） */
+    tp: a._topics,     /* 专题（见 lib/topics.mjs） */
+    ob: coverObject(articles.find(x => x.slug === a.slug) || a)  /* 封面主题物件（见 lib/cover-object.mjs；英文版沿用中文版） */
   }));
   const minOf = a => index.find(x => x.slug === a.slug).min;
   /* 今日精选：最新上线的一篇（人工核对过的优先，但只在最近两天内找） */

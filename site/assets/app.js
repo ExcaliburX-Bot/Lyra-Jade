@@ -146,14 +146,20 @@ function mdLabel(iso){const[y,m,d]=iso.split("-").map(Number);return S.lang==="e
 function short(iso){return iso.slice(5)}
 function fmtDate(d){return d.toISOString().slice(0,10)}
 
+/* 封面配图（雅致风格）：等高线纹理 + 主题物件，画法在 assets/cover-art.js，物件种类在构建时定好（a.ob） */
+function strHash(s){let h=2166136261;for(const c of String(s))h=Math.imul(h^c.codePointAt(0),16777619)>>>0;return h}
+function coverArt(a){
+  if(!window.CoverArt)return{tx:"",ob:""};
+  return{tx:CoverArt.tex(strHash(a.id||a.title)),ob:`<div class="cv-obj">${CoverArt.obj(a.ob||"orb")}</div>`};
+}
 /* 生成式封面：根据文章随机生成配色和版式，替换成真实图片时改这里 */
 function cover(a){
   if(a.cv){ /* 按内容生成的封面：版式、配图在构建时定好，这里只上色 */
-    const {html,layout,hue,light}=a.cv;
+    const {html,layout,hue,light}=a.cv, art=coverArt(a);
     const bg=light?`linear-gradient(160deg,hsl(${hue} 45% 97%),hsl(${hue} 32% 90%))`:`linear-gradient(150deg,hsl(${hue} 38% 14%),hsl(${(hue+28)%360} 42% 7%))`;
     const acc=light?`hsl(${hue} 70% 38%)`:`hsl(${hue} 85% 68%)`;
     const glow=`hsl(${hue} 80% ${light?82:38}% / .5)`;
-    return `<div class="cover cv cv-${layout}${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
+    return `<div class="cover cv cv-${layout}${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${art.tx}${html}${art.ob}</div>`;
   }
   const c=CATS.find(c=>c.k===a.cat)||CATS[0], hue=(c.hue+a.h%40-20+360)%360;
   const light=a.v===3;
