@@ -8,7 +8,7 @@ const SITE = { brand: "玲珑玉 Lyra-Jade", today: "2026-11-18", pageSize: 30 }
    ========================================================= */
 const I18N = {
   zh:{searchOrAsk:"搜索解读",loginSignup:"登录 / 免费注册",syncHint:"收藏、阅读进度跨设备同步",navJiedu:"AI 解读",changelog:"进化日志",
-    themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleVivid:"鲜明",styleVividNote:"彩色封面，默认",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
+    themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleJade:"雅致",styleJadeNote:"宋体标题、玉色点缀，默认",styleVivid:"鲜明",styleVividNote:"彩色封面",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
     login:"登录",member:"会员",subscribe:"订阅",search:"搜索",submit:"投稿",podFeed:"播客订阅源",
     eyebrow:"AI 信息侦查员 · 每日更新",h1a:"AI 精华，",h1b:"讲到你懂。",
     stats:"只用一手来源 · 每个数字回查原文 · 讲透不注水 · 已解读 <b>{n}</b> 篇",
@@ -35,7 +35,7 @@ const I18N = {
     bodyP:"（示例正文）这里是文章正文的占位内容。接入 CMS 或 Markdown 文件后，会显示完整的解读：先用一两段讲清楚事情本身，再拆开关键数字和对比，最后给出普通人能直接上手的做法。",
     srcItems:["官方公告 / 发布博客","论文或技术报告原文","独立评测与第三方数据"]},
   en:{searchOrAsk:"Search explainers",loginSignup:"Log in / Sign up free",syncHint:"Sync bookmarks and progress across devices",navJiedu:"AI Explained",changelog:"Changelog",
-    themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleVivid:"Vivid",styleVividNote:"Color covers, default",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
+    themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleJade:"Refined",styleJadeNote:"Serif headings, jade accents, default",styleVivid:"Vivid",styleVividNote:"Color covers",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
     login:"Log in",member:"Membership",subscribe:"Subscribe",search:"Search",submit:"Submit",podFeed:"Podcast feed",
     eyebrow:"Your AI scout · Updated daily",h1a:"The best of AI, ",h1b:"made clear.",
     stats:"Primary sources only · Every number checked against the original · No fluff · <b>{n}</b> explainers",
@@ -131,10 +131,10 @@ const artUrl = a => `${HOME}a/${a.slug}.html`;
 /* =========================================================
    4. 状态与工具
    ========================================================= */
-const S = { lang:window.SITE_LANG==="en"?"en":"zh", cat:"all", view:"time", q:"", shown:SITE.pageSize, theme:document.documentElement.dataset.themeDefault||"dark", style:"vivid" };
-try{ Object.assign(S, JSON.parse(localStorage.getItem("wg-prefs")||"{}")); S.q=""; S.shown=SITE.pageSize; S.cat="all"; }catch(e){}
+const S = { lang:window.SITE_LANG==="en"?"en":"zh", cat:"all", view:"time", q:"", shown:SITE.pageSize, theme:document.documentElement.dataset.themeDefault||"dark", style:"jade" };
+try{ const P=JSON.parse(localStorage.getItem("wg-prefs")||"{}"); Object.assign(S, P); if(P.sv!==2) S.style=P.style==="coss"?"coss":"jade"; S.q=""; S.shown=SITE.pageSize; S.cat="all"; }catch(e){}
 S.lang=window.SITE_LANG==="en"?"en":"zh"; // 语言跟着页面走：中文在根目录，英文在 en/ 下
-const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style}))}catch(e){}};
+const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style,sv:2}))}catch(e){}};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const t=(k,v={})=>{let s=(I18N[S.lang][k]??I18N.zh[k]??k);if(typeof s==="string")for(const x in v)s=s.replaceAll(`{${x}}`,v[x]);return s};
 const catName=k=>{const c=CATS.find(c=>c.k===k);return c?c[S.lang]:k};
@@ -146,14 +146,20 @@ function mdLabel(iso){const[y,m,d]=iso.split("-").map(Number);return S.lang==="e
 function short(iso){return iso.slice(5)}
 function fmtDate(d){return d.toISOString().slice(0,10)}
 
+/* 封面配图（雅致风格）：等高线纹理 + 主题物件，画法在 assets/cover-art.js，物件种类在构建时定好（a.ob） */
+function strHash(s){let h=2166136261;for(const c of String(s))h=Math.imul(h^c.codePointAt(0),16777619)>>>0;return h}
+function coverArt(a){
+  if(!window.CoverArt)return{tx:"",ob:""};
+  return{tx:CoverArt.tex(strHash(a.id||a.title)),ob:`<div class="cv-obj">${CoverArt.obj(a.ob||"orb")}</div>`};
+}
 /* 生成式封面：根据文章随机生成配色和版式，替换成真实图片时改这里 */
 function cover(a){
   if(a.cv){ /* 按内容生成的封面：版式、配图在构建时定好，这里只上色 */
-    const {html,layout,hue,light}=a.cv;
+    const {html,layout,hue,light}=a.cv, art=coverArt(a);
     const bg=light?`linear-gradient(160deg,hsl(${hue} 45% 97%),hsl(${hue} 32% 90%))`:`linear-gradient(150deg,hsl(${hue} 38% 14%),hsl(${(hue+28)%360} 42% 7%))`;
     const acc=light?`hsl(${hue} 70% 38%)`:`hsl(${hue} 85% 68%)`;
     const glow=`hsl(${hue} 80% ${light?82:38}% / .5)`;
-    return `<div class="cover cv cv-${layout}${light?" light":""}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
+    return `<div class="cover cv cv-${layout}${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${art.tx}${html}${art.ob}</div>`;
   }
   const c=CATS.find(c=>c.k===a.cat)||CATS[0], hue=(c.hue+a.h%40-20+360)%360;
   const light=a.v===3;
@@ -168,7 +174,7 @@ function cover(a){
   else if(a.v===1) deco=`<div class="bars"><i style="width:${60+a.h%35}%"></i><i style="width:${35+a.h%30}%"></i><i style="width:${15+a.h%20}%"></i></div>`;
   else if(a.v===2){let w="";for(let i=0;i<34;i++)w+=`<i style="height:${15+Math.abs(Math.sin(i*0.7+a.h))*85}%"></i>`;deco=`<div class="wave">${w}</div>`}
   else deco=`<div class="ring"></div>`;
-  return `<div class="cover${light?" light":""}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
+  return `<div class="cover${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
     <div><div class="ck">${esc(a.co)} · ${esc(catName(a.cat))}</div></div>
     <div><div class="ch">${esc(head.length>22?head.slice(0,22)+"…":head)}${tail?`<br><b>${esc(tail.slice(0,16))}</b>`:""}</div>${deco}</div>
   </div>`;
@@ -225,24 +231,31 @@ function renderStatic(){
   $("#sysNow").textContent=t("sysNow",{x:matchMedia("(prefers-color-scheme: dark)").matches?t("themeDark"):t("themeLight")});
 }
 
+/* 首屏拼格：左边一大格是今日精选，右边两小格是紧跟着的两条头条（这两条不再在下面的时间流里重复出现） */
+let SIDE_IDS=new Set();
 function renderFeatured(){
   const show=!!FEATURED&&S.cat==="all"&&!S.q;
+  const side=show?POOL.filter(a=>a.id!==FEATURED.id).slice(0,2):[];
+  SIDE_IDS=new Set(side.map(a=>a.id));
   $("#featBox").innerHTML=show?`<div class="label">${t("featured")}</div>
+  <div class="bento${side.length?"":" bento-solo"}">
   <section class="feat">
-    <div>
+    <a class="feat-cover" href="${artUrl(FEATURED)}" tabindex="-1">${cover(FEATURED)}</a>
+    <div class="feat-body">
       <div class="tags"><span class="tag">${catName(FEATURED.cat)}</span>${FEATURED.verified?`<span class="verified">${icon("check")}${t("verified")}</span>`:""}<span class="mono muted">№ ${FEATURED.no??""} · ${esc(FEATURED.co)}</span></div>
       <h2><a href="${artUrl(FEATURED)}">${esc(FEATURED.title)}</a></h2>
       <p>${esc(FEATURED.summary)}</p>
       <div class="row"><a class="btn btn-light" href="${artUrl(FEATURED)}">${t("readFull")}</a><span>${short(FEATURED.date)} · ${t("min",{n:FEATURED.min})}</span></div>
     </div>
-    <a href="${artUrl(FEATURED)}" tabindex="-1">${cover(FEATURED)}</a>
-  </section>`:"";
+  </section>
+  ${side.map(card).join("")}
+  </div>`:"";
 }
 
 function renderTime(list){
   const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t("paperCount",{n:list.length}):t("countLine",{n:list.length});
   if(!list.length) return `<p class="count-line">${head}</p><div class="empty">${TOPIC&&!S.q&&S.cat==="all"?t("topicEmpty"):t("empty")}</div>`;
-  const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&a.id===FEATURED.id));
+  const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&(a.id===FEATURED.id||SIDE_IDS.has(a.id))));
   const groups=[];vis.forEach(a=>{const g=groups.at(-1);g&&g.date===a.date?g.items.push(a):groups.push({date:a.date,items:[a]})});
   const total=d=>list.filter(a=>a.date===d).length;
   const td=new Date(SITE.today+"T12:00:00Z"); const yd=new Date(td); yd.setUTCDate(yd.getUTCDate()-1);
@@ -285,18 +298,46 @@ function renderFeed(){
   const list=filtered();
   renderFeatured();
   $("#feed").innerHTML=S.view==="time"?renderTime(list):renderLanes(list);
+  reveal();
 }
+
+/* 动效：卡片滚到眼前时依次淡入；封面柔光只在看得见时漂移（省电）。系统设置了「减少动态效果」就全部跳过 */
+const RM=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const revealIO="IntersectionObserver" in window&&!RM?new IntersectionObserver(es=>es.forEach(e=>{
+  const el=e.target;
+  if(el.classList.contains("cover")){el.classList.toggle("live",e.isIntersecting);return}
+  if(e.isIntersecting){el.classList.add("shown");revealIO.unobserve(el)}
+}),{rootMargin:"0px 0px -6% 0px"}):null;
+function reveal(){
+  if(!revealIO)return;
+  document.documentElement.classList.add("motion");
+  $$(".card:not(.rv),.feat:not(.rv)").forEach(el=>{
+    const sib=[...el.parentElement.children].indexOf(el);
+    el.style.setProperty("--rv",Math.min(sib%6,5));el.classList.add("rv");revealIO.observe(el);
+  });
+  $$(".cover:not(.watched)").forEach(c=>{c.classList.add("watched");revealIO.observe(c)});
+}
+/* 从列表点进文章：标题用浏览器原生的页面过渡平滑地变成文章页的大标题（浏览器不支持就是普通跳转） */
+function markTitle(el){
+  const box=el.closest(".card,.feat");if(!box)return;
+  $$("[style*=view-transition-name]").forEach(x=>x.style.viewTransitionName="");
+  const h=box.querySelector("h3,h2");if(h)h.style.viewTransitionName="vt-title";
+}
+document.addEventListener("click",e=>{const el=e.target.closest(".card,.feat a");if(el)markTitle(el)},true);
+window.addEventListener("pageshow",()=>$$("[style*=view-transition-name]").forEach(x=>x.style.viewTransitionName=""));
 
 function renderAll(){renderStatic();if(LIST){renderFeed();renderArchive()}}
 
 /* =========================================================
    6. 主题
    ========================================================= */
-/* 风格：鲜明（默认）或简约（coss ui 风格，规则在 assets/themes/coss.css，限定在 html.style-coss 下） */
+/* 风格：雅致（默认，assets/themes/jade.css，限定在 html.style-jade 下）、鲜明（site.css 本身）或简约（coss ui 风格，assets/themes/coss.css，限定在 html.style-coss 下）。
+   偏好里的 sv:2 表示已经有雅致风格之后保存的选择；更早保存的「鲜明」是当时的默认值，不算读者主动选的，按雅致处理 */
 const STYLE_FONTS="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap";
 function applyStyle(){
   const on=S.style==="coss";
   document.documentElement.classList.toggle("style-coss",on);
+  document.documentElement.classList.toggle("style-jade",S.style==="jade");
   if(on&&!document.querySelector(`link[href="${STYLE_FONTS}"]`)){const l=document.createElement("link");l.rel="stylesheet";l.href=STYLE_FONTS;document.head.appendChild(l)}
 }
 function applyTheme(){

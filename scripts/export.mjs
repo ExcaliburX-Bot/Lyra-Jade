@@ -18,6 +18,8 @@ const swap = (from, to) => { if (!html.includes(from)) throw new Error(`页面�
 
 swap(`<link rel="stylesheet" href="../assets/site.css">`, `<style>\n${read("site.css")}\n</style>`);
 swap(`<link rel="stylesheet" href="../assets/themes/coss.css">`, `<style>\n${read("themes/coss.css")}\n</style>`);
+swap(`<link rel="stylesheet" href="../assets/themes/jade.css">`, `<style>\n${read("themes/jade.css")}\n</style>`);
+swap(`<script src="../assets/cover-art.js"></script>`, `<script>\n${safe(read("cover-art.js"))}\n</script>`);
 swap(`<script src="../assets/app.js"></script>`, `<script>\n${safe(read("app.js"))}\n</script>`);
 swap(`<script type="module">import {initFigures} from "../assets/components.js";initFigures(document);</script>`,
      `<script type="module">\n${safe(read("glyphs.js"))}\n${safe(read("components.js").replace(/^import .*glyphs\.js";$/m, "").replace(/^export \{ glyph, GLYPHS, GLYPH_SPEC \};$/m, ""))}\ninitFigures(document);\n</script>`);
