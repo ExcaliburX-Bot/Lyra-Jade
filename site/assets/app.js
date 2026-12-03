@@ -153,7 +153,7 @@ function cover(a){
     const bg=light?`linear-gradient(160deg,hsl(${hue} 45% 97%),hsl(${hue} 32% 90%))`:`linear-gradient(150deg,hsl(${hue} 38% 14%),hsl(${(hue+28)%360} 42% 7%))`;
     const acc=light?`hsl(${hue} 70% 38%)`:`hsl(${hue} 85% 68%)`;
     const glow=`hsl(${hue} 80% ${light?82:38}% / .5)`;
-    return `<div class="cover cv cv-${layout}${light?" light":""}" data-cat="${esc(a.cat||"")}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
+    return `<div class="cover cv cv-${layout}${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
   }
   const c=CATS.find(c=>c.k===a.cat)||CATS[0], hue=(c.hue+a.h%40-20+360)%360;
   const light=a.v===3;
@@ -168,7 +168,7 @@ function cover(a){
   else if(a.v===1) deco=`<div class="bars"><i style="width:${60+a.h%35}%"></i><i style="width:${35+a.h%30}%"></i><i style="width:${15+a.h%20}%"></i></div>`;
   else if(a.v===2){let w="";for(let i=0;i<34;i++)w+=`<i style="height:${15+Math.abs(Math.sin(i*0.7+a.h))*85}%"></i>`;deco=`<div class="wave">${w}</div>`}
   else deco=`<div class="ring"></div>`;
-  return `<div class="cover${light?" light":""}" data-cat="${esc(a.cat||"")}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
+  return `<div class="cover${light?" light":""}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
     <div><div class="ck">${esc(a.co)} · ${esc(catName(a.cat))}</div></div>
     <div><div class="ch">${esc(head.length>22?head.slice(0,22)+"…":head)}${tail?`<br><b>${esc(tail.slice(0,16))}</b>`:""}</div>${deco}</div>
   </div>`;
@@ -225,24 +225,31 @@ function renderStatic(){
   $("#sysNow").textContent=t("sysNow",{x:matchMedia("(prefers-color-scheme: dark)").matches?t("themeDark"):t("themeLight")});
 }
 
+/* 首屏拼格：左边一大格是今日精选，右边两小格是紧跟着的两条头条（这两条不再在下面的时间流里重复出现） */
+let SIDE_IDS=new Set();
 function renderFeatured(){
   const show=!!FEATURED&&S.cat==="all"&&!S.q;
+  const side=show?POOL.filter(a=>a.id!==FEATURED.id).slice(0,2):[];
+  SIDE_IDS=new Set(side.map(a=>a.id));
   $("#featBox").innerHTML=show?`<div class="label">${t("featured")}</div>
+  <div class="bento${side.length?"":" bento-solo"}">
   <section class="feat">
-    <div>
+    <a class="feat-cover" href="${artUrl(FEATURED)}" tabindex="-1">${cover(FEATURED)}</a>
+    <div class="feat-body">
       <div class="tags"><span class="tag">${catName(FEATURED.cat)}</span>${FEATURED.verified?`<span class="verified">${icon("check")}${t("verified")}</span>`:""}<span class="mono muted">№ ${FEATURED.no??""} · ${esc(FEATURED.co)}</span></div>
       <h2><a href="${artUrl(FEATURED)}">${esc(FEATURED.title)}</a></h2>
       <p>${esc(FEATURED.summary)}</p>
       <div class="row"><a class="btn btn-light" href="${artUrl(FEATURED)}">${t("readFull")}</a><span>${short(FEATURED.date)} · ${t("min",{n:FEATURED.min})}</span></div>
     </div>
-    <a href="${artUrl(FEATURED)}" tabindex="-1">${cover(FEATURED)}</a>
-  </section>`:"";
+  </section>
+  ${side.map(card).join("")}
+  </div>`:"";
 }
 
 function renderTime(list){
   const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t("paperCount",{n:list.length}):t("countLine",{n:list.length});
   if(!list.length) return `<p class="count-line">${head}</p><div class="empty">${TOPIC&&!S.q&&S.cat==="all"?t("topicEmpty"):t("empty")}</div>`;
-  const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&a.id===FEATURED.id));
+  const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&(a.id===FEATURED.id||SIDE_IDS.has(a.id))));
   const groups=[];vis.forEach(a=>{const g=groups.at(-1);g&&g.date===a.date?g.items.push(a):groups.push({date:a.date,items:[a]})});
   const total=d=>list.filter(a=>a.date===d).length;
   const td=new Date(SITE.today+"T12:00:00Z"); const yd=new Date(td); yd.setUTCDate(yd.getUTCDate()-1);
@@ -285,7 +292,33 @@ function renderFeed(){
   const list=filtered();
   renderFeatured();
   $("#feed").innerHTML=S.view==="time"?renderTime(list):renderLanes(list);
+  reveal();
 }
+
+/* 动效：卡片滚到眼前时依次淡入；封面柔光只在看得见时漂移（省电）。系统设置了「减少动态效果」就全部跳过 */
+const RM=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const revealIO="IntersectionObserver" in window&&!RM?new IntersectionObserver(es=>es.forEach(e=>{
+  const el=e.target;
+  if(el.classList.contains("cover")){el.classList.toggle("live",e.isIntersecting);return}
+  if(e.isIntersecting){el.classList.add("shown");revealIO.unobserve(el)}
+}),{rootMargin:"0px 0px -6% 0px"}):null;
+function reveal(){
+  if(!revealIO)return;
+  document.documentElement.classList.add("motion");
+  $$(".card:not(.rv),.feat:not(.rv)").forEach(el=>{
+    const sib=[...el.parentElement.children].indexOf(el);
+    el.style.setProperty("--rv",Math.min(sib%6,5));el.classList.add("rv");revealIO.observe(el);
+  });
+  $$(".cover:not(.watched)").forEach(c=>{c.classList.add("watched");revealIO.observe(c)});
+}
+/* 从列表点进文章：标题用浏览器原生的页面过渡平滑地变成文章页的大标题（浏览器不支持就是普通跳转） */
+function markTitle(el){
+  const box=el.closest(".card,.feat");if(!box)return;
+  $$("[style*=view-transition-name]").forEach(x=>x.style.viewTransitionName="");
+  const h=box.querySelector("h3,h2");if(h)h.style.viewTransitionName="vt-title";
+}
+document.addEventListener("click",e=>{const el=e.target.closest(".card,.feat a");if(el)markTitle(el)},true);
+window.addEventListener("pageshow",()=>$$("[style*=view-transition-name]").forEach(x=>x.style.viewTransitionName=""));
 
 function renderAll(){renderStatic();if(LIST){renderFeed();renderArchive()}}
 
