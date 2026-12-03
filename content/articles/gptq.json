@@ -1,0 +1,762 @@
+{
+  "slug": "gptq",
+  "category": "paper",
+  "publisher": "IST Austria · ETH Zurich",
+  "date": "2022-10-31",
+  "title": "精读《GPTQ》：把舍入误差挪给邻居，千亿模型压到 3 位还能用",
+  "summary": "GPTQ 逐列量化权重，每量化一列就按输入的二阶信息把舍入误差补偿到其余权重上，再用统一列顺序、分块延迟更新和 Cholesky 分解把它扩展到千亿参数：约四个 GPU 小时把 OPT-175B 压到 3～4 位，一块 A100 就能运行。我们手算了误差补偿、显存账和分组比特数，也找出困惑度“更低”应为“更高”等细节。",
+  "ai_summary": "GPTQ（Frantar 等，ICLR 2023）在 OBQ 基础上提出基于近似二阶信息的一次性权重量化：所有行按相同列顺序量化以共享逆海森矩阵，按 128 列分块延迟更新，并用 Cholesky 分解保证数值稳定。它在单块 A100 上约四小时把 OPT-175B、BLOOM-176B 量化到 3～4 位，困惑度仅小幅上升，而直接四舍五入在 3 位时完全失效；3 位 OPT-175B 可放进单块 80GB A100，生成时相对 FP16 提速约 3.25 倍（A100）至 4.5 倍（A6000）。",
+  "brief": [
+    "问题：把大模型权重直接四舍五入到 3～4 位，效果会崩；更精确的方法又太慢，处理不了千亿参数。",
+    "方法：逐列量化，用 H ＝ 2XXᵀ 把每列的舍入误差补偿给未量化的权重；统一列顺序、分块更新、Cholesky 分解让它能扩展。",
+    "结果：约四个 GPU 小时量化 OPT-175B，3 位时困惑度 8.68（FP16 为 8.34），一块 A100 就能跑，生成快约 3.25 倍。",
+    "细节：正文把 4 位困惑度“更高”写成“更低”；附录一个零样本数字比 FP16 高出约 9 分，疑似录入错误。"
+  ],
+  "paper": {
+    "title": "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers",
+    "authors": "Elias Frantar, Saleh Ashkboos, Torsten Hoefler, Dan Alistarh",
+    "org": "IST Austria、ETH Zurich、Neural Magic",
+    "venue": "ICLR 2023",
+    "year": 2022,
+    "arxiv": "2210.17323",
+    "url": "https://arxiv.org/abs/2210.17323"
+  },
+  "cover": {
+    "headline": "3 位也能用",
+    "highlight": "误差挪给邻居",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "量化一列"
+        },
+        {
+          "label": "补偿其余列",
+          "tone": "hi"
+        },
+        {
+          "label": "单卡跑 175B"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "2022 年 10 月底，奥地利科学技术研究所（IST Austria）的 Elias Frantar、Dan Alistarh 和苏黎世联邦理工学院的 Saleh Ashkboos、Torsten Hoefler 发布了这篇论文，2023 年收录于 ICLR。名字是 GPT（论文里实际用的是 OPT）和 PTQ（训练后量化）的合拼。"
+        },
+        {
+          "p": "在《LLM.int8()》精读里讲过，把大模型压到 8 位已经可以做到不损失效果。再往下压，压到 4 位、3 位，以前的大模型量化方法都只是把每个权重“四舍五入”到最近的格点（论文称 RTN），到 3 位就彻底崩了。更精确的老方法要么得重新训练，要么慢到只能处理一亿参数左右的模型。"
+        },
+        {
+          "p": "GPTQ 只量化权重，不碰激活。它逐层处理，每层一列一列地量化；每量化一列，就把这一列的舍入误差，按照输入数据的统计关系（二阶信息）摊到还没量化的列上，让这一层的输出尽量不变。再加上三处工程改造，在一块 A100 上约四个 GPU 小时就能量化完 OPT-175B 或 BLOOM-176B。",
+          "plain": {
+            "title": "四舍五入在大模型上会翻车",
+            "text": "同样是 OPT-175B：直接四舍五入到 4 位，困惑度从 8.34 涨到 10.54，比小十几倍的 13B 原版模型还差；GPTQ 压到 4 位只涨到 8.37，压到 3 位也只有 8.68。直接四舍五入到 3 位则是几千，完全不能用。",
+            "pic": "gq-ppl"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "GPTQ 把 2022 年的“最优脑量化”（OBQ）改造成能处理千亿参数的版本：所有行按同一列顺序量化，共享同一个海森矩阵的逆；每 128 列攒一批再统一更新；用 Cholesky 分解保证数值稳定。结果是 OPT-175B 和 BLOOM-176B 压到 3～4 位，困惑度只略有上升；3 位的 OPT-175B 一块 80GB 的 A100 就能放下，生成时每个词元比 16 位快约 3.25 倍（A100）到 4.5 倍（A6000）。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**训练后量化**：模型训练好以后，只用少量样本、不改训练流程，直接把权重换成低比特表示。与之相对的是在训练中模拟量化的“量化感知训练”，效果好但对大模型太贵。",
+              "**量化格点**：3 位整数只有 8 个取值，量化就是给每个权重挑一个格点；RTN 是挑最近的那个。",
+              "**海森矩阵（二阶信息）**：衡量误差对各个权重有多敏感、哪些权重之间会相互影响。对“输出误差平方”这个目标，它就等于 2XXᵀ，只由这一层的输入 X 决定。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "出发点：逐层重建与“最优脑量化”",
+      "blocks": [
+        {
+          "p": "GPTQ 沿用了训练后量化的常见做法：一层一层地处理，每层只关心一个问题，即量化后的权重 Ŵ 对同一批输入 X 产生的输出，和原来差多少。"
+        },
+        {
+          "formula": {
+            "expr": "argmin_Ŵ ‖ W X − Ŵ X ‖²",
+            "parts": [
+              {
+                "sym": "W",
+                "desc": "这一层原来的权重矩阵，每行对应一个输出"
+              },
+              {
+                "sym": "X",
+                "desc": "一小批校准数据流到这一层时的输入"
+              },
+              {
+                "sym": "Ŵ",
+                "desc": "量化后的权重，每个元素必须落在事先定好的格点上"
+              }
+            ],
+            "note": "这个目标可以按 W 的行拆开，每行都是一个独立的二次问题，海森矩阵 H ＝ 2XXᵀ 对所有行都一样。"
+          }
+        },
+        {
+          "p": "同一组作者 2022 年提出的 OBQ（Optimal Brain Quantization）把 1993 年的剪枝方法“最优脑外科医生”推广到量化：每次挑一个量化后误差最小的权重，量化它，再用下面的公式调整同一行里其余所有未量化的权重来补偿误差。"
+        },
+        {
+          "formula": {
+            "expr": "δ_F ＝ − e_q · (H_F⁻¹)_{:,q} ／ [H_F⁻¹]_qq",
+            "parts": [
+              {
+                "sym": "e_q",
+                "desc": "这一步要量化的权重 w_q 的舍入误差：w_q − quant(w_q)"
+              },
+              {
+                "sym": "F",
+                "desc": "还没量化的权重集合，H_F 是只保留它们的海森矩阵"
+              },
+              {
+                "sym": "δ_F",
+                "desc": "其余权重的补偿量：哪个权重的输入与 w_q 越相关，调得越多"
+              }
+            ],
+            "note": "量化掉一个权重后，还要把 H_F⁻¹ 里对应的行和列去掉（论文式 3，一步高斯消元）。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：两个权重的舍入，分开四舍五入 vs 把误差挪给邻居",
+            "subtitle": "示意：两个权重都是 0.4，格点只有 0 和 1，两路输入高度相关（H 取 [[1, 0.9], [0.9, 1]]）；误差按 (w−q)ᵀH(w−q) 由本站计算",
+            "columns": [
+              "量化结果",
+              "怎么来的",
+              "输出误差"
+            ],
+            "rows": [
+              [
+                "0、0",
+                "各自四舍五入（RTN）",
+                "0.608"
+              ],
+              [
+                "0、1",
+                "先量化第一个，误差 0.4 × 0.9 挪给第二个，0.76 再取整",
+                "0.088"
+              ],
+              [
+                "1、0",
+                "（对称的另一个解）",
+                "0.088"
+              ],
+              [
+                "1、1",
+                "—",
+                "1.368"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "两路输入几乎同进同退时，“一个取 0、一个取 1”的总输出几乎等于原来的 0.4 ＋ 0.4，误差只有直接四舍五入的约七分之一。补偿公式不用把四种组合都试一遍，就找到了最优解。"
+          },
+          "plain": {
+            "title": "抹零以后补到下一件",
+            "text": "收银台把一件商品的零头抹掉了，就把差的钱加到下一件同类商品上，总价基本不变。GPTQ 量化一个权重时，也把它的舍入误差加到那些“输入总是和它一起变”的权重上。",
+            "pic": "gq-carry"
+          }
+        },
+        {
+          "p": "OBQ 很准，但对一个 d_row × d_col 的矩阵，计算量是 d_row · d_col³ 量级：量化 25M 参数的 ResNet-50 要大约一个 GPU 小时，用到千亿参数的模型上完全不可行。"
+        }
+      ]
+    },
+    {
+      "h": "GPTQ 的三处改造",
+      "blocks": [
+        {
+          "p": "**第一步：任意顺序也行。** OBQ 每行按各自的贪心顺序挑权重。作者发现，在参数很多的大层里，按任意固定顺序量化，效果和贪心顺序差不多：贪心时那些最后才量化的“难啃”权重，剩下能帮它补偿的权重已经很少了，优势被抵消。于是 GPTQ 让所有行都按同样的列顺序量化。这样每一行“还没量化的权重集合”都一样，H⁻¹ 的更新只需做 d_col 次而不是 d_row · d_col 次，计算量降到 max{d_row · d_col², d_col³} 量级，相当于省掉 min{d_row, d_col} 倍。",
+          "plain": {
+            "title": "全班按同一顺序前进",
+            "text": "OBQ 像每个学生各自挑路线走迷宫，每人都要单独画一张地图；GPTQ 让全班按同一条路线一列一列往前走，地图只画一张，所有人共用。",
+            "pic": "gq-order"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：这一步省了多少",
+            "subtitle": "以 OPT-175B 前馈层第一层为例（输入 12288 维，输出 49152 维）；由本站按论文的复杂度公式计算",
+            "columns": [
+              "做法",
+              "计算量量级",
+              "相对 OBQ"
+            ],
+            "rows": [
+              [
+                "OBQ（每行各自顺序）",
+                "d_row · d_col³",
+                "1"
+              ],
+              [
+                "GPTQ（所有行同一顺序）",
+                "max{d_row · d_col², d_col³}",
+                "少 12288 倍"
+              ]
+            ],
+            "note": "省掉的倍数就是 min{d_row, d_col}，对大模型来说是上万倍，这正是论文说的“三个数量级以上”的来源。"
+          }
+        },
+        {
+          "p": "**第二步：攒一批再更新。** 直接实现时，每量化一列都要改写整个剩余矩阵，但每个元素只做几次运算，GPU 的算力被内存带宽卡住。作者注意到：第 i 列最终怎么取整，只取决于此前对第 i 列本身的更新，后面的列晚点改也不影响。于是每次只在 B ＝ 128 列的小块里即时更新，一块做完，再用批量版公式一次性更新后面所有列。理论计算量不变，但实际速度提高了约一个数量级。",
+          "plain": {
+            "title": "攒一筐再送",
+            "text": "快递员不必每收到一件包裹就跑一趟仓库，攒满一筐再一起送。总共要送的东西没变，来回跑的次数少了很多。",
+            "pic": "gq-lazy"
+          }
+        },
+        {
+          "p": "**第三步：Cholesky 分解。** 在几十亿参数以上的模型上，反复套用 H⁻¹ 的更新公式会累积数值误差，H⁻¹ 可能变得不正定，算法会把剩余权重往错误方向大幅修改，整层量化报废。作者的办法：每列量化时只需要 H⁻¹ 的某一行（从对角线开始的那部分），而这些行恰好可以用一次 Cholesky 分解提前全部算出来，数值稳定得多，还能用高度优化的现成内核。此外再给 H 的对角线加上一点阻尼（平均对角值的 1%）。",
+          "plain": {
+            "title": "出发前一次把地图画准",
+            "text": "与其边走边改地图、越改越歪，不如出发前用最精确的仪器一次把整张地图画好，路上只管照着走。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "完整流程",
+            "list": [
+              "把校准数据一次喂进一个 Transformer 块（六个线性层），累计每层的 H ＝ 2XXᵀ。",
+              "对每层：H 加阻尼后求逆，做 Cholesky 分解；按列分块，每块 128 列，块内逐列量化、即时补偿，块做完再更新后面所有列。",
+              "整块量化完后，把输入重新过一遍“已量化的块”，作为下一块的输入。这样后面的层看到的是真实的量化后输入，作者说这一步几乎不增加成本，但效果有明显提升。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "实验：快、准，还能放进一块显卡",
+      "blocks": [
+        {
+          "p": "**设置**：所有模型（包括 175B 参数的版本）都在一块 80GB 的 A100 上量化。校准数据只有 128 段从 C4 随机抽取的 2048 词元网页文本，与任何评测任务无关。量化格式是每行一组缩放系数和零点的非对称均匀量化，与 LLM.int8() 的权重量化完全相同，这也是主要对照组 RTN 的设置。",
+          "plain": {
+            "title": "尝几勺汤就够了",
+            "text": "厨师不需要把整锅汤喝完才知道咸淡。GPTQ 只用 128 小段普通网页文字“尝一尝”每层的输入长什么样，不需要标注，也不需要重新训练。",
+            "pic": "gq-calib"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "量化完整个模型要多久",
+            "subtitle": "来自论文表 2；单块 A100",
+            "columns": [
+              "模型",
+              "用时",
+              "模型",
+              "用时"
+            ],
+            "rows": [
+              [
+                "OPT-13B",
+                "20.9 分钟",
+                "BLOOM-1.7B",
+                "2.9 分钟"
+              ],
+              [
+                "OPT-30B",
+                "44.9 分钟",
+                "BLOOM-3B",
+                "5.2 分钟"
+              ],
+              [
+                "OPT-66B",
+                "1.6 小时",
+                "BLOOM-7.1B",
+                "10.0 分钟"
+              ],
+              [
+                "OPT-175B",
+                "4.2 小时",
+                "BLOOM-176B",
+                "3.8 小时"
+              ]
+            ],
+            "note": "作为对比，ZeroQuant 的逐层蒸馏处理 1.3B 模型就要约 3 小时。在 BERT-base 和 OPT-125M 上，GPTQ 与原版 OBQ 精度相当（3 位时反而更好），用时不到一分钟，OBQ 约要一小时。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "OPT 系列 WikiText2 困惑度（节选）",
+            "subtitle": "来自论文表 3；越低越好",
+            "columns": [
+              "方法",
+              "1.3B",
+              "13B",
+              "66B",
+              "175B"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "14.63",
+                "10.13",
+                "9.34",
+                "8.34"
+              ],
+              [
+                "4 位 RTN",
+                "48.17",
+                "11.32",
+                "110",
+                "10.54"
+              ],
+              [
+                "4 位 GPTQ",
+                "15.47",
+                "10.31",
+                "9.55",
+                "8.37"
+              ],
+              [
+                "3 位 RTN",
+                "1.3e4",
+                "3.4e3",
+                "6.1e3",
+                "7.3e3"
+              ],
+              [
+                "3 位 GPTQ",
+                "20.97",
+                "11.61",
+                "14.16",
+                "8.68"
+              ]
+            ],
+            "highlight": {
+              "row": 4
+            },
+            "note": "模型越大，越好量化：175B 在 3 位时只比 FP16 高 0.34。OPT-66B 是例外，作者发现它早期层里有大量“死神经元”，可能因此更难压缩。BLOOM 系列规律相同，差距略小。"
+          }
+        },
+        {
+          "p": "零样本任务（LAMBADA、ARC、PIQA、StoryCloze）的规律相同：4 位时连 RTN 都还过得去，3 位时 RTN 崩溃，GPTQ 仍然保持较好的准确率。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "手算：OPT-175B 需要几块 80GB A100",
+            "subtitle": "FP16、3 位数字来自论文；8 位和 4 位按每参数 1 字节、0.5 字节由本站估算",
+            "columns": [
+              "格式",
+              "权重占用",
+              "需要的 A100"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "326 GiB",
+                "5 块"
+              ],
+              [
+                "8 位（LLM.int8()）",
+                "约 163 GiB",
+                "3 块"
+              ],
+              [
+                "4 位",
+                "约 81.5 GiB，仅权重",
+                "1 块放不下"
+              ],
+              [
+                "3 位 GPTQ",
+                "约 63 GB，另加约 9 GB 键值缓存",
+                "1 块"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "3 位版本把嵌入层和输出层保留为 FP16，总共约 63 GB；生成 2048 个词元时所有层的键值缓存约 9 GB（96 层 × 12288 维 × 2048 词元 × 键和值 × 2 字节 ≈ 9 GiB），合计仍低于 80 GB。"
+          },
+          "plain": {
+            "title": "一块卡装下千亿模型",
+            "text": "16 位的 OPT-175B 要五块 80GB 的 A100，8 位要三块；压到 3 位之后，连同生成时要缓存的键和值，一块就装得下。",
+            "pic": "gq-fit"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "生成时每个词元的平均延迟",
+            "subtitle": "来自论文表 6；OPT-175B，批大小 1，生成 128 个词元",
+            "columns": [
+              "显卡",
+              "FP16",
+              "3 位 GPTQ",
+              "加速",
+              "显卡数"
+            ],
+            "rows": [
+              [
+                "A6000 48GB",
+                "589 毫秒",
+                "130 毫秒",
+                "4.53 倍",
+                "8 → 2"
+              ],
+              [
+                "A100 80GB",
+                "230 毫秒",
+                "71 毫秒",
+                "3.24 倍",
+                "5 → 1"
+              ]
+            ],
+            "note": "加速来自作者写的专用内核：矩阵仍以 3 位存放，乘向量时才临时还原成 FP16。逐词元生成时主要是矩阵乘向量，瓶颈在读显存而不是计算，读的数据少了，就快了。A6000 的显存带宽更低，所以收益更大。"
+          },
+          "plain": {
+            "title": "货少了，车就跑得快",
+            "text": "逐字生成时，显卡大部分时间在等权重从显存里运过来，而不是在算。权重缩到原来的五分之一左右，每次要运的货少了，整体就快了。",
+            "pic": "gq-speed"
+          }
+        },
+        {
+          "p": "**分组量化**：GPTQ 可以和任何量化格点搭配。把每行再切成每 128 个（或 1024 个）连续权重一组，每组单独配缩放系数和零点，每个权重只多花不到 0.2 个比特，大模型 3 位时的困惑度又能再降一些。分组再小一点，还能压到平均约 2 位：OPT-175B 每 32 个一组时困惑度为 8.94，比 FP16 只高 0.6；每 8 个一组时甚至可以只用 −1、0、＋1 三个值，困惑度 9.20。",
+          "plain": {
+            "title": "每段配一把小尺子",
+            "text": "整行共用一把尺子时，少数大的权重会让其他权重的刻度变粗；每 128 个权重配一把小尺子，刻度就细多了，代价只是多记几把尺子的读数。",
+            "pic": "gq-group"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "分组后每个权重平均占几位",
+            "subtitle": "困惑度来自论文表 5、表 7（OPT-175B，WikiText2）；平均比特数按每组一个 FP16 缩放系数加一个与权重同位宽的零点，由本站计算",
+            "columns": [
+              "配置",
+              "平均比特",
+              "困惑度"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "16",
+                "8.34"
+              ],
+              [
+                "3 位，整行一组",
+                "约 3",
+                "8.68"
+              ],
+              [
+                "3 位，每 1024 个一组",
+                "约 3.02",
+                "8.45"
+              ],
+              [
+                "3 位，每 128 个一组",
+                "约 3.15",
+                "8.45"
+              ],
+              [
+                "2 位，每 128 个一组",
+                "约 2.14",
+                "9.58"
+              ],
+              [
+                "2 位，每 32 个一组",
+                "约 2.56",
+                "8.94"
+              ]
+            ],
+            "note": "论文写的“≈0.02、≈0.15 额外比特”和“≈2.6 位”都与这个算法吻合；“≈2.2 位”按同样算法其实约是 2.14 位。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "局限",
+      "blocks": [
+        {
+          "list": [
+            "**只省搬运，不省计算**：加速来自少读显存；当时主流 GPU 不支持 FP16 × INT4 这类混合精度乘法，实际乘法仍是 FP16。",
+            "**只针对小批量生成**：专用内核只在批大小为 1、矩阵乘向量受带宽限制时有效。大批量时作者建议先把矩阵解压再乘（在 A100 上不到 1.5 毫秒），这时只省显卡数量，不提速。",
+            "**不量化激活**：激活仍是 16 位，作者认为可以与其他方法组合。",
+            "**评测以困惑度为主**：作者在伦理声明里承认，压缩对偏见等次要指标的影响还需要专门研究。",
+            "**C4 不是完全零样本**：校准数据来自 C4 训练集，所以附录里的 C4 困惑度不算严格的零样本结果，作者自己也注明了。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**成为开源社区的默认格式之一**：AutoGPTQ 等库和 Hugging Face transformers 很快支持了 GPTQ，大量开源模型都以“GPTQ 4 位”版本分发；ExLlama 等推理内核专门为它优化。",
+            "**同一组作者的延续**：SparseGPT（2023）用同样的“逐列处理、二阶补偿”思路做一次性剪枝，可以把 GPT 级模型剪掉一半权重；Marlin（2024）则是为 4 位权重乘 FP16 激活写的高效内核，让大批量推理也能提速。",
+            "**AWQ（2023）**：注意到少数“重要”权重通道对应激活幅度大的输入，先按激活幅度缩放再量化，不需要二阶补偿，速度更快，与 GPTQ 并列为最常用的 4 位权重量化方法。",
+            "**QLoRA（2023）**：Dettmers 等人用 4 位 NF4 格式存储冻结的基座模型，再在上面训练 LoRA（见《LoRA》精读），让单卡也能微调数百亿参数的模型。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“更低”应为“更高”**：第 5 节说 4 位 GPTQ 的困惑度比全精度“最多低 0.25”。按表 5，所有 4 位结果都比 FP16 略高，最多高 0.25（OPT-175B 在 PTB 上 12.26 对 12.01），方向写反了。",
+            "**“3 位只损失 0.3～0.6”有例外**：表 5 里 OPT-175B 在 PTB 上高 0.67，BLOOM-176B 在 PTB 上高 0.98。原文用了“大多数任务”的限定，但两个模型的 PTB 都不在这个范围内。",
+            "**分组的平均收益被低估**：正文说每 1024 个一组平均让困惑度降约 0.2。按表 5 六个数据点算，OPT 三项平均约 0.21，但 BLOOM 在 PTB 上降了 0.56，六项平均约 0.3。同一段说每 128 个一组时与全精度只差 0.1～0.3，OPT-175B 在 PTB 上其实差 0.36。",
+            "**一个可疑的零样本数字**：附录表 17 里 4 位 GPTQ 的 OPT-1.3B 在 ARC-easy 上是 59.97，比它自己的 FP16（50.93）高约 9 分，也高于 FP16 的 2.7B（54.34），与 6.7B 相当；前后各个尺寸都没有这种现象，很可能是录入错误。",
+            "**BLOOM ARC-easy 表里的反常**：附录表 18 中，3 位 RTN 的 560M 和 1.1B 分别是 45.44 和 46.87，都高于各自的 FP16（41.71、45.41），而 3 位 RTN 在别处几乎全面崩溃；4 位 GPTQ 的 1.1B 和 1.7B 又恰好都是 44.49。",
+            "**同一个基线两个数**：OPT-125M 的 FP16 困惑度在表 3 是 27.65，在附录表 8 是 27.66。",
+            "**“≈2.2 位”的四舍五入**：每 128 个一组、FP16 缩放加 2 位零点，平均是 2 ＋ 18 ÷ 128 ≈ 2.14 位，更接近 2.1；同一段里每 32 个一组的“≈2.6 位”（2.56）则是对的。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "FP16 的 OPT-175B 权重：一千七百五十亿 × 2 字节 ÷ 1024³ ≈ 325.96，与论文的 326（按 1024 计）一致；除以 80 得四块多，需要五块 A100。",
+              "表 6 的加速比：589 ÷ 130 ≈ 4.53，230 ÷ 71 ≈ 3.24，与表中一致。",
+              "RTN 在 175B 上 4 位时困惑度上升 10.54 − 8.34 ＝ 2.20，与正文的“2.2”一致，并且确实比 FP16 的 13B（10.13）还差。",
+              "2 位分组的困惑度上升：每 128 个一组时 OPT 为 1.24、BLOOM 为 1.44，都“小于 1.5”；每 32 个一组时为 0.60 和 0.72，与“0.6～0.7”一致；三值量化 9.20 比 8.34 高 0.86，确实“小于 1 点”。",
+              "3 位相对 16 位压缩约五点三倍，与“超过五倍压缩”一致。",
+              "键值缓存约 9 GB 与 OPT-175B 的结构（96 层、12288 维）吻合。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "GPTQ 和直接四舍五入（RTN）最大的区别是什么？",
+            "options": [
+              "GPTQ 用更多比特",
+              "GPTQ 每量化一列，就按输入的相关性把舍入误差补偿到未量化的权重上",
+              "GPTQ 要重新训练模型",
+              "GPTQ 同时量化激活"
+            ],
+            "answer": 1,
+            "why": "补偿依据的是 H ＝ 2XXᵀ 这个二阶信息。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "为什么“所有行按同一顺序量化”能大幅提速？",
+            "options": [
+              "因为跳过了一些列",
+              "因为所有行共享同一个 H⁻¹，它只需更新 d_col 次",
+              "因为用了 8 位",
+              "因为不需要校准数据"
+            ],
+            "answer": 1,
+            "why": "节省的倍数是 min{d_row, d_col}，对大模型是上万倍。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "“攒一批再更新”解决的是什么问题？",
+            "options": [
+              "数值不稳定",
+              "计算量太大",
+              "显存带宽瓶颈：每个元素计算量太少，GPU 算力用不满",
+              "校准数据太少"
+            ],
+            "answer": 2,
+            "why": "理论计算量不变，但实际速度提高约一个数量级。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "3 位 GPTQ 版本的 OPT-175B 生成时为什么能更快？",
+            "options": [
+              "矩阵乘法用了 3 位整数运算",
+              "逐词元生成受显存带宽限制，要读取的权重变少了",
+              "用了更少的层",
+              "跳过了注意力"
+            ],
+            "answer": 1,
+            "why": "乘法本身仍是 FP16，权重在乘之前临时还原。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "逐层重建的目标是什么？为什么海森矩阵只取决于这一层的输入？",
+            "为什么在大层上，任意顺序和贪心顺序效果差不多？",
+            "Cholesky 分解在 GPTQ 里解决了什么问题？",
+            "分组量化为什么能提高精度？代价是多少比特？",
+            "GPTQ 的加速在什么场景下有效，什么场景下无效？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers（arXiv v2）",
+      "publisher": "arXiv",
+      "date": "2023-03-22",
+      "url": "https://arxiv.org/abs/2210.17323"
+    },
+    "note": "本文依据 arXiv 第 2 版（ICLR 2023 版本）。两个权重的误差补偿示例、复杂度节省倍数、显存与显卡数估算、分组平均比特数及各项差值由本站按论文公式和数字计算。AutoGPTQ、ExLlama、SparseGPT、Marlin、AWQ、QLoRA 等后续工作来自其他公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "GPTQ 在 A100 上相对 FP16 加速约 3.25 倍。",
+      "value": "3.25",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "speedups over FP16, of around 3.25x when using high-end GPUs (NVIDIA A100)",
+      "as_written": "3.25x"
+    },
+    {
+      "text": "GPTQ 在 A6000 上加速约 4.5 倍。",
+      "value": "4.5",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "and 4.5x when using more cost-effective ones (NVIDIA A6000). The implementation is available at https://github.com/IST-DASLab/gptq.",
+      "as_written": "4.5x"
+    },
+    {
+      "text": "GPT3-175B 的 FP16 参数占 326GB（按 1024 计）。",
+      "value": "326",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "326GB (counting in multiples of 1024) of memory when stored in a compact float16 format. This",
+      "as_written": "326GB"
+    },
+    {
+      "text": "3 位 OPT-175B 约占 63GB。",
+      "value": "63GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "on the OPT-175B model: quantized to 3 bits, this model takes approximately 63GB of memory,",
+      "as_written": "63GB"
+    },
+    {
+      "text": "键值缓存另需约 9GB。",
+      "value": "9GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "tasks, consumes another ≈ 9GB for the maximum of 2048 tokens. Hence, we can actually fit",
+      "as_written": "9GB"
+    },
+    {
+      "text": "FP16 执行需要 5 块 80GB GPU。",
+      "value": "80GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "bits). For reference, standard FP16 execution requires 5x80GB GPUs, and the state-of-the-art 8bit",
+      "as_written": "5x80GB"
+    },
+    {
+      "text": "校准数据为 128 段随机的 2048 词元片段。",
+      "value": "2048",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "GPU with 80GB of memory. Our entire GPTQ calibration data consists of 128 random 2048 token",
+      "as_written": "128 random 2048 token"
+    },
+    {
+      "text": "阻尼取平均对角值的 1%。",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "For smaller models, applying dampening, that is adding a small constant λ (we always choose 1% of",
+      "as_written": "1% of"
+    },
+    {
+      "text": "论文写 4 位 GPTQ 困惑度比全精度最多低 0.25。",
+      "value": "0.25",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "at 4 bits, GPTQ models reach only ≤ 0.25 lower perplexity than the full-precision versions, with a",
+      "as_written": "≤ 0.25 lower perplexity"
+    },
+    {
+      "text": "论文写 3 位只损失 0.3 到 0.6，压缩超过 5 倍。",
+      "value": "5×",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "good performance on most tasks, losing only 0.3 − 0.6 points for more than 5× compression. We",
+      "as_written": "more than 5× compression"
+    },
+    {
+      "text": "每 1024 个一组约多 0.02 比特，平均提升约 0.2。",
+      "value": "0.02",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "group-size 1024 (≈ 0.02 extra bits) improves perplexities by about 0.2 on average and group-size",
+      "as_written": "≈ 0.02 extra bits"
+    },
+    {
+      "text": "每 128 个一组约多 0.15 比特。",
+      "value": "0.15",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "128 (≈ 0.15 extra bits) by another 0.1, which is only 0.1 − 0.3 off from the uncompressed accuracy.",
+      "as_written": "≈ 0.15 extra bits"
+    },
+    {
+      "text": "RTN 在 175B 上 4 位困惑度上升 2.2。",
+      "value": "2.2",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "only 0.03 perplexity at 4-bit on the 175B model, while RTN drops 2.2 points, performing worse than",
+      "as_written": "2.2 points"
+    },
+    {
+      "text": "2 位每 128 个一组时困惑度上升小于 1.5。",
+      "value": "1.5",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "less than 1.5 points, while dropping to 0.6 - 0.7 at ≈ 2.6 bit (group-size 32), which is only slightly",
+      "as_written": "less than 1.5 points"
+    },
+    {
+      "text": "三值量化在 OPT-175B 上达到 9.20。",
+      "value": "9.20",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "if we reduce group size to 8, we can apply ternary (-1, 0, +1) quantization, which achieves 9.20",
+      "as_written": "9.20"
+    },
+    {
+      "text": "GPTQ 约四个 GPU 小时量化 175B 模型。",
+      "value": "four",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "175 billion parameters in approximately four GPU hours, reducing the bitwidth",
+      "as_written": "approximately four GPU hours"
+    },
+    {
+      "text": "ResNet-50（2500 万参数）用 OBQ 约需 1 小时。",
+      "value": "25M",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "can fully quantize the ResNet-50 model (25M parameters) in ≈ 1 hour on a single GPU, which is",
+      "as_written": "25M parameters"
+    },
+    {
+      "text": "块大小 B 为 128。",
+      "value": "128",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "together, thus achieving much better GPU utilization. Concretely, we apply the algorithm to B =",
+      "as_written": "B ="
+    },
+    {
+      "text": "大批量时解压矩阵在 A100 上不到 1.5 毫秒。",
+      "value": "1.5ms",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "the matrix before performing the corresponding matrix-matrix calculations: this takes < 1.5ms on",
+      "as_written": "< 1.5ms"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
