@@ -11,7 +11,7 @@ const I18N = {
     themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleJade:"雅致",styleJadeNote:"宋体标题、玉色点缀，默认",styleVivid:"鲜明",styleVividNote:"彩色封面",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
     login:"登录",member:"会员",subscribe:"订阅",search:"搜索",submit:"投稿",podFeed:"播客订阅源",
     eyebrow:"AI 信息侦查员 · 每日更新",h1a:"AI 精华，",h1b:"讲到你懂。",
-    stats:"只用一手来源 · 每个数字回查原文 · 讲透不注水 · 已解读 <b>{n}</b> 篇",
+    stats:"从官方原文读起，讲解每一条 AI 资讯。已解读 <b>{n}</b> 篇。",
     qPh:"搜标题或标签，比如「语音」「Agent」",all:"全部",byTime:"按时间",byLane:"按栏目",
     featured:"今日精选",readFull:"读全文",min:"{n} 分钟",verified:"已核对",
     countLine:"最新解读 · 共 <b>{n}</b> 篇，按发布时间排",countFiltered:"「{c}」· 共 <b>{n}</b> 篇",countSearch:"搜索「{q}」· 找到 <b>{n}</b> 篇",
@@ -38,7 +38,7 @@ const I18N = {
     themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleJade:"Refined",styleJadeNote:"Serif headings, jade accents, default",styleVivid:"Vivid",styleVividNote:"Color covers",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
     login:"Log in",member:"Membership",subscribe:"Subscribe",search:"Search",submit:"Submit",podFeed:"Podcast feed",
     eyebrow:"Your AI scout · Updated daily",h1a:"The best of AI, ",h1b:"made clear.",
-    stats:"Primary sources only · Every number checked against the original · No fluff · <b>{n}</b> explainers",
+    stats:"Straight from the original source, every AI story explained. <b>{n}</b> explainers so far.",
     qPh:"Search titles or tags, e.g. \"voice\", \"agent\"",all:"All",byTime:"By date",byLane:"By section",
     featured:"Today's pick",readFull:"Read",min:"{n} min",verified:"Checked",
     countLine:"Latest · <b>{n}</b> explainers, newest first",countFiltered:"\"{c}\" · <b>{n}</b> explainers",countSearch:"\"{q}\" · <b>{n}</b> results",
@@ -469,3 +469,61 @@ renderAll();
   document.fonts?.ready.then(later);
   if(window.ResizeObserver)new ResizeObserver(later).observe(reader);
 })();
+
+/* =========================================================
+   文章目录：宽屏固定在正文右侧，窄屏收成顶栏下的一条（点开是下拉目录）；
+   跟着阅读位置高亮当前小节，并显示阅读进度。原来正文上方那排目录按钮只在窄屏留着
+   ========================================================= */
+(function(){
+  const reader=$("#reader"), secs=$$(".reader h2.sec");
+  if(!reader||secs.length<2)return;
+  const en=document.documentElement.lang==="en"||S.lang==="en";
+  const items=secs.map((h,i)=>{const n=h.querySelector("span")?.textContent.trim()||String(i+1).padStart(2,"0");return{id:h.id,n,t:h.textContent.replace(n,"").trim()}});
+  const list=`<ol>${items.map(x=>`<li><button data-goto="${x.id}"><span>${esc(x.n)}</span><b>${esc(x.t)}</b></button></li>`).join("")}</ol>`;
+  const rail=document.createElement("nav");rail.className="rail";rail.setAttribute("aria-label",en?"Contents":"目录");
+  rail.innerHTML=`<div class="rail-h"><span>${en?"Contents":"目录"}</span><em></em></div><div class="rail-p"><i></i></div>${list}`;
+  const bar=document.createElement("nav");bar.className="tocbar";bar.setAttribute("aria-label",en?"Contents":"目录");
+  bar.innerHTML=`<button class="tocbar-b" aria-expanded="false"><span class="tocbar-n"></span><b class="tocbar-t"></b><svg class="i"><use href="#i-chev-r"/></svg></button><div class="tocbar-l">${list}</div><div class="rail-p"><i></i></div>`;
+  document.body.append(rail,bar);
+  const toggleBar=open=>{bar.classList.toggle("open",open);bar.querySelector(".tocbar-b").setAttribute("aria-expanded",open)};
+  bar.addEventListener("click",e=>{if(e.target.closest(".tocbar-b"))toggleBar(!bar.classList.contains("open"));else if(e.target.closest("[data-goto]"))toggleBar(false)});
+  document.addEventListener("click",e=>{if(!e.target.closest(".tocbar"))toggleBar(false)});
+
+  /* 放哪：正文右边留得出 236px 就放右边；留不出但屏幕够宽，就把正文往左挪一点；再窄就用顶栏下那一条 */
+  function layout(){
+    reader.style.marginLeft="";
+    const vw=document.documentElement.clientWidth;
+    let mode="bar";
+    if(vw>=1100){
+      let r=reader.getBoundingClientRect(),room=vw-(r.right-48)-40;
+      if(room<236){
+        const main=$("main").getBoundingClientRect(),need=236-room,left=r.left-main.left;
+        if(left-need>=24){reader.style.marginLeft=(left-need)+"px";r=reader.getBoundingClientRect();room=vw-(r.right-48)-40}
+      }
+      if(room>=236){mode="rail";rail.style.left=(r.right-48+40)+"px";rail.style.width=Math.min(260,room-28)+"px"}
+    }
+    if(mode!=="rail")reader.style.marginLeft="";
+    document.body.classList.toggle("rail-on",mode==="rail");
+    document.body.classList.toggle("tocbar-on",mode==="bar");
+    spy();
+  }
+  let cur=-1;
+  function spy(){
+    let k=0;secs.forEach((h,i)=>{if(h.getBoundingClientRect().top<150)k=i});
+    const r=reader.getBoundingClientRect(),p=Math.min(1,Math.max(0,-r.top/Math.max(1,r.height-innerHeight)));
+    document.body.style.setProperty("--read",(p*100).toFixed(1)+"%");
+    bar.classList.toggle("show",secs[0].getBoundingClientRect().top<120);
+    if(k===cur)return;cur=k;
+    [rail,bar].forEach(n=>n.querySelectorAll("li").forEach((li,i)=>li.classList.toggle("on",i===k)));
+    rail.querySelector(".rail-h em").textContent=`${items[k].n} / ${items.at(-1).n}`;
+    bar.querySelector(".tocbar-n").textContent=items[k].n;bar.querySelector(".tocbar-t").textContent=items[k].t;
+    const li=rail.querySelectorAll("li")[k],box=rail;   /* 目录本身很长时，让当前小节留在目录的可见范围里 */
+    if(li&&box.scrollHeight>box.clientHeight){const t=li.offsetTop-box.clientHeight/2;box.scrollTo({top:t,behavior:"smooth"})}
+  }
+  let tick=false;
+  addEventListener("scroll",()=>{if(!tick){tick=true;requestAnimationFrame(()=>{tick=false;spy()})}},{passive:true});
+  addEventListener("resize",layout);
+  if(window.ResizeObserver)new ResizeObserver(()=>layout()).observe($("main"));
+  layout();
+})();
+
