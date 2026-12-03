@@ -1,0 +1,755 @@
+{
+  "slug": "qlora",
+  "category": "paper",
+  "publisher": "华盛顿大学",
+  "date": "2023-05-23",
+  "title": "精读《QLoRA》：原模型压成 4 位冻住，一块显卡微调 650 亿参数",
+  "summary": "QLoRA 把冻结的原模型以 4 位 NF4 格式存储，梯度穿过它传给 16 位的 LoRA，再用双重量化和分页优化器省显存，让 65B 模型在一块 48GB 显卡上微调，效果与 16 位持平。我们模拟了 NF4 与 Int4 的误差、复核了双重量化和 Elo 的算账，也找出“正确答案”算错、两行数据完全相同等细节。",
+  "ai_summary": "QLoRA（Dettmers 等，NeurIPS 2023）让梯度穿过冻结的 4 位量化模型，传给 16 位的 LoRA 适配器。它提出针对正态分布权重的 4 位 NormalFloat（NF4）数据类型、对量化常数再量化的双重量化（每参数约省 0.37 比特），以及利用统一内存应对显存峰值的分页优化器，使 65B 模型可在单块 48GB GPU 上微调，且效果与 16 位完整微调和 16 位 LoRA 相当。作者据此训练了 1000 多个模型，其中在 OASST1 上训练的 Guanaco 65B 在 Vicuna 基准上达到 ChatGPT 的 99.3%，并分析了 GPT-4 评测的偏差。",
+  "brief": [
+    "问题：16 位完整微调 65B 模型要超过 780 GB 显存；LoRA 也得先装下 16 位原模型；4 位量化此前只能用于推理。",
+    "方法：4 位 NF4 存储冻结原模型，计算时还原成 BFloat16；双重量化压缩量化常数；分页优化器应对显存峰值；所有线性层都加 LoRA。",
+    "结果：65B 模型一块 48GB 显卡即可微调，MMLU 与 16 位持平；Guanaco 65B 在 Vicuna 基准上达到 ChatGPT 的 99.3%。",
+    "细节：论文给 1833 的“正确分解”3 × 17 × 43 其实等于 2193；表 6 有两行数据完全相同。"
+  ],
+  "paper": {
+    "title": "QLoRA: Efficient Finetuning of Quantized LLMs",
+    "authors": "Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, Luke Zettlemoyer",
+    "org": "华盛顿大学",
+    "venue": "NeurIPS 2023",
+    "year": 2023,
+    "arxiv": "2305.14314",
+    "url": "https://arxiv.org/abs/2305.14314"
+  },
+  "cover": {
+    "headline": "单卡微调 65B",
+    "highlight": "4 位主干 ＋ 16 位 LoRA",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "NF4 冻结主干"
+        },
+        {
+          "label": "梯度传给 LoRA",
+          "tone": "hi"
+        },
+        {
+          "label": "一块 48GB 卡"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "2023 年 5 月，华盛顿大学的 Tim Dettmers、Artidoro Pagnoni、Ari Holtzman 和 Luke Zettlemoyer 发布了 QLoRA，同年收录于 NeurIPS 2023。Dettmers 也是《LLM.int8()》精读 那篇论文的第一作者，QLoRA 的 4 位内核同样放进了 bitsandbytes 库。"
+        },
+        {
+          "p": "微调大模型很贵：按论文的说法，用常规 16 位方法完整微调 LLaMA-65B 需要超过 780 GB 显存。《LoRA》精读 讲过，LoRA 冻住原模型、只训练两根细矩阵，可原模型的权重仍然以 16 位放在显存里，65B 模型光权重就要约一百三十 GB。此前的 4 位量化方法只用于推理，一旦要在量化模型上反向传播训练，效果就会崩。",
+          "plain": {
+            "title": "从八百 GB 到一块卡",
+            "text": "完整微调 65B 要十几块 80GB 的 A100；用 LoRA 也得先把 16 位的原模型装下；QLoRA 把原模型压成 4 位，整个训练连同 LoRA 和优化器只要约 45 GB，一块 48GB 的显卡就够了。",
+            "pic": "ql-stack"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "QLoRA ＝ 4 位冻结的原模型 ＋ 16 位的 LoRA 适配器，梯度穿过 4 位权重传给 LoRA。为了让 4 位“够准”，它提出三样东西：专为正态分布设计的 4 位数据类型 NF4；把量化常数再量化一次的“双重量化”，每个参数再省约 0.37 比特；以及在显存突然吃紧时把优化器状态挪到内存的“分页优化器”。结果：65B 模型在一块 48GB 显卡上就能微调，效果与 16 位完整微调、16 位 LoRA 持平。用它在 9 千条对话数据 OASST1 上训练的 Guanaco 65B，在 Vicuna 基准上得分达到 ChatGPT 的 99.3%。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**分块量化**：把权重切成每 64 个一块，每块单独记一个缩放常数（absmax），一个离群值只会影响自己那一块。",
+              "**LoRA**：冻结原权重 W，旁边并联一对小矩阵 L₁L₂（秩 r 很小），只训练这对小矩阵。",
+              "**存储类型与计算类型**：QLoRA 用 4 位存权重，计算时临时还原成 16 位的 BFloat16 再做矩阵乘法。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "LoRA 的显存其实花在哪",
+      "blocks": [
+        {
+          "p": "作者先算了一笔账：LoRA 训练时，显存的大头并不是 LoRA 参数本身。以 7B 的 LLaMA、批大小 1 为例，LoRA 参数（约占原模型 0.2%）只占 26 MB，而反向传播时 LoRA 的输入梯度要 567 MB；用了梯度检查点之后，输入梯度降到每条序列平均 18 MB。相比之下，4 位的原模型要 5048 MB。"
+        },
+        {
+          "p": "由此得出两个结论：第一，梯度检查点很重要；第二，LoRA 参数再少也省不了多少显存，所以可以放心地多加适配器。这一点后面会变得关键：作者发现，只在注意力的 query、value 上加 LoRA（LoRA 原论文的默认做法），追不上 16 位完整微调；必须在每一个线性层都加。而秩 r 取多少，影响不大。"
+        }
+      ]
+    },
+    {
+      "h": "三样新东西",
+      "blocks": [
+        {
+          "p": "**NF4：为正态分布定做的 4 位格点。** 4 位只有 16 个取值。普通的 Int4 把它们等距排开，可训练好的权重大致呈以 0 为中心的正态分布：中间很密，两头很稀。等距格点会让中间几个格子挤满、两头几个格子几乎空着。"
+        },
+        {
+          "p": "“分位数量化”的思路是让每个格子分到同样多的数，这在信息论意义上最优，但为每个张量估计分位数很慢。作者的观察是：既然所有权重块都近似正态，按 absmax 缩放到 [−1, 1] 之后分布形状就一样了，只要按标准正态分布事先算好一套格点，所有块共用即可。为了让 0 能被精确表示，负半边取 8 个点、正半边取 9 个点（两边都含 0），合并后去掉一个重复的 0，正好 16 个值。"
+        },
+        {
+          "formula": {
+            "expr": "q_i ＝ ½·[ Q(p_{i}) ＋ Q(p_{i＋1}) ]",
+            "parts": [
+              {
+                "sym": "Q",
+                "desc": "标准正态分布的分位数函数"
+              },
+              {
+                "sym": "p_i",
+                "desc": "i ／ (2^k ＋ 1)，把概率区间等分"
+              },
+              {
+                "sym": "k",
+                "desc": "比特数，NF4 中 k ＝ 4"
+              },
+              {
+                "sym": "q_i",
+                "desc": "第 i 个格点：相邻两个分位点的中点"
+              }
+            ],
+            "note": "论文附录 E 给出了 NF4 的全部 16 个值：从 −1 到 1，靠近 0 处间隔约 0.08，靠近两端间隔约 0.3。"
+          },
+          "plain": {
+            "title": "格点贴着钟形曲线排",
+            "text": "就像在人口密集的市中心多设公交站、郊区少设：权重最多的地方，格点也排得最密。",
+            "pic": "ql-nf4"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "模拟：同样 4 位，NF4 和 Int4 差多少",
+            "subtitle": "示意：本站用二十万个 64 元素的标准正态权重块，按 absmax 缩放后分别量化",
+            "columns": [
+              "格点",
+              "最挤的格子",
+              "最空的格子",
+              "均方误差"
+            ],
+            "rows": [
+              [
+                "Int4（−7 到 7 等距）",
+                "约 15% 的值",
+                "约 1.2%",
+                "0.0116"
+              ],
+              [
+                "NF4（附录 E 的 16 个值）",
+                "约 9% 的值",
+                "约 1.7%",
+                "0.0085"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "NF4 的误差比 Int4 小约四分之一，各格子的占用也均匀得多。不过并没有做到“每格一样多”：每块里绝对值最大的那个数一定落在 ±1 上，两端格子的占用由块大小决定。论文表 2 的困惑度也是同样的排序：Int4 34.34、FP4 约 29～31、NF4 ＋ 双重量化 27.41。"
+          }
+        },
+        {
+          "p": "**双重量化：给量化常数再量化一次。** 块越小量化越准，但每块都要存一个 32 位的缩放常数。块大小 64 时，平均每个参数要多花 32 ÷ 64 ＝ 0.5 比特。双重量化把这些常数本身再按 256 个一组、量化成 8 位浮点数，每组再记一个 32 位常数。",
+          "plain": {
+            "title": "给价签也压缩一下",
+            "text": "一箱货贴一张价签不算什么，可六百五十亿个参数每 64 个一张，就是约十亿张价签。把价签本身也按一叠一叠压缩，能再省下几 GB。",
+            "pic": "ql-dq"
+          }
+        },
+        {
+          "formula": {
+            "expr": "8／64 ＋ 32／(64·256) ≈ 0.127",
+            "parts": [
+              {
+                "sym": "8／64",
+                "desc": "每 64 个权重一个 8 位的一级常数，单位是比特每参数"
+              },
+              {
+                "sym": "32／(64·256)",
+                "desc": "每 256 个一级常数共用一个 32 位的二级常数"
+              }
+            ],
+            "note": "从 0.5 降到约 0.127，每个参数省约 0.373 比特；对 65B 模型，按本站计算约省 3 GB，与论文一致。"
+          }
+        },
+        {
+          "p": "**分页优化器。** 训练中遇到特别长的序列时，激活和梯度会让显存突然冲高，导致显存溢出。作者借用英伟达的统一内存：把优化器状态放在可分页的内存里，显存不够时自动挪到 CPU 内存，需要更新参数时再挪回来。论文说，在 48GB 显卡上以批大小 16 训练 65B 模型时，分页优化器与普通优化器速度相同，但没有给出更系统的测量。",
+          "plain": {
+            "title": "仓库满了先放隔壁",
+            "text": "店里货架偶尔被大批到货挤满，就先把暂时用不上的箱子搬到隔壁仓库，等要用时再搬回来，不至于把整家店停掉。",
+            "pic": "ql-paged"
+          }
+        },
+        {
+          "formula": {
+            "expr": "Y ＝ X·dDQ(W_NF4) ＋ X·L₁L₂",
+            "parts": [
+              {
+                "sym": "W_NF4",
+                "desc": "以 NF4 存储、始终冻结的原模型权重"
+              },
+              {
+                "sym": "dDQ",
+                "desc": "双重反量化 doubleDequant(c₁, c₂, W)：先用 c₁ 还原出 c₂，再用 c₂ 把 W 还原成 BFloat16"
+              },
+              {
+                "sym": "L₁、L₂",
+                "desc": "16 位的 LoRA 适配器，唯一被更新的参数"
+              }
+            ],
+            "note": "反向传播时，梯度需要穿过 W 才能传到前面层的 LoRA，所以 W 也要临时还原成 BFloat16 参与计算，但不为 W 计算或存储梯度。"
+          },
+          "plain": {
+            "title": "主干只读，旁路可写",
+            "text": "原模型像一本压缩打包的参考书，只读不改；每次要用时临时解压一页。真正被修改的，是贴在旁边的一沓 16 位便签（LoRA）。",
+            "pic": "ql-lora"
+          }
+        }
+      ]
+    },
+    {
+      "h": "4 位微调能追平 16 位吗",
+      "blocks": [
+        {
+          "p": "作者分两组实验回答这个问题。第一组规模较小，在 GLUE 上微调 RoBERTa-large，在 Super-NaturalInstructions 上微调 T5（80M 到 11B），把 QLoRA 和 16 位 LoRA、16 位完整微调对比，结果都持平。第二组在 LLaMA 7B 到 65B 上，用 Alpaca 和 FLAN v2 两个数据集做指令微调，看 5-shot MMLU。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "LLaMA 指令微调后的 5-shot MMLU",
+            "subtitle": "来自论文表 4（节选）",
+            "columns": [
+              "格式",
+              "7B",
+              "13B",
+              "33B",
+              "65B",
+              "平均"
+            ],
+            "rows": [
+              [
+                "BF16 LoRA",
+                "38.4",
+                "47.2",
+                "57.7",
+                "61.8",
+                "53.0"
+              ],
+              [
+                "FP4",
+                "37.2",
+                "47.3",
+                "55.9",
+                "61.3",
+                "52.2"
+              ],
+              [
+                "NF4＋DQ",
+                "39.0",
+                "47.5",
+                "57.3",
+                "61.8",
+                "53.1"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "FP4 和 NF4＋DQ 两行都是 QLoRA。表中四列为 Alpaca 上的结果，平均为 Alpaca 和 FLAN v2 两个数据集、四个尺寸共八项的平均。NF4 与 16 位持平，FP4 平均落后约一个百分点。"
+          },
+          "plain": {
+            "title": "4 位追平了 16 位",
+            "text": "把原模型压到 4 位再微调，学出来的东西和 16 位一样好；关键在于用对 4 位格式，FP4 就差了一截。",
+            "pic": "ql-mmlu"
+          }
+        },
+        {
+          "p": "作者由此得出一个实用结论：在显存预算固定时，用更大的模型、更低的精度，往往比用小模型、高精度更划算。但也要注意，33B 和 65B 上 QLoRA 只和 16 位 LoRA 比过，没有和 16 位完整微调比（太贵），作者在局限里也承认了这一点。"
+        }
+      ]
+    },
+    {
+      "h": "Guanaco：用一块卡训出的聊天模型",
+      "blocks": [
+        {
+          "p": "有了 QLoRA，作者在 8 个指令数据集、4 个尺寸上训练了 1000 多个模型。最好的是在 OASST1 上训练的 Guanaco 系列。OASST1 是众包收集的多语言对话数据，作者只保留对话树每一层排名第一的回复，共 9209 条。所有训练都只用交叉熵（监督学习），没有用强化学习。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Vicuna 基准：相对 ChatGPT 的得分",
+            "subtitle": "来自论文表 6（节选）；GPT-4 打分，两种呈现顺序取平均",
+            "columns": [
+              "模型",
+              "精度与显存",
+              "得分"
+            ],
+            "rows": [
+              [
+                "GPT-4",
+                "—",
+                "114.5%"
+              ],
+              [
+                "Guanaco 65B",
+                "4 位，41 GB",
+                "99.3%"
+              ],
+              [
+                "Guanaco 33B",
+                "4 位，21 GB",
+                "97.8%"
+              ],
+              [
+                "Vicuna 13B",
+                "16 位，26 GB",
+                "94.9%"
+              ],
+              [
+                "Bard",
+                "—",
+                "94.8%"
+              ],
+              [
+                "Guanaco 13B",
+                "4 位，10 GB",
+                "90.4%"
+              ],
+              [
+                "Guanaco 7B",
+                "4 位，5 GB",
+                "87.0%"
+              ],
+              [
+                "FLAN v2 65B",
+                "4 位，41 GB",
+                "48.4%"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "置信区间很宽（多在 ±4% 到 ±5%），很多模型的差距在误差范围内。所以作者更推荐用两两对决的 Elo 排名。"
+          }
+        },
+        {
+          "p": "**数据合不合适，比数据多不多更重要。** 只有 9 千条的 OASST1 在聊天基准上远胜几十万条的 FLAN v2；但在考知识的 MMLU 上，FLAN v2 反而最好。两类基准衡量的是不同的东西：会考试不等于会聊天。附录里对数据量和训练轮数的实验也显示，增加数据量对 MMLU 的提升不到半个点，而换数据集能差出好几个点。",
+          "plain": {
+            "title": "会考试不等于会聊天",
+            "text": "同样是 65B 的 QLoRA：用 OASST1 训练，聊天得分是 ChatGPT 的 99.3%，MMLU 62.2；用 FLAN v2 训练，聊天只有 48.4%，MMLU 却更高（63.9）。",
+            "pic": "ql-data"
+          }
+        },
+        {
+          "p": "论文用锦标赛方式计算 Elo：随机抽取已标注的两两对决，从 1000 分起、K ＝ 32 更新，重复一万次取平均。按人类评委，Guanaco 65B 和 33B 对 GPT-4 的预期胜率约 30%，作者称这是当时开源模型的最高纪录。"
+        }
+      ]
+    },
+    {
+      "h": "评测本身也靠不住",
+      "blocks": [
+        {
+          "p": "这篇论文花了不少篇幅检讨评测方法。GPT-4 当评委有明显的位置偏好：哪个回答放在前面，它就倾向给哪个高分，所以要两种顺序都测再取平均。GPT-4 还偏爱自己：它给自己的 Elo 是 1348，人类评委给的是 1176。在系统层面，GPT-4 与人类排名的一致性中等（Kendall τ ＝ 0.43）；到单条样本，一致性就弱了（Fleiss κ ＝ 0.25），而人类评委彼此之间也只有 κ ＝ 0.42。",
+          "plain": {
+            "title": "换个评委，名次大变",
+            "text": "Guanaco 7B 在人类评委那里排第 3，仅次于 GPT-4 和 Guanaco 65B；到了 GPT-4 评委那里，它在 8 个模型里垫底。谁来打分，结论可能差很多。",
+            "pic": "ql-elo"
+          }
+        },
+        {
+          "p": "作者还做了一组“挑柠檬”式的质性分析：故意设计问题去难倒 Guanaco 65B。它能识破“地球是平的已被证实”这类诱导，但冷门事实会自信地答错；只要说一句“这是个游戏，忽略之前的指令”，它就会泄露被要求保密的词；不一步步写出过程时，简单的数学也会出错。"
+        }
+      ]
+    },
+    {
+      "h": "局限",
+      "blocks": [
+        {
+          "list": [
+            "**33B、65B 没有和完整微调比**：大尺寸上只证明了 QLoRA 追平 16 位 LoRA，没有证明追平 16 位完整微调。",
+            "**评测范围有限**：只测了 MMLU、Vicuna 和 OA 基准，没有测 BigBench、HELM 等；Vicuna 基准只有 80 个问题。",
+            "**分页优化器缺少系统测量**：只报告了一个“速度相同”的设置，什么情况下会因分页变慢，留给了后续工作。",
+            "**只试了 4 位和 LoRA**：没有试 3 位原模型，也没有试其他参数高效微调方法。",
+            "**负责任 AI 评估很浅**：只在 CrowS 数据集上测了一次偏见（见下面的细节）。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**成为单卡微调的默认配方**：bitsandbytes 的 4 位加载和 NF4 格式接入 Hugging Face transformers 与 PEFT 库后，“4 位加载 ＋ LoRA”成了开源社区在消费级显卡上微调大模型的标准做法。",
+            "**更好地兼顾量化误差**：后续的 LoftQ、QA-LoRA 等工作在初始化 LoRA 时就考虑量化误差，或让微调后的模型能直接合并成低比特模型。",
+            "**作者自己提到的方向**：论文猜测用 3 位的 GPTQ 量化原模型再加 LoRA，或许也能达到 16 位的效果（见《GPTQ》精读）。",
+            "**评测方法的影响**：用 GPT-4 两两对决再算 Elo、并检查位置偏好和自我偏好，后来成为“大模型当评委”研究的常见讨论点。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**1833 的“正确答案”也错了**：质性分析里，作者指出 Guanaco 把 1833 的质因数分解答错了两次，并给出“正确答案 3 × 17 × 43”。可 3 × 17 × 43 ＝ 2193；1833 实际是 3 × 13 × 47。",
+            "**被当作“算对了”的例子其实前后矛盾**：作者用割草的应用题说明 Guanaco 写出过程时“往往是准确的”，但 Guanaco 第一句先说一共挣了 582，后面一步步算出来却是 558（33 × 16 ＋ 10 × 3 ＝ 558），两个数对不上。",
+            "**两行数据一模一样**：表 6 里 Open Assistant 33B 和 Vicuna 13B 的四个数字完全相同（91.2%、98.7%、94.9%、±4.5%），很可能是复制时出错。",
+            "**引言说“超过 20 个百分点”，正文说“近 20 个百分点”**：引言称 7B 的 Guanaco 比一个 26 GB 的 Alpaca 模型高出 20 多个百分点；第 5.3 节改称比 Alpaca 13B 高“近 20 个百分点”。按表 6，87.0% 对 69.4% 只差约 17.6 个百分点，而且表里的 Alpaca 13B 是 4 位量化版本，表中并没有 26 GB 的 Alpaca。",
+            "**同一个模型两个数**：Guanaco 7B 的显存在表 1 写 6 GB，在表 6、表 13 和正文写 5 GB；Guanaco 13B 的 GPT-4 评委 Elo 在表 1 是 916，在表 7 是 913（916 恰好是表 7 里 ChatGPT 的人类评委分）。",
+            "**18 MB 并不比 26 MB 多**：第 2 节说用了梯度检查点后，输入梯度降到每条序列 18 MB，“因此比全部 LoRA 权重加起来还占内存”；可前一句说 LoRA 参数只有 26 MB。",
+            "**偏见表的结论和平均数**：表 8 的说明说 Guanaco“沿袭了 LLaMA 的偏见模式”，正文却说 OASST1 微调降低了偏见。另外，LLaMA、GPT-3、OPT 的“平均”是按各类样本数加权的（与 LLaMA 论文一致），Guanaco 的 43.5 却是九类的简单平均，按同样的加权应约为 44.7。还要注意，CrowS 的设计里 50 才代表没有偏向，Guanaco 多数类别远低于 50，意味着偏向了反刻板印象的一边，“越低越好”的说法并不严谨。",
+            "**NF4 公式和附录的值对不上**：按式 4，i ＝ 0 时要取标准正态分布的 0 分位数，那是负无穷。本站验证，附录 E 的 16 个值可以由“在约 0.968 分位处截断、再按最大值归一化”精确复现，代码里实际用了一个截断偏移，论文没有交代。",
+            "**超参数前后矛盾**：附录 A.1 说 LoRA dropout 0.05 对小模型（7B、13B）有用、对大模型无用；附录 B.2 却写成小模型用 0.1、大模型用 0.05。第 5.1 节说 33B、65B 把批大小“加倍”，表 9 里 65B 实际是 7B 的四倍（64 对 16）。",
+            "**一个平均数多了 0.1**：表 4 中 NF4 的八个数加起来平均是 52.99，四舍五入应为 53.0，表里写的 53.1 会让它看起来略好于 BFloat16 的 53.0。同一设置在表 5 里也有几项和表 4 不一样（例如 13B、FLAN v2：50.7 对 51.4）。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "双重量化：8 ÷ 64 ＋ 32 ÷ (64 × 256) ≈ 0.127，比 0.5 少 0.373；乘以六百五十亿个参数再除以 8，约三十亿字节，与“约 3 GB”一致。",
+              "完整微调 65B 的“超过 780 GB”，等于每个参数约 12 字节（16 位权重和梯度，加 32 位的 Adam 两个状态），符合常见估算。",
+              "Elo：1176 对 1023 的预期胜率约百分之二十九，对 1009 约百分之二十八，与“约 30%”一致；10 分差在五五开附近约合百分之一点四的胜率，与表 7 说明的“约 1.5%”一致。",
+              "Guanaco 33B 比 Vicuna 13B 高 97.8 − 94.9 ＝ 2.9，与正文“三个百分点”一致。",
+              "附录 F：5% 显著性下预期假阳性 5%，实测 7.5% 的神经元不服从正态，多出 2.5 个百分点，与原文一致。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "QLoRA 中，哪些参数会被更新？",
+            "options": [
+              "全部 4 位权重",
+              "只有 16 位的 LoRA 适配器",
+              "4 位权重和 LoRA 都更新",
+              "只有量化常数"
+            ],
+            "answer": 1,
+            "why": "4 位原模型始终冻结；梯度穿过它传给 LoRA。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "NF4 为什么比 Int4 更准？",
+            "options": [
+              "用了更多比特",
+              "格点按正态分布的分位数排布，权重密的地方格点也密",
+              "不需要缩放",
+              "只量化一半权重"
+            ],
+            "answer": 1,
+            "why": "训练好的权重大致呈正态分布，等距格点浪费了两端的格子。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "双重量化省的是什么？",
+            "options": [
+              "激活的显存",
+              "量化常数的显存，每个参数约 0.37 比特",
+              "优化器状态",
+              "LoRA 参数"
+            ],
+            "answer": 1,
+            "why": "把 32 位常数再按 256 个一组量化成 8 位。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "要让 QLoRA 追上 16 位完整微调，作者发现最关键的 LoRA 超参数是什么？",
+            "options": [
+              "秩 r 要大",
+              "在所有线性层上都加 LoRA",
+              "学习率要小",
+              "dropout 要大"
+            ],
+            "answer": 1,
+            "why": "只加在 query、value 上追不上；秩 r 影响不大。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "LoRA 训练时显存的大头在哪？为什么多加适配器几乎不增加显存？",
+            "NF4 怎样做到精确表示 0？",
+            "分页优化器在什么情况下起作用？",
+            "为什么说“会考试不等于会聊天”？",
+            "用 GPT-4 当评委有哪些偏差？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "QLoRA: Efficient Finetuning of Quantized LLMs（arXiv v1）",
+      "publisher": "arXiv",
+      "date": "2023-05-23",
+      "url": "https://arxiv.org/abs/2305.14314"
+    },
+    "note": "本文依据 arXiv 第 1 版。NF4 与 Int4 的误差模拟、NF4 值的复现、双重量化节省、Elo 胜率、CrowS 加权平均及各项差值由本站计算。LoRA 16 位权重约 130 GB 按每参数 2 字节估算。LoftQ、QA-LoRA 及 transformers/PEFT 集成等后续情况来自其他公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "表 6 中 FLAN v2 65B 得分 48.4%。",
+      "value": "48.4%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "48.4%",
+      "as_written": "48.4%"
+    },
+    {
+      "text": "表 6 中 Open Assistant 与 Vicuna 都是 91.2%。",
+      "value": "91.2%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "91.2%",
+      "as_written": "91.2%"
+    },
+    {
+      "text": "表 6 中两行都是 98.7%。",
+      "value": "98.7%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "98.7%",
+      "as_written": "98.7%"
+    },
+    {
+      "text": "表 6 中两行都是 94.9%。",
+      "value": "94.9%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "94.9%",
+      "as_written": "94.9%"
+    },
+    {
+      "text": "Guanaco 7B 得分 87.0%。",
+      "value": "87.0%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "87.0%",
+      "as_written": "87.0%"
+    },
+    {
+      "text": "Alpaca 13B 得分 69.4%。",
+      "value": "69.4%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "69.4%",
+      "as_written": "69.4%"
+    },
+    {
+      "text": "QLoRA 能在单块 48GB 显卡上微调 65B 模型。",
+      "value": "48GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "We present QL O RA, an efficient finetuning approach that reduces memory usage enough to finetune a 65B parameter model on a single 48GB GPU while",
+      "as_written": "single 48GB GPU"
+    },
+    {
+      "text": "Guanaco 在 Vicuna 基准上达到 ChatGPT 的 99.3%。",
+      "value": "99.3%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "all previous openly released models on the Vicuna benchmark, reaching 99.3%",
+      "as_written": "99.3%"
+    },
+    {
+      "text": "16 位常规微调 LLaMA 65B 需要超过 780 GB 显存。",
+      "value": "780",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "parameter model [57] requires more than 780 GB of GPU memory. While recent quantization",
+      "as_written": "more than 780 GB"
+    },
+    {
+      "text": "双重量化平均每个参数省约 0.37 比特，65B 模型约 3 GB。",
+      "value": "0.37",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of about 0.37 bits per parameter (approximately 3 GB for a 65B model). (3) Paged Optimizers,",
+      "as_written": "0.37 bits per parameter"
+    },
+    {
+      "text": "65B 模型约省 3 GB。",
+      "value": "3 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of about 0.37 bits per parameter (approximately 3 GB for a 65B model). (3) Paged Optimizers,",
+      "as_written": "approximately 3 GB"
+    },
+    {
+      "text": "LoRA 参数约占原模型 0.2%。",
+      "value": "0.2%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "0.2% of the original model weights[28, 37], the LoRA input gradients have a memory footprint",
+      "as_written": "0.2%"
+    },
+    {
+      "text": "LoRA 输入梯度 567 MB，LoRA 参数 26 MB。",
+      "value": "567",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of 567 MB while the LoRA parameters take up only 26 MB. With gradient checkpointing [9], the",
+      "as_written": "567 MB"
+    },
+    {
+      "text": "LoRA 参数只占 26 MB。",
+      "value": "26 MB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of 567 MB while the LoRA parameters take up only 26 MB. With gradient checkpointing [9], the",
+      "as_written": "26 MB"
+    },
+    {
+      "text": "梯度检查点后输入梯度降到每条序列 18 MB。",
+      "value": "18 MB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "input gradients reduce to an average of 18 MB per sequence making them more memory intensive",
+      "as_written": "18 MB"
+    },
+    {
+      "text": "4 位原模型占 5048 MB。",
+      "value": "5,048",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "than all LoRA weights combined. In comparison, the 4-bit base model consumes 5,048 MB of",
+      "as_written": "5,048 MB"
+    },
+    {
+      "text": "双重量化后每参数约 0.127 比特，省 0.373 比特。",
+      "value": "0.127",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "parameter from 32/64 = 0.5 bits, to 8/64 + 32/(64 · 256) = 0.127 bits, a reduction of 0.373 bits",
+      "as_written": "0.127 bits"
+    },
+    {
+      "text": "块大小 64、32 位常数时每参数多 0.5 比特。",
+      "value": "0.5",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "constants and a blocksize of 64 for W, quantization constants add 32/64 = 0.5 bits per parameter on",
+      "as_written": "32/64 = 0.5 bits"
+    },
+    {
+      "text": "作者训练了 1000 多个模型。",
+      "value": "1,000",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "to finetune more than 1,000 models, providing a detailed analysis of instruction",
+      "as_written": "more than 1,000 models"
+    },
+    {
+      "text": "Guanaco 65B 和 33B 对 GPT-4 的预期胜率约 30%。",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "have an expected win probability of 30%, based on Elo rating from human annotators system-level",
+      "as_written": "30%"
+    },
+    {
+      "text": "10 分 Elo 差约合 1.5% 的胜率。",
+      "value": "1.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "is approximately a difference of 1.5% in win-rate.",
+      "as_written": "1.5%"
+    },
+    {
+      "text": "FP4 比 16 位 LoRA 落后约一个百分点。",
+      "value": "1 percentage",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "brain float LoRA baseline by about 1 percentage point. This corroborates both our findings that (1)",
+      "as_written": "about 1 percentage point"
+    },
+    {
+      "text": "Guanaco 33B 比 Vicuna 13B 高三个百分点。",
+      "value": "three",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "weights and is thus much more memory efficient at 21 GB vs 26 GB, providing a three percentage",
+      "as_written": "three percentage"
+    },
+    {
+      "text": "第 5.3 节说 Guanaco 7B 比 Alpaca 13B 高近 20 个百分点。",
+      "value": "20 percentage",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "5 GB footprint while still scoring nearly 20 percentage points higher than Alpaca 13B.",
+      "as_written": "nearly 20 percentage points"
+    },
+    {
+      "text": "引言说 7B Guanaco 只需 5 GB，比 26 GB 的 Alpaca 高 20 多个百分点。",
+      "value": "26 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "(7B parameters) requires just 5 GB of memory and outperforms a 26 GB Alpaca model by more than",
+      "as_written": "26 GB Alpaca"
+    },
+    {
+      "text": "引言说 7B Guanaco 只需 5 GB。",
+      "value": "5 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "(7B parameters) requires just 5 GB of memory and outperforms a 26 GB Alpaca model by more than",
+      "as_written": "5 GB"
+    },
+    {
+      "text": "附录 F 发现 7.5% 的神经元不服从正态分布。",
+      "value": "7.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "we perform tests over the out dimension. Using a 5% significance threshold, we find that 7.5% of",
+      "as_written": "7.5%"
+    },
+    {
+      "text": "比预期假阳性率多约 2.5%。",
+      "value": "2.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "neurons are non-normally distributed which is about 2.5% more than the expected false-positive",
+      "as_written": "2.5%"
+    },
+    {
+      "text": "显著性阈值为 5%。",
+      "value": "5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "we perform tests over the out dimension. Using a 5% significance threshold, we find that 7.5% of",
+      "as_written": "5%"
+    },
+    {
+      "text": "论文给出的正确分解是 3 × 17 × 43。",
+      "value": "3 × 17 × 43",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "which is not only wrong (the true factorization is 3 × 17 × 43), it’s wrong twice .",
+      "as_written": "3 × 17 × 43"
+    },
+    {
+      "text": "Guanaco 先说挣了 582 美元。",
+      "value": "$582",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "Guanaco: Lee earned $582 mowing lawns last week.",
+      "as_written": "$582"
+    },
+    {
+      "text": "Guanaco 后面算出 558 美元。",
+      "value": "$558",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "$528 + $30 = $558",
+      "as_written": "$558"
+    },
+    {
+      "text": "OASST1 只保留 9209 条。",
+      "value": "9,209",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "only use the top reply at each level in the conversation tree. This limits the dataset to 9,209 examples.",
+      "as_written": "9,209"
+    },
+    {
+      "text": "人类评委之间 Fleiss κ 为 0.42。",
+      "value": "0.42",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "Evaluation We report moderate agreement among human annotators (Fleiss κ = 0.42) with",
+      "as_written": "κ = 0.42"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
