@@ -2,7 +2,7 @@
 
 **什么时候跑**：每周一北京时间 10:00。
 **目标**：坏了的源修好或停用；从数据源总表里挑新源接入；确认 X 账号名单没有写错。
-**边界**：只改 `sources/sources.json`、`sources/x-accounts.json`，在 `bot/sources-<日期>` 分支上改并开 PR，不自己合并。每周最多新增 3 个源。
+**边界**：只改 `sources/sources.json`、`sources/x-accounts.json`，在 `bot/sources-<日期>` 分支上改并开 PR，不自己合并。每周最多新增 3 个源。官网列表仍靠 JS、或只有微信公众号的，不要写进 `sources.json`，列在 `bot/skills/daily-picks.md` 的浏览器补抓清单里。
 
 ## 步骤
 
