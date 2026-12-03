@@ -1,0 +1,741 @@
+{
+  "slug": "vllm-pagedattention",
+  "category": "paper",
+  "publisher": "UC Berkeley et al.",
+  "date": "2023-09-12",
+  "title": "Deep read: vLLM / PagedAttention brings OS paging to GPU memory, lifting inference throughput 2–4×",
+  "summary": "vLLM splits the KV cache into fixed-size blocks and uses a block table to map them to non-contiguous GPU memory on demand. Like OS paging, this eliminates fragmentation and enables block-level sharing and copy-on-write, lifting memory utilization from 20–40% to 96% and throughput 2–4× over systems like Orca. We checked vLLM's KV cache memory math and batch sizes, and found details such as mislabeled equation numbers and numbers without a traceable source.",
+  "ai_summary": "Efficient Memory Management for Large Language Model Serving with PagedAttention (Kwon et al., SOSP 2023) argues that serving batch size is limited by KV cache memory, and existing systems reserve contiguous memory for the maximum sequence length, leaving only 20.4%–38.2% of KV cache memory holding real tokens. Drawing on OS virtual memory and paging, the paper proposes PagedAttention: the KV cache is divided into fixed-size blocks, mapped by a block table to non-contiguous physical blocks and allocated on demand, with block-level sharing and copy-on-write. vLLM, built on it, delivers 2–4× the throughput of FasterTransformer and Orca at the same latency.",
+  "brief": [
+    "The problem: batch size in inference serving is constrained by KV cache memory. Older systems reserve contiguous memory for the maximum length, so only 20–40% of that memory actually stores tokens.",
+    "The approach: split the KV cache into blocks (16 tokens by default), use a block table to map logical blocks to non-contiguous physical blocks, allocate on demand, and share and copy-on-write at block granularity.",
+    "The result: 96.3% memory utilization; a 13B model handles 2.2× as many requests concurrently as Orca (Oracle) and lifts throughput 2–4×.",
+    "Details: two references to \"Equation 4\" should be Equation 3; the claim that prompts account for 12% does not appear in the cited section; and the French phrase for \"I love you\" in Figure 10 is misspelled."
+  ],
+  "paper": {
+    "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+    "authors": "Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonzalez, Hao Zhang, Ion Stoica",
+    "org": "UC Berkeley, Stanford, UC San Diego",
+    "venue": "SOSP 2023",
+    "year": 2023,
+    "arxiv": "2309.06180",
+    "url": "https://arxiv.org/abs/2309.06180"
+  },
+  "cover": {
+    "headline": "2–4× throughput",
+    "highlight": "KV cache paged by block",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "KV cache blocks"
+        },
+        {
+          "label": "Block table mapping",
+          "tone": "hi"
+        },
+        {
+          "label": "More requests per GPU"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what the paper actually does",
+      "blocks": [
+        {
+          "p": "In September 2023, Woosuk Kwon and Zhuohan Li of UC Berkeley, along with seven co-authors—including Ion Stoica and Joseph Gonzalez, and with collaborators from Stanford and UC San Diego—published the paper at SOSP 2023, a top operating-systems venue. The PagedAttention algorithm and the vLLM serving engine built on it were already open source at the time, and vLLM has since become one of the most widely used open-source LLM inference engines."
+        },
+        {
+          "p": "To get high throughput from LLM inference, you pack as many requests as possible into each batch. The binding constraint is GPU memory: model weights are fixed, and the remaining memory goes mostly to each request's key-value cache (KV cache). The paper uses a 40 GB A100 running a 13B model as an example: weights take about 65% of memory and the KV cache about 30%.",
+          "plain": {
+            "title": "Weights are fixed; the KV cache decides how many requests fit",
+            "text": "Think of GPU memory as a warehouse: more than half is taken up by the model weights, a fixed piece of equipment, and the remaining roughly 30% holds each request's scratch paper (the KV cache). The more efficiently that scratch paper is arranged, the more customers can be served at once.",
+            "pic": "vl-memory"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "vLLM brings OS-style virtual memory and paging to the KV cache: each request's KV cache is split into fixed-size blocks (16 tokens each by default), allocated on demand, and not required to be physically contiguous, with a block table recording the mapping from logical blocks to physical blocks. Waste is capped at the last partially filled block of each request, raising memory utilization from 20.4%–38.2% in earlier systems to 96.3%; sequences can also share KV cache at block granularity, with copy-on-write handling branches. The result is 2–4× the throughput of FasterTransformer and Orca at the same latency."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know before you read",
+            "list": [
+              "**KV cache**: To generate each new token, the model needs the key (K) and value (V) vectors of all preceding tokens; storing them avoids recomputation. It grows with the generated length, which isn't known in advance.",
+              "**Iteration-level scheduling**: The batching scheme introduced by Orca. After each generation step, finished requests can leave the batch and new ones can join, so no one waits for the whole batch to finish. vLLM adopts it.",
+              "**Virtual memory and paging**: The OS divides memory into fixed-size pages. Programs see a contiguous logical address space, while the physical pages can be scattered; a page table performs the translation."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "The problem: how much KV cache memory is wasted?",
+      "blocks": [
+        {
+          "p": "The KV cache is large. For OPT-13B, each token's KV cache is 2 (key and value) × 5120 (hidden size) × 40 (layers) × 2 (bytes per FP16), or 800 KB. Since OPT can generate up to 2048 tokens, a single request can need roughly 1.6 GB of KV cache."
+        },
+        {
+          "p": "Earlier systems (FasterTransformer, Orca) followed the convention of deep learning frameworks and kept each request's KV cache in one contiguous span of GPU memory. Because generation length is unknown in advance, they pre-allocated for the maximum possible length. This creates three kinds of waste:"
+        },
+        {
+          "list": [
+            "**Reservation**: space reserved for future tokens will eventually be used, but it is occupied for the entire lifetime of the request and unavailable to others.",
+            "**Internal fragmentation**: memory reserved for the maximum length is never used when actual generation is much shorter.",
+            "**External fragmentation**: requests reserve different sizes, leaving unusable gaps between allocations from the memory allocator (such as the buddy allocator)."
+          ],
+          "plain": {
+            "title": "Booking a whole floor vs. renting room by room",
+            "text": "The old approach is like a hotel reserving an entire floor for every guest, even if they stay one night in one room. vLLM opens rooms one at a time, only after the previous one is full—and the rooms don't have to be adjacent.",
+            "pic": "vl-frag"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Share of memory actually storing tokens",
+            "subtitle": "From paper Figure 2; average breakdown of KV cache memory across systems in the Section 6.2 experiments",
+            "columns": [
+              "System",
+              "Actual tokens",
+              "Reserved",
+              "Internal fragmentation",
+              "External fragmentation & other"
+            ],
+            "rows": [
+              [
+                "Orca (Max)",
+                "20.4%",
+                "13.3%",
+                "57.3%",
+                "8.9%"
+              ],
+              [
+                "Orca (Pow2)",
+                "26.8%",
+                "17.9%",
+                "13.6%",
+                "41.6%"
+              ],
+              [
+                "Orca (Oracle)",
+                "38.2%",
+                "25.2%",
+                "—",
+                "36.6%"
+              ],
+              [
+                "vLLM",
+                "96.3%",
+                "—",
+                "—",
+                "—"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "\"Oracle\" assumes the system knows each request's output length in advance—impossible in practice, so it represents an upper bound for Orca. Even then, because of external fragmentation and long-lived reservations, less than 40% of memory holds actual tokens."
+          },
+          "plain": {
+            "title": "Only 20–40% is doing useful work",
+            "text": "In older systems, only 20–40% of KV cache memory actually stores tokens; the rest is either reserved seats or gaps. vLLM pushes that figure to 96%.",
+            "pic": "vl-waste"
+          }
+        },
+        {
+          "p": "Contiguous storage also makes sharing impossible. In parallel sampling, multiple outputs share the same prompt; in beam search, candidates share long prefixes. But because each sequence's KV cache occupies its own contiguous space, each has to keep its own copy."
+        }
+      ]
+    },
+    {
+      "h": "PagedAttention and the block table",
+      "blocks": [
+        {
+          "p": "PagedAttention divides each sequence's KV cache into fixed-size KV blocks, each holding the keys and values of B tokens. Attention is computed block by block: for the query vector at position i, the kernel reads the keys from each block to compute attention scores, then multiplies and accumulates with the values in the same block. Blocks need not be adjacent in physical GPU memory."
+        },
+        {
+          "formula": {
+            "expr": "o_i = Σ_{j=1}^{⌈i/B⌉} V_j · A_ijᵀ",
+            "parts": [
+              {
+                "sym": "K_j, V_j",
+                "desc": "Keys and values for the B tokens in block j"
+              },
+              {
+                "sym": "A_ij",
+                "desc": "Attention scores from query q_i to block j (one row, softmax-normalized over all blocks)"
+              },
+              {
+                "sym": "⌈i/B⌉",
+                "desc": "Number of blocks before token i"
+              }
+            ],
+            "note": "This is just the original attention formula rewritten block by block, so the result is identical and model accuracy is unaffected."
+          }
+        },
+        {
+          "p": "vLLM's KV cache manager works like an OS memory manager. Each request owns a sequence of logical blocks, filled left to right. Physical GPU memory is divided into physical blocks of the same size. The block table records which physical block each logical block maps to and how many positions in it are filled. A new physical block is allocated only when the current last block is full.",
+          "plain": {
+            "title": "A page table",
+            "text": "A program believes its memory is contiguous, but the page table translates logical addresses to physical pages scattered across memory. vLLM's block table does the same job: the attention kernel follows the block table to fetch KV blocks wherever they live.",
+            "pic": "vl-table"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math: how many slots one request occupies under each scheme",
+            "subtitle": "Illustrative example: 7-token prompt, 25 tokens generated, 32 total; model max length 2048, vLLM block size 16; calculated here",
+            "columns": [
+              "Scheme",
+              "Slots occupied",
+              "Actually used",
+              "Utilization"
+            ],
+            "rows": [
+              [
+                "Reserve max length",
+                "2048",
+                "32",
+                "~1.6%"
+              ],
+              [
+                "Reserve output to a power of 2",
+                "7 + 32 = 39",
+                "32",
+                "~82%"
+              ],
+              [
+                "Oracle length",
+                "32",
+                "32",
+                "100% (but reserved from the start)"
+              ],
+              [
+                "vLLM (block size 16)",
+                "2 blocks = 32",
+                "32",
+                "100%, allocated block by block as generation proceeds"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "With vLLM, the most a sequence can waste is the unused portion of its last block (up to 15 slots at block size 16). ShareGPT requests average about 500 tokens, so this waste is only 1–2%. The power-of-two row matches the paper's example: an actual output of 25 tokens reserves 32."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Sharing: parallel sampling, beam search, common prefixes",
+      "blocks": [
+        {
+          "p": "**Parallel sampling**: when one prompt produces multiple different outputs, each output's logical blocks point to the same set of prompt physical blocks, and each physical block maintains a reference count. Only when an output needs to write new tokens into a shared block does vLLM copy that block (copy-on-write); the remaining blocks stay shared.",
+          "plain": {
+            "title": "Share one book; copy only the page you annotate",
+            "text": "A few people share one reference book. If someone wants to annotate a page, they copy just that page and write on the copy; the other pages remain shared.",
+            "pic": "vl-cow"
+          }
+        },
+        {
+          "p": "**Beam search**: candidates share even more context, and the sharing pattern shifts during decoding, like the process tree created by repeated forking in an OS. Eliminated candidates release references, and blocks whose count drops to zero are reclaimed. Older systems had to copy a lot of KV cache between candidates; vLLM copies at most one block."
+        },
+        {
+          "p": "**Common prefix**: many applications begin every prompt with the same instructions and examples (the system prompt). Providers can precompute and store this prefix's KV cache in a shared set of physical blocks, much as processes in an OS share one dynamic library. A user request only has to compute its own portion of the input.",
+          "plain": {
+            "title": "System prompts as shared libraries",
+            "text": "Every request to a translation service starts with the same instructions and example sentences. That prefix is stored and computed once; each user's own sentence is all that remains to process.",
+            "pic": "vl-prefix"
+          }
+        },
+        {
+          "p": "**Scheduling and preemption**: when GPU memory runs low, vLLM uses first-come, first-served and preempts the newest request first. A sequence's blocks are either all swapped out or none. Recovery has two options: swap to CPU memory and later swap back, or discard the blocks and recompute them by prepending the already generated tokens to the prompt. Recomputation is faster with small blocks; swapping is faster with large blocks."
+        },
+        {
+          "p": "**Distributed serving**: when the model is sharded with Megatron-LM-style tensor parallelism, each GPU handles a subset of attention heads but processes the same tokens. Only one centralized KV cache manager is needed: all GPUs share the same block table, while each stores the KV for its own heads."
+        }
+      ]
+    },
+    {
+      "h": "Experiments: 2–4× throughput",
+      "blocks": [
+        {
+          "p": "Implementation-wise, the vLLM engine is about 8.5K lines of Python and 2K lines of C++/CUDA, with a front end compatible with the OpenAI API. Experiments used OPT 13B, 66B, and 175B and LLaMA 13B on Google Cloud A100 GPUs. Synthetic requests were generated from the input and output lengths of ShareGPT (real ChatGPT conversations, longer) and Alpaca (instruction data, shorter), arriving as a Poisson process. The metric is normalized latency—end-to-end latency per request divided by output length—plotted against request rate."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Checking the math: how many tokens of KV cache fit per machine",
+            "subtitle": "First four rows from paper Table 1; per-token KV size calculated here as 2 × hidden size × layers × 2 bytes",
+            "columns": [
+              "Model",
+              "13B",
+              "66B",
+              "175B"
+            ],
+            "rows": [
+              [
+                "GPU",
+                "1 × A100 40GB",
+                "4 × A100",
+                "8 × A100 80GB"
+              ],
+              [
+                "Weights",
+                "26 GB",
+                "132 GB",
+                "346 GB"
+              ],
+              [
+                "KV cache memory",
+                "12 GB",
+                "21 GB",
+                "264 GB"
+              ],
+              [
+                "Paper: maximum tokens stored",
+                "15.7K",
+                "9.7K",
+                "60.1K"
+              ],
+              [
+                "Per-token KV (ours)",
+                "800 KiB",
+                "2304 KiB",
+                "4608 KiB"
+              ],
+              [
+                "Ours: tokens",
+                "~15.7K",
+                "~9.6K",
+                "~60.1K"
+              ]
+            ],
+            "note": "Using binary units (GB as GiB, KB as KiB), the 13B and 175B figures match the paper exactly; the 66B figure is off by about 1%, within the rounding of the integer \"21 GB.\" The 13B column also explains Figure 13: when reserving the maximum length of 2048, 15,700 slots fit only 7 requests—matching Orca (Max)'s average batch size of 7.00."
+          }
+        },
+        {
+          "p": "On ShareGPT, with similar latency vLLM sustains 1.7×–2.7× the request rate of Orca (Oracle) and 2.7×–8× that of Orca (Max), and up to 22× that of FasterTransformer. The reason is straightforward: for the 13B model, vLLM averages 30.42 concurrent requests, while Orca (Oracle) manages only 13.62—about 2.2× as many.",
+          "plain": {
+            "title": "Same GPU, more than twice the customers",
+            "text": "On the same A100 and the same 13B model, older systems average only 7 to 14 concurrent requests; vLLM handles 30.",
+            "pic": "vl-batch"
+          }
+        },
+        {
+          "p": "The pattern holds on the shorter Alpaca dataset, with 175B as the exception: eight 80GB GPUs leave 264 GB for KV cache, and with short sequences Orca's waste is no longer the bottleneck. The system becomes compute-bound, so vLLM's advantage narrows."
+        },
+        {
+          "p": "Sharing adds further gains. With 13B on Alpaca, parallel sampling saves 6.1%–9.8% of KV cache memory and beam search saves 37.6%–55.2%; on ShareGPT the figures are 16.2%–30.5% and 44.3%–66.3%. The improvement over Orca (Oracle) rises from 1.3× for ordinary sampling to 2.3× for beam search with beam width 6. When a shared translation-example prefix is used, a one-example prefix and a five-example prefix improve throughput by 1.67× and 3.58×.",
+          "plain": {
+            "title": "The more sharing, the more savings",
+            "text": "Parallel sampling shares only the prompt, saving roughly 10%. Beam-search candidates share large portions of history, saving more than half.",
+            "pic": "vl-beam"
+          }
+        },
+        {
+          "p": "The cost: because it must look up block tables and handle variable-length sequences, vLLM's attention kernel itself is 20–26% slower than FasterTransformer's. But attention is only one part of the model, so end-to-end performance still comes out far ahead. Block sizes between 16 and 128 work best; vLLM defaults to 16. Smaller blocks reduce GPU parallelism, while larger blocks increase internal fragmentation and reduce sharing opportunities."
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Only helps when memory is the bottleneck**: the authors note that tensor shapes are fixed during training, and inference for smaller models is usually compute-bound. There, this indirect addressing scheme may actually be slower. The paper's own 175B/Alpaca experiment shows the same effect.",
+            "**Kernel overhead**: the attention kernel is more than 20% slower than highly optimized contiguous implementations and requires custom CUDA kernels.",
+            "**Baselines were reimplemented by the authors**: Orca has no public code, so the paper implements three versions of it and assumes it uses buddy allocation. The FasterTransformer scheduler was also written by the authors.",
+            "**Coarse-grained preemption**: once preemption occurs, vLLM stops accepting new requests until all preempted sequences have completed.",
+            "**No cross-turn chat cache**: in chat experiments, the authors did not keep KV cache across dialogue turns, so it would not occupy space needed by other requests."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Paged KV cache became an industry standard**: PagedAttention's approach was quickly adopted by inference frameworks such as TensorRT-LLM and Hugging Face TGI, and kernels like FlashAttention and FlashInfer now support paged KV caches (see the FlashAttention deep read).",
+            "**Prefix caching became automatic**: the common prefixes that providers had to specify manually in this paper later evolved into automatic prefix caching. SGLang, built by some of the same team, uses RadixAttention to reuse prefixes across requests automatically.",
+            "**Other ways to implement paging**: later work such as vAttention uses CUDA virtual memory interfaces to keep the KV cache contiguous in virtual address space while allocating physical memory on demand, avoiding the need to rewrite attention kernels.",
+            "**Combines with other techniques**: group query attention for smaller KV caches (see the GQA deep read), KV cache quantization, and speculative decoding (see the speculative decoding deep read) can all work alongside paging."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth flagging",
+      "blocks": [
+        {
+          "list": [
+            "**“2–4×” isn’t a min-to-max range**: The abstract and conclusion say throughput improves 2–4× over FasterTransformer and Orca. But in the body, the gain over Orca (Max) is 2.7–8×, over FasterTransformer is up to 22×, and in Section 6.3 ordinary sampling on Alpaca is only 1.3× over Orca (Oracle). “2–4×” reads more like a summary of typical cases.",
+            "**Wrong equation numbers**: Section 2.1 says “except for the computation in Equation 4, all other components are computed independently position-wise,” and Section 4.1 says “the attention computation in Equation 4 can be rewritten in the block form below”—but the block formula that follows is itself Equation 4. In context, both references should point to the original attention formula, Equation 3.",
+            "**The “shared prompt is 12%” claim has no source**: Section 3 says the prompt portion accounts for 12% of total KV cache in parallel sampling and cites Section 6.3, but Section 6.3 only reports the savings percentages (6.1%–9.8% on Alpaca, 16.2%–30.5% on ShareGPT). The number 12% never appears.",
+            "**The “up to 55% saved” claim is beaten by the paper’s own experiments**: Section 3 says beam search can save at most 55% of memory, but Section 6.3 reports savings up to 66.3% for beam search on ShareGPT (55% is only the Alpaca upper bound, 55.2%).",
+            "**The recompute-vs-swap comparison is backwards**: Section 7.3 first says recomputation is faster with small blocks and swapping is faster with large blocks, then immediately says “the overhead of recomputation never exceeds 20% of the swap latency.” If recomputation is always under one-fifth of swapping, swapping cannot be faster for large blocks; the intended claim is likely “recomputation is at most 20% slower than swapping.”",
+            "**Misspelled French in an example**: In the common-prefix example of Figure 10, the French translation of “I love you” is written “Je t’amie”; the correct spelling is “Je t’aime.”"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and could reproduce",
+            "list": [
+              "OPT-13B per-token KV cache: 2 × 5120 × 40 × 2 = 819,200 bytes, or 800 KiB. Times 2048, that is about 1.56 GiB (about 1.68 decimal GB), matching “about 1.6 GB.”",
+              "Figure 1: 26 ÷ 40 = 65%, and 12 ÷ 40 = 30%, matching “about 65%” and “nearly 30%.”",
+              "Table 1 token counts: the 13B and 175B figures match exactly; the 66B figure is within rounding range (see the table above).",
+              "Figure 13: 30.42 ÷ 13.62 ≈ 2.23, and 30.42 ÷ 7.00 ≈ 4.35, matching the 2.2× and 4.3× claims in the text. Orca (Max) has a batch size of exactly 7, consistent with floor(15,700 ÷ 2048).",
+              "Figure 11: ShareGPT averages 161.31 input tokens and 337.99 output tokens; Alpaca averages 19.31 and 58.45. The ratios are about 8.35 and 5.78, matching “8.4×” and “5.8×.”",
+              "Figure 3: Request A has max length 2048, with 7 prompt tokens, 1 generated token, and 2 reserved slots; the remaining 2038 positions are never used. The arithmetic checks out."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Why did earlier inference systems waste so much KV cache memory?",
+            "options": [
+              "Model weights were too large",
+              "They reserved contiguous memory for each request’s maximum possible length, causing reservation, internal fragmentation, and external fragmentation",
+              "The KV cache used FP32",
+              "Batch sizes were too small"
+            ],
+            "answer": 1,
+            "why": "Only 20.4%–38.2% of the memory actually held real tokens."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does PagedAttention’s block table record?",
+            "options": [
+              "The attention score for each block",
+              "Which physical block each logical block maps to, plus how many slots in it are filled",
+              "Each request’s priority",
+              "The location of the model weights"
+            ],
+            "answer": 1,
+            "why": "Just like an OS page table."
+          }
+        },
+        {
+          "quiz": {
+            "q": "During parallel sampling, when does vLLM copy a KV block?",
+            "options": [
+              "It copies the entire prompt for each output at the start",
+              "When an output needs to write new tokens into a block with reference count greater than 1",
+              "It never copies",
+              "It copies at every generation step"
+            ],
+            "answer": 1,
+            "why": "This is copy-on-write."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why was vLLM’s advantage smaller in the 175B/Alpaca setup?",
+            "options": [
+              "vLLM doesn’t support 175B",
+              "Memory was plentiful and sequences were short, so the bottleneck became compute rather than memory",
+              "The Alpaca data was faulty",
+              "Larger blocks were used"
+            ],
+            "answer": 1,
+            "why": "vLLM addresses the memory bottleneck."
+          }
+        },
+        {
+          "p": "After reading this article, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "How do you estimate KV cache size, and why does it determine batch size?",
+            "What are reservation waste, internal fragmentation, and external fragmentation?",
+            "What are the tradeoffs of smaller vs. larger block sizes?",
+            "When should you choose swapping vs. recomputation for recovery?",
+            "What is the relationship between vLLM and Orca’s iteration-level scheduling?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv v1)",
+      "publisher": "arXiv",
+      "date": "2023-09-12",
+      "url": "https://arxiv.org/abs/2309.06180"
+    },
+    "note": "This article is based on arXiv v1 (the SOSP 2023 version). The per-scheme occupancy examples, per-token KV size, token counts, and ratios were calculated by us from the paper’s numbers. The later developments involving TensorRT-LLM, TGI, FlashInfer, SGLang, vAttention, and others come from other public sources and are outside the paper."
+  },
+  "claims": [
+    {
+      "text": "vLLM throughput up 2–4×",
+      "value": "4",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "throughput of popular LLMs by 2-4× with the same level",
+      "as_written": "2-4×"
+    },
+    {
+      "text": "Weights about 65%",
+      "value": "65%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "A100 GPU with 40GB RAM. Approximately 65% of the memory is allocated for the model weights, which remain static",
+      "as_written": "Approximately 65%"
+    },
+    {
+      "text": "KV cache nearly 30%",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "during serving. Close to 30% of the memory is used to store",
+      "as_written": "Close to 30%"
+    },
+    {
+      "text": "One 40 GB A100",
+      "value": "40GB",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "A100 GPU with 40GB RAM. Approximately 65% of the memory is allocated for the model weights, which remain static",
+      "as_written": "40GB RAM"
+    },
+    {
+      "text": "Only 20.4%–38.2% of KV cache memory holds real tokens",
+      "value": "20.4%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "profiling results in Fig. 2 show that only 20.4% - 38.2% of the",
+      "as_written": "20.4% - 38.2%"
+    },
+    {
+      "text": "Up to 38.2%",
+      "value": "38.2%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "profiling results in Fig. 2 show that only 20.4% - 38.2% of the",
+      "as_written": "38.2%"
+    },
+    {
+      "text": "KV cache per token: 800 KB",
+      "value": "800",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "OPT model [62], the KV cache of a single token demands 800",
+      "as_written": "800"
+    },
+    {
+      "text": "Up to about 1.6 GB per request",
+      "value": "1.6 GB",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "can be as much as 1.6 GB. Concurrent GPUs have memory",
+      "as_written": "1.6 GB"
+    },
+    {
+      "text": "Prompts are 12% of total KV cache memory",
+      "value": "12%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "accounts for 12% of the total KV cache memory in our experiment (§6.3), can be shared to minimize memory usage.",
+      "as_written": "12%"
+    },
+    {
+      "text": "Beam search saves up to 55%",
+      "value": "55%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "can share larger portions (up to 55% memory saving, see",
+      "as_written": "up to 55%"
+    },
+    {
+      "text": "1.7–2.7× vs. Orca (Oracle)",
+      "value": "1.7×–2.7×",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "On the ShareGPT dataset, vLLM can sustain 1.7×–2.7×",
+      "as_written": "1.7×–2.7×"
+    },
+    {
+      "text": "2.7–8× vs. Orca (Max)",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "higher request rates compared to Orca (Oracle) and 2.7×–8×",
+      "as_written": "2.7×–8×"
+    },
+    {
+      "text": "vLLM handles 2.2× as many concurrent requests",
+      "value": "2.2",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "OPT-13B vLLM processes 2.2× more requests at the same",
+      "as_written": "2.2×"
+    },
+    {
+      "text": "4.3× as many as Orca (Max)",
+      "value": "4.3",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "time than Orca (Oracle) and 4.3× more requests than Orca",
+      "as_written": "4.3×"
+    },
+    {
+      "text": "Up to 22× vs. FasterTransformer",
+      "value": "22",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "to 22× higher request rates, as FasterTransformer does not",
+      "as_written": "22×"
+    },
+    {
+      "text": "Ordinary sampling: 1.3×",
+      "value": "1.3",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "Alpaca dataset goes from 1.3× in basic sampling to 2.3× in",
+      "as_written": "1.3×"
+    },
+    {
+      "text": "Beam search: 2.3×",
+      "value": "2.3×",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "Alpaca dataset goes from 1.3× in basic sampling to 2.3× in",
+      "as_written": "2.3×"
+    },
+    {
+      "text": "Parallel sampling saves 6.1%–9.8%",
+      "value": "6.1%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "number of total blocks without sharing. We show 6.1% - 9.8%",
+      "as_written": "6.1% - 9.8%"
+    },
+    {
+      "text": "Parallel sampling saves up to 9.8%",
+      "value": "9.8%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "number of total blocks without sharing. We show 6.1% - 9.8%",
+      "as_written": "9.8%"
+    },
+    {
+      "text": "Beam search saves 37.6%–55.2%",
+      "value": "37.6%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "memory saving on parallel sampling and 37.6% - 55.2% on",
+      "as_written": "37.6% - 55.2%"
+    },
+    {
+      "text": "Beam search saves up to 55.2%",
+      "value": "55.2%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "memory saving on parallel sampling and 37.6% - 55.2% on",
+      "as_written": "55.2%"
+    },
+    {
+      "text": "ShareGPT parallel sampling saves 16.2%–30.5%",
+      "value": "16.2%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "dataset, we saw 16.2% - 30.5% memory saving on parallel",
+      "as_written": "16.2% - 30.5%"
+    },
+    {
+      "text": "ShareGPT parallel sampling saves up to 30.5%",
+      "value": "30.5%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "dataset, we saw 16.2% - 30.5% memory saving on parallel",
+      "as_written": "30.5%"
+    },
+    {
+      "text": "ShareGPT beam search saves 44.3%–66.3%",
+      "value": "44.3%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "sampling and 44.3% - 66.3% on beam search.",
+      "as_written": "44.3% - 66.3%"
+    },
+    {
+      "text": "ShareGPT beam search saves up to 66.3%",
+      "value": "66.3%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "sampling and 44.3% - 66.3% on beam search.",
+      "as_written": "66.3%"
+    },
+    {
+      "text": "One-example prefix: 1.67×",
+      "value": "1.67×",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "shown in Fig. 16 (a), vLLM achieves 1.67× higher throughput than Orca (Oracle) when the one-shot prefix is shared.",
+      "as_written": "1.67×"
+    },
+    {
+      "text": "Five-example prefix: 3.58×",
+      "value": "3.58×",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "vLLM achieves 3.58× higher throughput than Orca (Oracle).",
+      "as_written": "3.58×"
+    },
+    {
+      "text": "Attention kernel 20–26% slower",
+      "value": "20–26%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "this leads to 20–26% higher attention kernel latency, compared to the highly-optimized FasterTransformer implementation. We believe the overhead is small as it only affects",
+      "as_written": "20–26%"
+    },
+    {
+      "text": "Recompute overhead under 20% of swap latency",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "than 20% of swapping’s latency. For medium block sizes from",
+      "as_written": "20% of swapping’s latency"
+    },
+    {
+      "text": "ShareGPT inputs 8.4× longer",
+      "value": "8.4",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "As shown in Fig. 11, the ShareGPT dataset has 8.4× longer",
+      "as_written": "8.4×"
+    },
+    {
+      "text": "Outputs 5.8× longer",
+      "value": "5.8",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "input prompts and 5.8× longer outputs on average than the",
+      "as_written": "5.8×"
+    },
+    {
+      "text": "vLLM utilization 96.3%",
+      "value": "96.3",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "96.3",
+      "as_written": "96.3"
+    },
+    {
+      "text": "KV cache memory: 12 GB",
+      "value": "12 GB",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "12 GB",
+      "as_written": "12 GB"
+    },
+    {
+      "text": "175B KV cache: 264 GB",
+      "value": "264 GB",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "264 GB",
+      "as_written": "264 GB"
+    },
+    {
+      "text": "175B uses eight 80 GB A100 GPUs",
+      "value": "80GB",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "8×A100-80GB",
+      "as_written": "8×A100-80GB"
+    },
+    {
+      "text": "Chat scenario: 2× request rate",
+      "value": "2×",
+      "source_url": "https://arxiv.org/abs/2309.06180",
+      "quote": "Fig. 17 shows that vLLM can sustain 2× higher request",
+      "as_written": "2×"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "8034152067b80bf7"
+}
