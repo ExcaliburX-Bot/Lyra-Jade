@@ -8,7 +8,7 @@ const SITE = { brand: "玲珑玉 Lyra-Jade", today: "2026-11-18", pageSize: 30 }
    ========================================================= */
 const I18N = {
   zh:{searchOrAsk:"搜索解读",loginSignup:"登录 / 免费注册",syncHint:"收藏、阅读进度跨设备同步",navJiedu:"AI 解读",changelog:"进化日志",
-    themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleVivid:"鲜明",styleVividNote:"彩色封面，默认",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
+    themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleJade:"雅致",styleJadeNote:"宋体标题、玉色点缀，默认",styleVivid:"鲜明",styleVividNote:"彩色封面",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
     login:"登录",member:"会员",subscribe:"订阅",search:"搜索",submit:"投稿",podFeed:"播客订阅源",
     eyebrow:"AI 信息侦查员 · 每日更新",h1a:"AI 精华，",h1b:"讲到你懂。",
     stats:"只用一手来源 · 每个数字回查原文 · 讲透不注水 · 已解读 <b>{n}</b> 篇",
@@ -35,7 +35,7 @@ const I18N = {
     bodyP:"（示例正文）这里是文章正文的占位内容。接入 CMS 或 Markdown 文件后，会显示完整的解读：先用一两段讲清楚事情本身，再拆开关键数字和对比，最后给出普通人能直接上手的做法。",
     srcItems:["官方公告 / 发布博客","论文或技术报告原文","独立评测与第三方数据"]},
   en:{searchOrAsk:"Search explainers",loginSignup:"Log in / Sign up free",syncHint:"Sync bookmarks and progress across devices",navJiedu:"AI Explained",changelog:"Changelog",
-    themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleVivid:"Vivid",styleVividNote:"Color covers, default",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
+    themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleJade:"Refined",styleJadeNote:"Serif headings, jade accents, default",styleVivid:"Vivid",styleVividNote:"Color covers",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
     login:"Log in",member:"Membership",subscribe:"Subscribe",search:"Search",submit:"Submit",podFeed:"Podcast feed",
     eyebrow:"Your AI scout · Updated daily",h1a:"The best of AI, ",h1b:"made clear.",
     stats:"Primary sources only · Every number checked against the original · No fluff · <b>{n}</b> explainers",
@@ -131,10 +131,10 @@ const artUrl = a => `${HOME}a/${a.slug}.html`;
 /* =========================================================
    4. 状态与工具
    ========================================================= */
-const S = { lang:window.SITE_LANG==="en"?"en":"zh", cat:"all", view:"time", q:"", shown:SITE.pageSize, theme:document.documentElement.dataset.themeDefault||"dark", style:"vivid" };
-try{ Object.assign(S, JSON.parse(localStorage.getItem("wg-prefs")||"{}")); S.q=""; S.shown=SITE.pageSize; S.cat="all"; }catch(e){}
+const S = { lang:window.SITE_LANG==="en"?"en":"zh", cat:"all", view:"time", q:"", shown:SITE.pageSize, theme:document.documentElement.dataset.themeDefault||"dark", style:"jade" };
+try{ const P=JSON.parse(localStorage.getItem("wg-prefs")||"{}"); Object.assign(S, P); if(P.sv!==2) S.style=P.style==="coss"?"coss":"jade"; S.q=""; S.shown=SITE.pageSize; S.cat="all"; }catch(e){}
 S.lang=window.SITE_LANG==="en"?"en":"zh"; // 语言跟着页面走：中文在根目录，英文在 en/ 下
-const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style}))}catch(e){}};
+const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style,sv:2}))}catch(e){}};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const t=(k,v={})=>{let s=(I18N[S.lang][k]??I18N.zh[k]??k);if(typeof s==="string")for(const x in v)s=s.replaceAll(`{${x}}`,v[x]);return s};
 const catName=k=>{const c=CATS.find(c=>c.k===k);return c?c[S.lang]:k};
@@ -153,7 +153,7 @@ function cover(a){
     const bg=light?`linear-gradient(160deg,hsl(${hue} 45% 97%),hsl(${hue} 32% 90%))`:`linear-gradient(150deg,hsl(${hue} 38% 14%),hsl(${(hue+28)%360} 42% 7%))`;
     const acc=light?`hsl(${hue} 70% 38%)`:`hsl(${hue} 85% 68%)`;
     const glow=`hsl(${hue} 80% ${light?82:38}% / .5)`;
-    return `<div class="cover cv cv-${layout}${light?" light":""}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
+    return `<div class="cover cv cv-${layout}${light?" light":""}" data-cat="${esc(a.cat||"")}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">${html}</div>`;
   }
   const c=CATS.find(c=>c.k===a.cat)||CATS[0], hue=(c.hue+a.h%40-20+360)%360;
   const light=a.v===3;
@@ -168,7 +168,7 @@ function cover(a){
   else if(a.v===1) deco=`<div class="bars"><i style="width:${60+a.h%35}%"></i><i style="width:${35+a.h%30}%"></i><i style="width:${15+a.h%20}%"></i></div>`;
   else if(a.v===2){let w="";for(let i=0;i<34;i++)w+=`<i style="height:${15+Math.abs(Math.sin(i*0.7+a.h))*85}%"></i>`;deco=`<div class="wave">${w}</div>`}
   else deco=`<div class="ring"></div>`;
-  return `<div class="cover${light?" light":""}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
+  return `<div class="cover${light?" light":""}" data-cat="${esc(a.cat||"")}" data-g="${(a.h||0)%6}" style="--cbg:${bg};--cacc:${acc};--cglow:${glow}">
     <div><div class="ck">${esc(a.co)} · ${esc(catName(a.cat))}</div></div>
     <div><div class="ch">${esc(head.length>22?head.slice(0,22)+"…":head)}${tail?`<br><b>${esc(tail.slice(0,16))}</b>`:""}</div>${deco}</div>
   </div>`;
@@ -292,11 +292,13 @@ function renderAll(){renderStatic();if(LIST){renderFeed();renderArchive()}}
 /* =========================================================
    6. 主题
    ========================================================= */
-/* 风格：鲜明（默认）或简约（coss ui 风格，规则在 assets/themes/coss.css，限定在 html.style-coss 下） */
+/* 风格：雅致（默认，assets/themes/jade.css，限定在 html.style-jade 下）、鲜明（site.css 本身）或简约（coss ui 风格，assets/themes/coss.css，限定在 html.style-coss 下）。
+   偏好里的 sv:2 表示已经有雅致风格之后保存的选择；更早保存的「鲜明」是当时的默认值，不算读者主动选的，按雅致处理 */
 const STYLE_FONTS="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap";
 function applyStyle(){
   const on=S.style==="coss";
   document.documentElement.classList.toggle("style-coss",on);
+  document.documentElement.classList.toggle("style-jade",S.style==="jade");
   if(on&&!document.querySelector(`link[href="${STYLE_FONTS}"]`)){const l=document.createElement("link");l.rel="stylesheet";l.href=STYLE_FONTS;document.head.appendChild(l)}
 }
 function applyTheme(){
