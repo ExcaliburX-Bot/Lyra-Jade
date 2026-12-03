@@ -285,8 +285,7 @@ test("AI 总结：100–300 字必填，渲染在文章最前面", async () => {
   assert.match(errs({ ai_summary: undefined }), /现在 0 字/);
   const html = renderArticleBody({ ...a, verified: false });
   assert.ok(html.indexOf('class="aisum"') < html.indexOf('class="lede"'), "AI 总结在导语之前");
-  assert.match(html, /待人工核对/);
-  assert.match(renderArticleBody({ ...a, verified: true }), /已人工核对/);
+  assert.doesNotMatch(html, /待人工核对|已人工核对/, "AI 总结不再带核对状态的小字（核对状态在标题下的标签里）");
 });
 
 test("重写已写过的候选：从素材库找回；没写成时不留上次的新稿记录", () => {
