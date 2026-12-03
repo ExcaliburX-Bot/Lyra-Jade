@@ -1,0 +1,668 @@
+{
+  "slug": "lora-low-rank-adaptation",
+  "category": "paper",
+  "publisher": "Microsoft",
+  "date": "2021-06-17",
+  "title": "LoRA, explained: freeze the model and train two thin matrices, the most common fine-tuning method",
+  "summary": "LoRA freezes the pretrained weights, writes the weight update as the product of two small low-rank matrices, trains only those, and merges them back into the original weights at deployment. On GPT-3, it cuts trainable parameters by about 10,000× and training memory by two-thirds while matching full fine-tuning. We hand-calculate the parameter counts, recheck the tables, and flag several places where the numbers don't match the configurations.",
+  "ai_summary": "LoRA: Low-Rank Adaptation of Large Language Models (Hu et al., Microsoft, ICLR 2022) hypothesizes that weight changes during fine-tuning have a low “intrinsic rank.” It freezes the pretrained weights W₀ and represents the update as ΔW = BA (B is d×r, A is r×k), training only A and B, then merging them into W₀ at deployment, so there is no added inference latency. On RoBERTa, DeBERTa, GPT-2, and GPT-3 175B, LoRA matches or beats full fine-tuning, while cutting trainable parameters by about 10,000× and memory by about two-thirds on GPT-3. The analysis shows rank 1–2 is often enough and ΔW amplifies directions that already exist in W but are underemphasized.",
+  "brief": [
+    "Problem: Full fine-tuning a large model means training and storing a complete copy for every task; adapters add inference latency, and prefix tuning is hard to optimize.",
+    "Method: Freeze the original weights, represent the update as the product of two low-rank matrices BA, train only those, and add BA back into the original weights at deployment.",
+    "Result: On GPT-3, trainable parameters drop by about 10,000× and memory by two-thirds, with quality on par with full fine-tuning; rank 1–2 is often enough.",
+    "Details: The trainable parameter counts for DeBERTa and GPT-2 don't match the ranks in the appendix; GPT-3's 37.7M configuration is wrong in the appendix."
+  ],
+  "paper": {
+    "title": "LoRA: Low-Rank Adaptation of Large Language Models",
+    "authors": "Edward Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, Weizhu Chen",
+    "org": "Microsoft",
+    "venue": "ICLR 2022",
+    "year": 2021,
+    "arxiv": "2106.09685",
+    "url": "https://arxiv.org/abs/2106.09685"
+  },
+  "cover": {
+    "headline": "Low-Rank Adaptation",
+    "highlight": "Train only two thin matrices",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Freeze original weights"
+        },
+        {
+          "label": "Side path B·A",
+          "tone": "hi"
+        },
+        {
+          "label": "Merge at deployment"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "In June 2021, Edward Hu, Yelong Shen, and colleagues at Microsoft published this paper (this article is based on the October v2); it was later accepted at ICLR 2022. The method it introduced, LoRA (Low-Rank Adaptation), is now the most widely used way to fine-tune large models: many “style” and “character” models in the open-source community, as well as many custom enterprise models, are small LoRA plug-ins trained on a shared base."
+        },
+        {
+          "p": "The problem is that full fine-tuning is too expensive. For GPT-3 with 175 billion parameters, every task you fine-tune requires training and storing another model of the same size; during training you also need to keep gradients and optimizer states for all parameters. Earlier cost-saving approaches each had drawbacks: adapters insert small extra networks in every layer, so inference does extra work and adds latency; prefix tuning eats into the usable sequence length and is hard to optimize."
+        },
+        {
+          "p": "LoRA's approach is to freeze the pretrained weights W₀, add a “thin” path alongside them, represent the weight change ΔW as the product of two small matrices BA, and train only those two matrices. The authors hypothesize that the weight change during fine-tuning is itself low-rank, so it doesn't need a full-rank large matrix to represent it.",
+          "plain": {
+            "title": "Keep the main road, build a side path",
+            "text": "A main road (the pretrained weights) isn't dismantled or modified; you just build a narrow side road (BA) next to it. Traffic (inputs) travels both roads at once and merges at the end. To adapt to a new task, you only need to adjust the side road.",
+            "pic": "lr-bypass"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "Write the weight update as ΔW = BA, where B is d×r and A is r×d, with rank r much smaller than d; freeze the original weights, train only A and B, and at deployment add BA back into the original weights, so inference has no extra latency at all. On GPT-3, trainable parameters drop by about 10,000× and training memory by about two-thirds, while checkpoints shrink from 350GB to 35MB; on RoBERTa, DeBERTa, GPT-2, and GPT-3, quality matches or beats full fine-tuning. Rank 1 or 2 is often enough, confirming that weight changes during fine-tuning are indeed low-rank."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts you'll need",
+            "list": [
+              "**Matrix rank**: how many “truly independent” directions a matrix has. A d×d matrix of rank r can be written as the product of a d×r matrix and an r×d matrix.",
+              "**Transformer attention weights**: each attention layer has four projection matrices — query, key, value, and output: W_q, W_k, W_v, W_o (see our explainer on “Attention Is All You Need”).",
+              "**Fine-tuning and Adam**: fine-tuning is further training a pretrained model on task data; Adam keeps two extra states for every trainable parameter (see our Adam explainer)."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Method: low-rank decomposition of the weight update",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "h = W₀x + ΔWx = W₀x + (α/r)·BAx",
+            "parts": [
+              {
+                "sym": "W₀",
+                "desc": "Pretrained weights, d×k; frozen, not trained"
+              },
+              {
+                "sym": "B, A",
+                "desc": "B is d×r, A is r×k, r ≪ min(d, k); only these two are trained"
+              },
+              {
+                "sym": "α/r",
+                "desc": "Scaling factor; α is a constant set to the first r the authors tried, and not tuned after that"
+              }
+            ],
+            "note": "A is initialized with random Gaussian values, B with zeros, so at the start of training ΔW = 0 and the model is exactly the same as the pretrained model."
+          },
+          "plain": {
+            "title": "Two thin strips multiply into a big block",
+            "text": "A 12,288×12,288 matrix has more than 150 million numbers. If its “pattern” consists of only one or two basic motifs, you can reconstruct it as one vertical strip times one horizontal strip, each with only about 12,000 numbers. LoRA bets that the change fine-tuning needs is exactly this kind of simple pattern.",
+            "pic": "lr-lowrank"
+          }
+        },
+        {
+          "p": "The scaling factor α/r works as follows: under Adam, tuning α is roughly equivalent to tuning the learning rate; once α is fixed, you can change r without re-tuning hyperparameters. Initializing B to zero is also important: training starts from a model that is exactly the original model, so it doesn't disturb what pretraining learned at the first step.",
+          "plain": {
+            "title": "The initialization trick",
+            "text": "A is random, B is zero, so their product is zero at first: the new side road has no traffic initially and doesn't affect the main road. As training proceeds, B gradually grows, and the side road begins to carry some of the traffic."
+          }
+        },
+        {
+          "p": "**A generalization of full fine-tuning**: if you add LoRA to every weight matrix and set r to the rank of the original matrix, LoRA roughly recovers the expressiveness of full fine-tuning. So as trainable parameters increase, LoRA gradually approaches full fine-tuning, while adapters approach an MLP and prefix tuning approaches a model that cannot handle long inputs."
+        },
+        {
+          "p": "**No inference latency**: at deployment you can compute W = W₀ + BA and store it, so inference is exactly as fast as a fully fine-tuned model. To switch tasks, you just subtract BA and add another pair B′A′ — a quick operation that uses almost no extra memory.",
+          "plain": {
+            "title": "Take down the scaffolding after the remodel",
+            "text": "During training, BA is a scaffold attached to the side; when training is done, it's welded into the original wall (W₀ + BA). The house is the same size as before, and you can move through it just as fast. To change the decor, remove that welded piece and swap in another.",
+            "pic": "lr-merge"
+          }
+        },
+        {
+          "p": "**Which weights LoRA is applied to**: the paper only applies LoRA to attention weights, and most experiments adapt only W_q and W_v; feedforward layers, LayerNorm, and biases are frozen. The trainable parameter count is |Θ| = 2 × L̂ × d_model × r, where L̂ is the number of matrices LoRA is applied to."
+        }
+      ]
+    },
+    {
+      "h": "How much does it save?",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Doing the math: how small is LoRA on GPT-3?",
+            "subtitle": "Calculated from the paper's formula |Θ| = 2 × L̂ × d × r (96 layers, d = 12,288, adapting W_q and W_v); GPT-3 full parameter and storage figures are from the paper",
+            "columns": [
+              "Setting",
+              "Trainable parameters",
+              "Share of full model",
+              "fp16 storage"
+            ],
+            "rows": [
+              [
+                "Full fine-tuning",
+                "175.26 billion",
+                "1",
+                "About 350GB"
+              ],
+              [
+                "r = 64",
+                "302 million",
+                "≈ 1/580",
+                "≈ 604MB"
+              ],
+              [
+                "r = 8",
+                "37.7 million",
+                "≈ 1/4650",
+                "≈ 75MB"
+              ],
+              [
+                "r = 4",
+                "18.9 million",
+                "≈ 1/9290",
+                "≈ 38MB"
+              ],
+              [
+                "r = 1",
+                "4.7 million",
+                "≈ 1/37,000",
+                "≈ 9MB"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "At r = 4, trainable parameters are about 1/9,300 of the full model — the paper's “about 10,000×” claim. Stored in 2 bytes that's about 38MB; the paper writes about 35MB. 100 tasks need only 350GB + 100 × 35MB ≈ 354GB, not 35TB."
+          },
+          "plain": {
+            "title": "One base, many plug-ins",
+            "text": "Before, each task needed an entire 350GB “machine.” Now everyone shares one base model, and each task just brings a small plug-in of a few tens of MB: plug it in and it works; unplug it and swap in another.",
+            "pic": "lr-swap"
+          }
+        },
+        {
+          "list": [
+            "**Training memory**: with Adam, frozen parameters don't need optimizer states, so memory can drop by up to two-thirds. On GPT-3, training memory falls from 1.2TB to 350GB.",
+            "**Training speed**: most parameters don't need gradients; on GPT-3, throughput rises from 32.5 to 43.1 tokens per second per V100 GPU, which the paper calls a “25% speedup.”",
+            "**Limitation**: if you merge BA into W to eliminate latency, it's hard to batch inputs from different tasks together. If you don't merge, you can dynamically select LoRA modules per sample, but that adds a small amount of extra compute."
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Inference latency from adapters",
+            "subtitle": "From the paper's Table 1: GPT-2 medium single forward pass (milliseconds), Quadro RTX8000, averaged over 100 runs",
+            "columns": [
+              "Setting",
+              "Batch 32, length 512",
+              "Batch 16, length 256",
+              "Batch 1, length 128"
+            ],
+            "rows": [
+              [
+                "Full fine-tuning / LoRA",
+                "1449.4",
+                "338.0",
+                "19.8"
+              ],
+              [
+                "Adapter L",
+                "1482.0 (+2.2%)",
+                "354.8 (+5.0%)",
+                "23.9 (+20.7%)"
+              ],
+              [
+                "Adapter H",
+                "1492.2 (+3.0%)",
+                "366.3 (+8.4%)",
+                "25.8 (+30.3%)"
+              ]
+            ],
+            "note": "Our recheck: all six percentages match. The smaller the batch and the shorter the input, the larger the share of serial adapter computation; online serving is often exactly the batch-size-1 case."
+          },
+          "plain": {
+            "title": "Serial adds an extra step",
+            "text": "Adapters are like adding a step to an assembly line: every item has to stop one more time. LoRA is a parallel station, and once merged it becomes the original single step. When the line is quiet (batch size 1), that extra stop is most visible.",
+            "pic": "lr-latency"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiments: on par with full fine-tuning",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "GLUE (excerpt)",
+            "subtitle": "From the paper's Table 2; the 8-task averages were rechecked by us and all match",
+            "columns": [
+              "Model and method",
+              "Trainable parameters",
+              "RTE",
+              "Average"
+            ],
+            "rows": [
+              [
+                "RoBERTa base full fine-tuning",
+                "125M",
+                "78.7",
+                "86.4"
+              ],
+              [
+                "RoBERTa base LoRA",
+                "0.3M",
+                "86.6",
+                "87.2"
+              ],
+              [
+                "RoBERTa large full fine-tuning",
+                "355M",
+                "86.6",
+                "88.9"
+              ],
+              [
+                "RoBERTa large LoRA",
+                "0.8M",
+                "87.4",
+                "89.0"
+              ],
+              [
+                "DeBERTa XXL full fine-tuning",
+                "1500M",
+                "93.9",
+                "91.1"
+              ],
+              [
+                "DeBERTa XXL LoRA",
+                "4.7M",
+                "94.9",
+                "91.3"
+              ]
+            ],
+            "note": "Full fine-tuning numbers are from earlier papers. According to Appendix D.1, LoRA starts from its own MNLI-trained checkpoint on MRPC, RTE, and STS-B. If you remove RTE from the RoBERTa base row, full fine-tuning averages 87.4 and LoRA 87.3 (see “A few details worth noting” below)."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "GPT-2 on E2E generation",
+            "subtitle": "From the paper's Table 3; higher is better",
+            "columns": [
+              "Model and method",
+              "Trainable parameters",
+              "BLEU",
+              "ROUGE-L"
+            ],
+            "rows": [
+              [
+                "GPT-2 M full fine-tuning",
+                "354.92M",
+                "68.2",
+                "71.0"
+              ],
+              [
+                "GPT-2 M prefix-layer fine-tuning",
+                "0.35M",
+                "69.7",
+                "71.4"
+              ],
+              [
+                "GPT-2 M LoRA",
+                "0.35M",
+                "70.4",
+                "71.8"
+              ],
+              [
+                "GPT-2 L full fine-tuning",
+                "774.03M",
+                "68.5",
+                "69.9"
+              ],
+              [
+                "GPT-2 L LoRA",
+                "0.77M",
+                "70.4",
+                "72.0"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            }
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "GPT-3 175B",
+            "subtitle": "From the paper's Table 4; WikiSQL and MNLI-m are validation accuracy, SAMSum reports ROUGE-L only",
+            "columns": [
+              "Method",
+              "Parameters",
+              "WikiSQL",
+              "MNLI-m",
+              "SAMSum"
+            ],
+            "rows": [
+              [
+                "Full fine-tuning",
+                "175B",
+                "73.8",
+                "89.5",
+                "44.5"
+              ],
+              [
+                "BitFit",
+                "14.2M",
+                "71.3",
+                "91.0",
+                "43.5"
+              ],
+              [
+                "Prefix-layer",
+                "20.2M",
+                "70.1",
+                "89.5",
+                "43.5"
+              ],
+              [
+                "Adapter H",
+                "40.1M",
+                "73.2",
+                "91.5",
+                "45.1"
+              ],
+              [
+                "LoRA",
+                "4.7M",
+                "73.4",
+                "91.7",
+                "45.9"
+              ],
+              [
+                "LoRA",
+                "37.7M",
+                "74.0",
+                "91.6",
+                "45.1"
+              ]
+            ],
+            "highlight": {
+              "row": 4
+            },
+            "note": "LoRA matches or exceeds full fine-tuning on all three datasets. For prefix-based methods, more trainable parameters actually hurts: performance clearly degrades beyond 256 special tokens for prefix embeddings and beyond 32 for prefix layers."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What low-rank updates actually look like",
+      "blocks": [
+        {
+          "p": "The authors run three analyses on GPT-3 to answer three questions: which weights to adapt, what rank to use, and how ΔW relates to W."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Same 18 million parameters: which weights to adapt",
+            "subtitle": "From the paper's Table 5; GPT-3 validation accuracy",
+            "columns": [
+              "Adapted weights",
+              "Rank r",
+              "WikiSQL",
+              "MultiNLI"
+            ],
+            "rows": [
+              [
+                "Only W_q",
+                "8",
+                "70.4",
+                "91.0"
+              ],
+              [
+                "Only W_k",
+                "8",
+                "70.0",
+                "90.8"
+              ],
+              [
+                "Only W_v",
+                "8",
+                "73.0",
+                "91.0"
+              ],
+              [
+                "W_q + W_v",
+                "4",
+                "73.7",
+                "91.3"
+              ],
+              [
+                "All four",
+                "2",
+                "73.7",
+                "91.7"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "Spending the whole budget on W_q or W_k is clearly worse; spreading it across multiple matrices with smaller ranks works better."
+          }
+        },
+        {
+          "p": "**What rank to use**: when adapting W_q and W_v, WikiSQL stays between 73.3 and 73.8 for ranks 1 to 64, so r = 1 is enough; adapting only W_q requires a larger rank. The authors further compare the subspaces learned at r = 8 and r = 64: the single most important direction overlaps heavily (normalized similarity above 0.5), while other directions barely overlap, like noise accumulated during training. The same holds across two different random seeds.",
+          "plain": {
+            "title": "Rank 1 is enough",
+            "text": "Give yourself 64 brushes and the main outlines you paint are about the same as with 8 brushes; the extra brushes only add casual strokes. What really determines the picture is just those one or two strokes.",
+            "pic": "lr-rank"
+          }
+        },
+        {
+          "p": "**How ΔW relates to W**: projecting W_q onto the main direction of ΔW gives a norm (0.32) larger than projecting onto a random direction (0.02), but far smaller than projecting onto W's own main direction (21.67). In other words, ΔW amplifies directions that already exist in W but are underemphasized. The amplification is large: at r = 4 it is about 6.91 ÷ 0.32 ≈ 21.5. The authors interpret this as LoRA amplifying features the pretrained model has already learned but that general pretraining did not emphasize — features that matter for downstream tasks.",
+          "plain": {
+            "title": "Amplifying a neglected skill",
+            "text": "Someone already knows how to draw but rarely uses it. If a new job requires drawing, it's better to amplify that neglected skill twentyfold than to learn from scratch. That's what LoRA does.",
+            "pic": "lr-amplify"
+          }
+        },
+        {
+          "p": "The authors also caution that very low rank isn't right for every task. If a downstream task uses a language the model never saw during pretraining, retraining the whole model (equivalent to LoRA with r = d_model) will definitely be better."
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Only attention weights were studied**: LoRA was not applied to feedforward layers, LayerNorm, or biases; the paper leaves that to future work. Which matrices to adapt is mostly determined empirically.",
+            "**The low-rank assumption doesn't always hold**: tasks very different from pretraining may need a higher rank or even full fine-tuning.",
+            "**Mixing tasks in a batch is awkward**: once weights are merged, a batch can serve only one task.",
+            "**GPT-3 experiments don't report standard deviations per task**: the paper only gives typical variation per task (WikiSQL ±0.5%, MNLI ±0.1%), and the gap between LoRA and full fine-tuning is sometimes within that range."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**QLoRA (2023)**: quantizes the frozen base model to 4 bits and then trains LoRA on top, letting a 65B-parameter model be fine-tuned on a single GPU. This series will cover it in depth later.",
+            "**Image generation community**: LoRA is widely used to customize styles and characters in Stable Diffusion (see our explainer on latent diffusion models). LoRA files from a few MB to a few hundred MB have become a common way to share models.",
+            "**Variants**: AdaLoRA allocates rank dynamically by importance; DoRA splits weights into direction and magnitude and updates them separately; LoRA+ uses different learning rates for A and B.",
+            "**Multi-LoRA serving**: systems like S-LoRA and Punica let one server serve hundreds or thousands of LoRA plug-ins at once, addressing the paper's “mixing tasks in a batch” challenge.",
+            "**A default PEFT option**: tools such as Hugging Face's PEFT library make LoRA one of the default parameter-efficient fine-tuning methods."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**Three trainable-parameter counts don't match the hyperparameter tables**: using the paper's own formula |Θ| = 2 × L̂ × d × r and the ranks in the appendix: DeBERTa XXL (48 layers, width 1536, Appendix Table 10 gives r_q = r_v = 8) should be about 2.36 million, but Table 2 says 4.7M — exactly the number for r = 16. GPT-2 M (24 layers, width 1024, r = 4) should be about 390,000, but Table 3 says 0.35M. GPT-2 L (36 layers, width 1280, r = 4) should be about 740,000, but Table 3 says 0.77M. The two LoRA numbers in Table 3 are exactly the same as the prefix-layer fine-tuning row.",
+            "**GPT-3's 37.7M configuration is wrong in the appendix**: Appendix D.4 says the 37.7M budget corresponds to “r_q = r_v = 8 or r_q = r_k = r_v = r_o = 2,” but setting all four matrices to r = 2 gives only 18.8 million parameters (Appendix Table 15 also says so); r = 4 is what gives 37.7M. Also, in Table 4 the 37.7M row reports MNLI 91.6, while Table 15 gives 91.7 for four matrices at r = 4, so Table 4 does not take the better of the two configurations.",
+            "**The “25% speedup”**: throughput rises from 32.5 to 43.1 tokens per second, which is an increase of about one-third; if the claim refers to training time, it is a reduction of about one-quarter. The paper doesn't say which.",
+            "**GLUE comparisons start from different points**: LoRA starts on MRPC, RTE, and STS-B from its own checkpoint trained on MNLI. RoBERTa base full fine-tuning numbers are quoted from earlier work, and its RTE score is only 78.7 — nearly 8 points below LoRA's 86.6 — yet the paper doesn't say whether that baseline also started from MNLI. With RTE removed, full fine-tuning actually averages slightly higher than LoRA: 87.4 versus 87.3.",
+            "**The same number appears in two tables**: when only W_q and W_v are adapted with r = 64, Table 6 reports WikiSQL 73.5 while Appendix Table 15 reports 73.6.",
+            "**Typos**: the title of Table 1 reads “Infernece”; the paper also contains “instrisic,” “comtenporary,” and “deign”; Section 7.2 and the text before Table 6 write W_o as “W_c.”"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and that match",
+            "list": [
+              "The 8-task averages for all 14 rows in Table 2 match; RoBERTa base and large LoRA parameter counts (about 290,000 and 790,000) agree with 0.3M and 0.8M.",
+              "All six latency percentages in Table 1 match.",
+              "GPT-3: adapting W_q and W_v with r = 4 gives about 18.9 million parameters, about 1/9,300 of the full model and about 38MB in fp16, matching the paper's “about 10,000×” and “about 35MB.” In Table 5, the 18M budget corresponds to r = 8 on one matrix, r = 4 on two matrices, and r = 2 on four matrices, all of which check out; 301.9M and 603.8M in Table 15 also check out.",
+              "The amplification factor in Table 7, 6.91 ÷ 0.32 ≈ 21.6, matches “21.5.”"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What does LoRA train?",
+            "options": [
+              "All the pretrained weights",
+              "The two small low-rank matrices A and B placed in parallel with the frozen weights",
+              "An added input prefix",
+              "Only the biases"
+            ],
+            "answer": 1,
+            "why": "ΔW = BA, with W₀ frozen."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why doesn't LoRA add inference latency?",
+            "options": [
+              "Because the rank is small",
+              "At deployment, BA can be added directly into W₀ to produce a matrix the same size as the original model",
+              "Because it skips the attention layers",
+              "Because of faster hardware"
+            ],
+            "answer": 1,
+            "why": "Adapters, by contrast, have to run an extra serial step."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What is the purpose of initializing B to zero?",
+            "options": [
+              "To save memory",
+              "To ensure ΔW = 0 at the start of training, so the model is exactly the same as the pretrained model",
+              "To speed up convergence",
+              "To prevent overfitting"
+            ],
+            "answer": 1,
+            "why": "A is initialized with random Gaussian values, so the product is zero."
+          }
+        },
+        {
+          "quiz": {
+            "q": "On GPT-3, with the same parameter budget, which allocation works better?",
+            "options": [
+              "Putting everything on W_q with a large rank",
+              "Spreading it across W_q and W_v with a smaller rank for each",
+              "Putting everything into W_k",
+              "No difference"
+            ],
+            "answer": 1,
+            "why": "Table 5: W_q + W_v (r = 4) beats adapting only W_q (r = 8)."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What is LoRA's core assumption? Which experiments in the paper support it?",
+            "What is the purpose of the scaling factor α/r?",
+            "What are LoRA's advantages over adapters and prefix tuning, respectively?",
+            "Why, if trainable parameters are only about 1/10,000 of the full model, does memory only drop by two-thirds?",
+            "How is the claim that “ΔW amplifies directions that are underemphasized in W” derived?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "LoRA: Low-Rank Adaptation of Large Language Models (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2021-10-16",
+      "url": "https://arxiv.org/abs/2106.09685"
+    },
+    "note": "This article is based on arXiv v2. Trainable parameter counts, storage sizes, average scores, and latency percentages were rechecked by us using the paper's formulas and tables. Follow-up work such as QLoRA, AdaLoRA, DoRA, LoRA+, S-LoRA, and PEFT comes from other public sources and is not covered in the paper."
+  },
+  "claims": [
+    {
+      "text": "175 billion",
+      "value": "175 billion",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "175 billion trainable parameters.",
+      "as_written": "175 billion"
+    },
+    {
+      "text": "1.2TB",
+      "value": "1.2TB",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "we reduce the VRAM consumption during training from 1.2TB to",
+      "as_written": "1.2TB"
+    },
+    {
+      "text": "350GB",
+      "value": "350GB",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "size is reduced by roughly 10,000× (from 350GB to 35MB)",
+      "as_written": "350GB"
+    },
+    {
+      "text": "18 million",
+      "value": "18M",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "We set a parameter budget of 18M (roughly 35MB if stored",
+      "as_written": "18 million"
+    },
+    {
+      "text": "25%",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "We also observe a 25% speedup",
+      "as_written": "25%"
+    },
+    {
+      "text": "0.5%",
+      "value": "±0.5%",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "on WikiSQL have a fluctuation around ±0.5%, MNLI-m around ±0.1%, and SAMSum around",
+      "as_written": "0.5%"
+    },
+    {
+      "text": "0.1%",
+      "value": "±0.1%",
+      "source_url": "https://arxiv.org/abs/2106.09685",
+      "quote": "on WikiSQL have a fluctuation around ±0.5%, MNLI-m around ±0.1%, and SAMSum around",
+      "as_written": "0.1%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "09aefe7a97e8e378"
+}
