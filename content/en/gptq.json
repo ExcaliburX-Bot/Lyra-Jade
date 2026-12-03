@@ -1,0 +1,760 @@
+{
+  "slug": "gptq",
+  "category": "paper",
+  "publisher": "IST Austria · ETH Zurich",
+  "date": "2022-10-31",
+  "title": "Inside GPTQ: push rounding error onto neighboring weights so a 100-billion-parameter model still works at 3 bits",
+  "summary": "GPTQ quantizes weights one column at a time and, after each column, uses the inputs’ second-order information to redistribute the rounding error across the remaining weights. A shared column order, lazy block updates, and a Cholesky decomposition make it scale to 100-billion-parameter models: OPT-175B is compressed to 3–4 bits in about four GPU hours and runs on a single A100. We worked through the error compensation, the memory arithmetic, and the per-group bit counts, and caught details such as a “lower” perplexity that should say “higher.”",
+  "ai_summary": "GPTQ (Frantar et al., ICLR 2023) builds on OBQ to propose one-shot weight quantization based on approximate second-order information: all rows are quantized in the same column order so they can share one inverse Hessian, updates are lazily batched every 128 columns, and a Cholesky decomposition keeps the numerics stable. On a single A100 it quantizes OPT-175B and BLOOM-176B to 3–4 bits in about four hours, with only a small rise in perplexity, whereas round-to-nearest fails completely at 3 bits. A 3-bit OPT-175B fits on one 80GB A100 and is about 3.25× faster (A100) to 4.5× faster (A6000) than FP16 for generation.",
+  "brief": [
+    "Problem: round a large model’s weights directly to 3–4 bits and quality collapses; more accurate methods are too slow to handle 100-billion-parameter models.",
+    "Method: quantize column by column, using H = 2XXᵀ to compensate each column’s rounding error onto the still-unquantized weights; a shared column order, block updates, and a Cholesky decomposition make it scale.",
+    "Result: OPT-175B is quantized in about four GPU hours; at 3 bits, perplexity is 8.68 (FP16: 8.34), it runs on a single A100, and generation is about 3.25× faster.",
+    "Details worth catching: the main text says 4-bit perplexity is “lower” when it should be “higher”; an appendix zero-shot number is about 9 points above FP16, likely a typo."
+  ],
+  "paper": {
+    "title": "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers",
+    "authors": "Elias Frantar, Saleh Ashkboos, Torsten Hoefler, Dan Alistarh",
+    "org": "IST Austria, ETH Zurich, Neural Magic",
+    "venue": "ICLR 2023",
+    "year": 2022,
+    "arxiv": "2210.17323",
+    "url": "https://arxiv.org/abs/2210.17323"
+  },
+  "cover": {
+    "headline": "3 bits still works",
+    "highlight": "Push the error to the neighbors",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Quantize one column"
+        },
+        {
+          "label": "Compensate the remaining columns",
+          "tone": "hi"
+        },
+        {
+          "label": "Run 175B on one GPU"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What this paper actually does",
+      "blocks": [
+        {
+          "p": "In late October 2022, Elias Frantar and Dan Alistarh of IST Austria and Saleh Ashkboos and Torsten Hoefler of ETH Zurich posted this paper; it was accepted to ICLR 2023. The name combines GPT—the paper itself works with OPT—and PTQ (post-training quantization)."
+        },
+        {
+          "p": "As we covered in our LLM.int8() close read, compressing large models to 8 bits can already be done without losing quality. Push further to 4 or 3 bits, and earlier quantization methods for large models simply rounded every weight to the nearest grid point—what the paper calls RTN—which falls apart at 3 bits. The more accurate older methods either require retraining or are too slow for models beyond roughly 100 million parameters."
+        },
+        {
+          "p": "GPTQ quantizes weights only and leaves activations alone. It processes one layer at a time and quantizes each layer column by column. After quantizing a column, it distributes that column’s rounding error across the not-yet-quantized columns according to the statistical structure of the input data (second-order information), so the layer output changes as little as possible. Three further engineering changes make it possible to quantize OPT-175B or BLOOM-176B in about four GPU hours on one A100.",
+          "plain": {
+            "title": "Round-to-nearest fails on large models",
+            "text": "For the same OPT-175B, round-to-nearest at 4 bits causes perplexity to rise from 8.34 to 10.54—worse than the original 13B model, which is more than ten times smaller. GPTQ at 4 bits raises it only to 8.37, and at 3 bits only to 8.68. Round-to-nearest at 3 bits lands in the thousands and is completely unusable.",
+            "pic": "gq-ppl"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "GPTQ turns the 2022 Optimal Brain Quantization (OBQ) into a version that can handle 100-billion-parameter models: all rows are quantized in the same column order and share a single inverse Hessian; updates are batched every 128 columns; and a Cholesky decomposition keeps the numerics stable. The result is that OPT-175B and BLOOM-176B can be compressed to 3–4 bits with only a small increase in perplexity. A 3-bit OPT-175B fits on one 80GB A100, and per-token generation is about 3.25× faster than 16-bit on an A100, up to 4.5× on an A6000."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts you need before reading",
+            "list": [
+              "**Post-training quantization**: after a model is trained, replace its weights with low-bit representations using only a small number of samples and without changing the training procedure. The alternative is quantization-aware training, which simulates quantization during training; it works better but is too expensive for large models.",
+              "**Quantization grid**: 3-bit integers have only 8 possible values. Quantization means choosing one grid point for each weight; RTN picks the closest one.",
+              "**Hessian matrix (second-order information)**: measures how sensitive the error is to each weight and which weights affect each other. For the squared output error, it equals 2XXᵀ and is determined only by the layer input X."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "The starting point: layer-wise reconstruction and Optimal Brain Quantization",
+      "blocks": [
+        {
+          "p": "GPTQ follows the standard post-training quantization practice: process one layer at a time, and for each layer minimize the difference between the original output and the output produced by the quantized weights Ŵ on the same batch of inputs X."
+        },
+        {
+          "formula": {
+            "expr": "argmin_Ŵ ‖ W X − Ŵ X ‖²",
+            "parts": [
+              {
+                "sym": "W",
+                "desc": "The layer’s original weight matrix; each row corresponds to one output"
+              },
+              {
+                "sym": "X",
+                "desc": "The layer input for a small batch of calibration data"
+              },
+              {
+                "sym": "Ŵ",
+                "desc": "The quantized weights; each element must lie on a pre-defined quantization grid"
+              }
+            ],
+            "note": "This objective splits across the rows of W: each row becomes an independent quadratic problem, and the Hessian H = 2XXᵀ is the same for every row."
+          }
+        },
+        {
+          "p": "The same authors proposed OBQ (Optimal Brain Quantization) in 2022, extending the 1993 pruning method Optimal Brain Surgeon to quantization: at each step it picks the weight whose quantization would add the least error, quantizes it, then adjusts all remaining unquantized weights in that row using the formula below to compensate."
+        },
+        {
+          "formula": {
+            "expr": "δ_F = − e_q · (H_F⁻¹)_{:,q} / [H_F⁻¹]_qq",
+            "parts": [
+              {
+                "sym": "e_q",
+                "desc": "The rounding error of the weight being quantized, w_q: w_q − quant(w_q)"
+              },
+              {
+                "sym": "F",
+                "desc": "The set of weights not yet quantized; H_F is the Hessian restricted to those weights"
+              },
+              {
+                "sym": "δ_F",
+                "desc": "The compensation for the remaining weights: the more correlated a weight’s input is with w_q’s input, the larger the adjustment"
+              }
+            ],
+            "note": "After quantizing a weight, remove the corresponding row and column from H_F⁻¹ (Equation 3 in the paper; one step of Gaussian elimination)."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: two weights, rounding each separately vs. passing the error to a neighbor",
+            "subtitle": "Setup: both weights are 0.4, the only grid points are 0 and 1, and the two inputs are highly correlated (H = [[1, 0.9], [0.9, 1]]). Error is computed as (w−q)ᵀH(w−q) by this site.",
+            "columns": [
+              "Quantized result",
+              "How it was produced",
+              "Output error"
+            ],
+            "rows": [
+              [
+                "0, 0",
+                "Round each separately (RTN)",
+                "0.608"
+              ],
+              [
+                "0, 1",
+                "Quantize the first weight first; move the 0.4 × 0.9 error to the second weight, then round 0.76",
+                "0.088"
+              ],
+              [
+                "1, 0",
+                "(The symmetric alternative)",
+                "0.088"
+              ],
+              [
+                "1, 1",
+                "—",
+                "1.368"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "When the two inputs move almost in lockstep, the “one 0, one 1” solution produces almost the same total output as the original 0.4 + 0.4, with only about one-seventh the error of round-to-nearest. The compensation formula finds that optimal solution without trying all four combinations."
+          },
+          "plain": {
+            "title": "Round it down, then add the difference to the next item",
+            "text": "A cashier rounds down one item’s change and adds the missing amount to the next similar item; the total price barely changes. When GPTQ quantizes one weight, it does the same: the rounding error is added to the weights whose inputs tend to change together with it.",
+            "pic": "gq-carry"
+          }
+        },
+        {
+          "p": "OBQ is accurate, but for a d_row × d_col matrix the compute is on the order of d_row · d_col³: quantizing a 25M-parameter ResNet-50 takes about one GPU-hour, and applying it to 100-billion-parameter models is completely impractical."
+        }
+      ]
+    },
+    {
+      "h": "The three GPTQ modifications",
+      "blocks": [
+        {
+          "p": "**Step 1: any fixed order works.** OBQ picks weights in a separate greedy order for each row. The authors found that, on large, heavily parameterized layers, quantizing in any fixed order works about as well as the greedy order. The hard weights that greedy leaves until last have few remaining unquantized weights left to absorb their error, canceling out the advantage. So GPTQ quantizes every row in the same column order. Every row then has the same set of not-yet-quantized weights, and H⁻¹ only needs to be updated d_col times instead of d_row · d_col times. Compute drops to O(max{d_row · d_col², d_col³}), a saving of min{d_row, d_col}.",
+          "plain": {
+            "title": "The whole class advances in the same order",
+            "text": "OBQ is like each student choosing their own route through a maze and drawing their own map. GPTQ makes the whole class walk the same route, column by column, sharing a single map.",
+            "pic": "gq-order"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: how much this saves",
+            "subtitle": "Using the first feed-forward layer of OPT-175B (12,288-dimensional input, 49,152-dimensional output), computed by this site from the paper’s complexity formulas.",
+            "columns": [
+              "Approach",
+              "Order of compute",
+              "Relative to OBQ"
+            ],
+            "rows": [
+              [
+                "OBQ (separate order per row)",
+                "d_row · d_col³",
+                "1"
+              ],
+              [
+                "GPTQ (same order for all rows)",
+                "max{d_row · d_col², d_col³}",
+                "12,288× less"
+              ]
+            ],
+            "note": "The saving factor is min{d_row, d_col}. For large models that is on the order of tens of thousands—exactly where the paper’s “more than three orders of magnitude” comes from."
+          }
+        },
+        {
+          "p": "**Step 2: lazy batch updates.** In a direct implementation, every column quantization rewrites the entire remaining matrix, but each element only needs a few operations, so GPU compute is bottlenecked by memory bandwidth. The authors noticed that the final rounding decision for column i depends only on earlier updates to that column; updates to later columns can wait without changing it. So they update only a small block of B = 128 columns immediately, then once the block is finished apply a batched version of the formulas to all later columns at once. The theoretical compute cost is unchanged, but actual speed improves by about an order of magnitude.",
+          "plain": {
+            "title": "Fill a basket before delivering",
+            "text": "A courier does not run to the warehouse for every package; they fill a basket and deliver everything together. The total amount to deliver is the same, but the number of round trips drops sharply.",
+            "pic": "gq-lazy"
+          }
+        },
+        {
+          "p": "**Step 3: Cholesky decomposition.** On models larger than a few billion parameters, repeatedly applying the H⁻¹ update formula accumulates numerical error, and H⁻¹ can become indefinite. The algorithm may then move the remaining weights hard in the wrong direction, ruining quantization for the whole layer. The authors’ solution: when quantizing each column, only one row of H⁻¹ is needed (the part starting at the diagonal), and those rows can all be computed ahead of time from one Cholesky decomposition. That is far more numerically stable and can use highly optimized existing kernels. They also add a little damping to H’s diagonal: 1% of the average diagonal value.",
+          "plain": {
+            "title": "Draw the whole map accurately before setting out",
+            "text": "Rather than revising the map as you go and making it more distorted, draw the entire map once with the most precise instruments before setting out, then simply follow it."
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "The full pipeline",
+            "list": [
+              "Feed calibration data through one Transformer block (six linear layers) at a time, accumulating H = 2XXᵀ for each layer.",
+              "For each layer: add damping to H, invert it, and compute a Cholesky decomposition. Split the columns into blocks of 128; quantize column by column within each block and compensate immediately; once the block is complete, update all later columns.",
+              "After a block is fully quantized, run the inputs through the already-quantized block and use the result as the next block’s input. That way later layers see realistic quantized activations. The authors say this step adds almost no cost but clearly improves results."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiments: fast, accurate, and fits on a single GPU",
+      "blocks": [
+        {
+          "p": "**Setup**: all models, including the 175B-parameter version, are quantized on a single 80GB A100. The calibration data is only 128 random 2048-token passages of web text from C4, unrelated to any evaluation task. The quantizer is asymmetric uniform quantization with one scale and zero-point per row—exactly the weight quantization used by LLM.int8()—and RTN uses the same setup.",
+          "plain": {
+            "title": "A few spoonfuls are enough",
+            "text": "A cook doesn’t have to drink the whole pot to know how salty it is. GPTQ uses just 128 short pieces of ordinary web text to “taste” what each layer’s input looks like—no labels and no retraining.",
+            "pic": "gq-calib"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How long does it take to quantize the whole model?",
+            "subtitle": "From paper Table 2; single A100",
+            "columns": [
+              "Model",
+              "Time",
+              "Model",
+              "Time"
+            ],
+            "rows": [
+              [
+                "OPT-13B",
+                "20.9 min",
+                "BLOOM-1.7B",
+                "2.9 min"
+              ],
+              [
+                "OPT-30B",
+                "44.9 min",
+                "BLOOM-3B",
+                "5.2 min"
+              ],
+              [
+                "OPT-66B",
+                "1.6 h",
+                "BLOOM-7.1B",
+                "10.0 min"
+              ],
+              [
+                "OPT-175B",
+                "4.2 h",
+                "BLOOM-176B",
+                "3.8 h"
+              ]
+            ],
+            "note": "For comparison, ZeroQuant’s layer-wise distillation takes about 3 hours just for a 1.3B model. On BERT-base and OPT-125M, GPTQ matches original OBQ accuracy—and is actually better at 3 bits—while taking under a minute; OBQ takes about an hour."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "OPT WikiText2 perplexity (selected)",
+            "subtitle": "From paper Table 3; lower is better",
+            "columns": [
+              "Method",
+              "1.3B",
+              "13B",
+              "66B",
+              "175B"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "14.63",
+                "10.13",
+                "9.34",
+                "8.34"
+              ],
+              [
+                "4-bit RTN",
+                "48.17",
+                "11.32",
+                "110",
+                "10.54"
+              ],
+              [
+                "4-bit GPTQ",
+                "15.47",
+                "10.31",
+                "9.55",
+                "8.37"
+              ],
+              [
+                "3-bit RTN",
+                "1.3e4",
+                "3.4e3",
+                "6.1e3",
+                "7.3e3"
+              ],
+              [
+                "3-bit GPTQ",
+                "20.97",
+                "11.61",
+                "14.16",
+                "8.68"
+              ]
+            ],
+            "highlight": {
+              "row": 4
+            },
+            "note": "Larger models quantize better: 175B at 3 bits is only 0.34 above FP16. The exception is OPT-66B; the authors found many “dead neurons” in its early layers, which may make it harder to compress. The BLOOM family shows the same pattern, with slightly smaller gaps."
+          }
+        },
+        {
+          "p": "Zero-shot tasks (LAMBADA, ARC, PIQA, StoryCloze) tell the same story: at 4 bits even RTN is still acceptable, at 3 bits RTN collapses, and GPTQ maintains good accuracy."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Worked example: how many 80GB A100s does OPT-175B need?",
+            "subtitle": "FP16 and 3-bit numbers come from the paper; 8-bit and 4-bit are estimated by this site at 1 byte and 0.5 bytes per parameter.",
+            "columns": [
+              "Format",
+              "Weight footprint",
+              "A100s needed"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "326 GiB",
+                "5 GPUs"
+              ],
+              [
+                "8-bit (LLM.int8())",
+                "~163 GiB",
+                "3 GPUs"
+              ],
+              [
+                "4-bit",
+                "~81.5 GiB, weights only",
+                "Doesn’t fit on one GPU"
+              ],
+              [
+                "3-bit GPTQ",
+                "~63 GB plus ~9 GB key-value cache",
+                "1 GPU"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "The 3-bit version keeps the embedding and output layers in FP16, totaling about 63 GB. Generating 2048 tokens adds roughly 9 GB of key-value cache across all layers (96 layers × 12,288 dimensions × 2048 tokens × key and value × 2 bytes ≈ 9 GiB). The combined total stays below 80 GB."
+          },
+          "plain": {
+            "title": "One GPU for a 100-billion-parameter model",
+            "text": "A 16-bit OPT-175B needs five 80GB A100s; 8-bit needs three. Compressed to 3 bits, it fits on a single GPU along with the key/value cache needed during generation.",
+            "pic": "gq-fit"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Average per-token generation latency",
+            "subtitle": "From paper Table 6; OPT-175B, batch size 1, 128 tokens generated",
+            "columns": [
+              "GPU",
+              "FP16",
+              "3-bit GPTQ",
+              "Speedup",
+              "GPU count"
+            ],
+            "rows": [
+              [
+                "A6000 48GB",
+                "589 ms",
+                "130 ms",
+                "4.53×",
+                "8 → 2"
+              ],
+              [
+                "A100 80GB",
+                "230 ms",
+                "71 ms",
+                "3.24×",
+                "5 → 1"
+              ]
+            ],
+            "note": "The speedup comes from the authors’ custom kernels: the matrix is still stored at 3 bits, and each weight is converted back to FP16 only when multiplied by a vector. Token-by-token generation is dominated by matrix-vector products, where the bottleneck is reading memory, not computing. Reading less data makes it faster. The A6000 benefits more because its memory bandwidth is lower."
+          },
+          "plain": {
+            "title": "Less cargo, faster truck",
+            "text": "In token-by-token generation, the GPU spends most of its time waiting for weights to arrive from memory, not doing math. Shrink the weights to roughly one-fifth of their original size, and each trip carries less cargo, so everything speeds up.",
+            "pic": "gq-speed"
+          }
+        },
+        {
+          "p": "**Group quantization**: GPTQ can be paired with any quantization grid. Split each row into groups of 128 (or 1024) consecutive weights, with a separate scale and zero-point per group, and each weight costs less than 0.2 extra bits while lowering 3-bit perplexity further for large models. With smaller groups, the method can even reach an average of about 2 bits: with groups of 32, OPT-175B reaches perplexity 8.94, only 0.6 above FP16. With groups of 8, it can even use just −1, 0, and +1, yielding perplexity 9.20.",
+          "plain": {
+            "title": "Each segment gets its own small ruler",
+            "text": "When a whole row shares one ruler, a few large weights make the ticks coarser for everyone else. Give every 128 weights its own small ruler, and the ticks become much finer. The only cost is storing a few more ruler readings.",
+            "pic": "gq-group"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Average bits per weight after grouping",
+            "subtitle": "Perplexity from paper Tables 5 and 7 (OPT-175B, WikiText2); average bits computed by this site using one FP16 scale and one zero-point at the same width as the weights per group.",
+            "columns": [
+              "Configuration",
+              "Avg. bits",
+              "Perplexity"
+            ],
+            "rows": [
+              [
+                "FP16",
+                "16",
+                "8.34"
+              ],
+              [
+                "3-bit, one group per row",
+                "~3",
+                "8.68"
+              ],
+              [
+                "3-bit, groups of 1024",
+                "~3.02",
+                "8.45"
+              ],
+              [
+                "3-bit, groups of 128",
+                "~3.15",
+                "8.45"
+              ],
+              [
+                "2-bit, groups of 128",
+                "~2.14",
+                "9.58"
+              ],
+              [
+                "2-bit, groups of 32",
+                "~2.56",
+                "8.94"
+              ]
+            ],
+            "note": "The paper’s “≈0.02 and ≈0.15 extra bits” and “≈2.6 bits” match this arithmetic. By the same arithmetic, the “≈2.2 bits” figure is actually about 2.14 bits."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Saves data movement, not computation**: the speedup comes from reading less GPU memory. Mainstream GPUs at the time did not support mixed-precision multiplication such as FP16 × INT4, so the actual multiplication is still FP16.",
+            "**Only helps small-batch generation**: the custom kernels are effective only at batch size 1, where matrix-vector products are memory-bandwidth-bound. For large batches, the authors suggest first decompressing the matrix and then multiplying (under 1.5 ms on an A100). In that regime, you save GPU count but not time.",
+            "**Does not quantize activations**: activations remain 16-bit; the authors say this can be combined with other methods.",
+            "**Evaluation is mainly perplexity**: In the ethics statement, the authors acknowledge that the effect of compression on secondary metrics such as bias needs dedicated study.",
+            "**C4 is not fully zero-shot**: The calibration data comes from the C4 training set, so the C4 perplexity in the appendix is not a strict zero-shot result; the authors note this themselves."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Became a default format in the open-source community**: Libraries such as AutoGPTQ and Hugging Face Transformers quickly added support, and many open-source models are distributed as “GPTQ 4-bit” versions; inference kernels such as ExLlama are optimized specifically for it.",
+            "**Follow-ups from the same group**: SparseGPT (2023) applies the same “column-by-column processing, second-order compensation” idea to one-shot pruning and can remove half the weights of GPT-class models; Marlin (2024) is an efficient kernel for multiplying 4-bit weights by FP16 activations, bringing speedups to large-batch inference as well.",
+            "**AWQ (2023)**: notices that a few “important” weight channels correspond to inputs with large activation magnitudes, scales by activation magnitude before quantizing, requires no second-order compensation, and is faster; together with GPTQ, it is one of the most common 4-bit weight quantization methods.",
+            "**QLoRA (2023)**: Dettmers et al. store a frozen base model in 4-bit NF4 format and train LoRA adapters on top of it (see our LoRA close read), making it possible to fine-tune models with tens of billions of parameters on a single GPU."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth a second look",
+      "blocks": [
+        {
+          "list": [
+            "**“Lower” should be “higher”**: Section 5 says 4-bit GPTQ perplexity is “at most 0.25 lower” than full precision. According to Table 5, all 4-bit results are slightly higher than FP16, by at most 0.25 (OPT-175B on PTB: 12.26 vs. 12.01), so the direction is reversed.",
+            "**“3-bit loses only 0.3–0.6” has exceptions**: In Table 5, OPT-175B is 0.67 higher on PTB, and BLOOM-176B is 0.98 higher on PTB. The paper qualifies the claim with “most tasks,” but the PTB results for both models fall outside that range.",
+            "**The average gain from grouping is underestimated**: The main text says groups of 1024 lower perplexity by about 0.2 on average. Across the six data points in Table 5, the three OPT entries average about 0.21, but BLOOM improves by 0.56 on PTB, so the six-entry average is about 0.3. The same paragraph says groups of 128 are only 0.1–0.3 away from full precision, but for OPT-175B on PTB the gap is actually 0.36.",
+            "**A suspicious zero-shot number**: In Appendix Table 17, 4-bit GPTQ on OPT-1.3B scores 59.97 on ARC-easy, about 9 points above its own FP16 baseline (50.93), above FP16 2.7B (54.34), and comparable to 6.7B. None of the neighboring model sizes show this pattern, so it is likely a transcription error.",
+            "**Anomalies in the BLOOM ARC-easy table**: In Appendix Table 18, 3-bit RTN scores 45.44 on the 560M model and 46.87 on the 1.1B model, both above their FP16 baselines (41.71 and 45.41), even though 3-bit RTN collapses almost everywhere else. Separately, 4-bit GPTQ scores exactly 44.49 on both the 1.1B and 1.7B models.",
+            "**One baseline, two numbers**: The FP16 perplexity of OPT-125M is 27.65 in Table 3 but 27.66 in Appendix Table 8.",
+            "**The “≈2.2 bits” rounding**: With groups of 128, one FP16 scale plus a 2-bit zero-point gives an average of 2 + 18 ÷ 128 ≈ 2.14 bits, closer to 2.1; in the same paragraph, “≈2.6 bits” for groups of 32 (2.56) is correct."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and confirmed",
+            "list": [
+              "FP16 weights of OPT-175B: 175 billion × 2 bytes ÷ 1024³ ≈ 325.96GB, matching the paper’s 326GB (counting in multiples of 1024); dividing by 80 gives just over four, so five A100s are required.",
+              "The Table 6 speedups: 589 ÷ 130 ≈ 4.53 and 230 ÷ 71 ≈ 3.24, matching the table.",
+              "RTN at 4 bits on 175B raises perplexity by 10.54 − 8.34 = 2.20, matching the paper’s “2.2,” and it is indeed worse than FP16 13B (10.13).",
+              "Perplexity increase for 2-bit groups: with groups of 128, OPT is 1.24 higher and BLOOM is 1.44 higher, both under 1.5; with groups of 32, the increases are 0.60 and 0.72, matching “0.6–0.7”; ternary quantization at 9.20 is 0.86 above 8.34, indeed under 1 point.",
+              "3-bit compresses weights by about 5.3× compared with 16-bit, consistent with “more than fivefold compression.”",
+              "The roughly 9GB key-value cache matches OPT-175B’s structure (96 layers, 12,288 dimensions)."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What is the biggest difference between GPTQ and round-to-nearest (RTN)?",
+            "options": [
+              "GPTQ uses more bits",
+              "Each time GPTQ quantizes a column, it compensates the rounding error onto the unquantized weights according to input correlations",
+              "GPTQ requires retraining the model",
+              "GPTQ quantizes activations too"
+            ],
+            "answer": 1,
+            "why": "The compensation is based on second-order information, H = 2XXᵀ."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does quantizing all rows in the same order speed things up so much?",
+            "options": [
+              "Because some columns are skipped",
+              "Because all rows share one H⁻¹, so it only needs to be updated d_col times",
+              "Because 8 bits are used",
+              "Because no calibration data is needed"
+            ],
+            "answer": 1,
+            "why": "The saving factor is min{d_row, d_col}; for large models that is in the tens of thousands."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What problem does “lazy batch updates” solve?",
+            "options": [
+              "Numerical instability",
+              "Too much computation",
+              "Memory-bandwidth bottleneck: each element requires too few operations to keep the GPU’s compute units busy",
+              "Not enough calibration data"
+            ],
+            "answer": 2,
+            "why": "Theoretical compute is unchanged, but real-world speed improves by about an order of magnitude."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why is 3-bit GPTQ OPT-175B faster during generation?",
+            "options": [
+              "Matrix multiplication uses 3-bit integer arithmetic",
+              "Token-by-token generation is memory-bandwidth-bound, and fewer bytes of weights need to be read",
+              "It uses fewer layers",
+              "It skips attention"
+            ],
+            "answer": 1,
+            "why": "The multiplication itself is still FP16; weights are temporarily converted back just before multiplying."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What is the goal of layer-wise reconstruction? Why does the Hessian depend only on the layer’s input?",
+            "Why do arbitrary order and greedy order perform similarly on large layers?",
+            "What problem does the Cholesky decomposition solve in GPTQ?",
+            "Why does group quantization improve accuracy, and what is the bit cost?",
+            "In what scenarios is GPTQ’s speedup effective, and when is it not?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2023-03-22",
+      "url": "https://arxiv.org/abs/2210.17323"
+    },
+    "note": "This article is based on arXiv v2 (the ICLR 2023 version). The two-weight error-compensation example, the compute-saving factor, the memory and GPU-count estimates, the average group bit widths, and the various differences were calculated by this site from the paper’s formulas and numbers. Follow-up work such as AutoGPTQ, ExLlama, SparseGPT, Marlin, AWQ, and QLoRA comes from other public sources and is not covered in the paper."
+  },
+  "claims": [
+    {
+      "text": "GPTQ is about 3.25× faster than FP16 on an A100.",
+      "value": "3.25",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "speedups over FP16, of around 3.25x when using high-end GPUs (NVIDIA A100)",
+      "as_written": "3.25x"
+    },
+    {
+      "text": "GPTQ is about 4.5× faster on an A6000.",
+      "value": "4.5",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "and 4.5x when using more cost-effective ones (NVIDIA A6000). The implementation is available at https://github.com/IST-DASLab/gptq.",
+      "as_written": "4.5x"
+    },
+    {
+      "text": "GPT3-175B’s FP16 parameters occupy 326GB (counting in multiples of 1024).",
+      "value": "326",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "326GB (counting in multiples of 1024) of memory when stored in a compact float16 format. This",
+      "as_written": "326GB"
+    },
+    {
+      "text": "3-bit OPT-175B takes about 63GB.",
+      "value": "63GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "on the OPT-175B model: quantized to 3 bits, this model takes approximately 63GB of memory,",
+      "as_written": "63GB"
+    },
+    {
+      "text": "The key-value cache needs about another 9GB.",
+      "value": "9GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "tasks, consumes another ≈ 9GB for the maximum of 2048 tokens. Hence, we can actually fit",
+      "as_written": "9GB"
+    },
+    {
+      "text": "FP16 execution requires five 80GB GPUs.",
+      "value": "80GB",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "bits). For reference, standard FP16 execution requires 5x80GB GPUs, and the state-of-the-art 8bit",
+      "as_written": "5x80GB"
+    },
+    {
+      "text": "Calibration data consists of 128 random 2048-token passages.",
+      "value": "2048",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "GPU with 80GB of memory. Our entire GPTQ calibration data consists of 128 random 2048 token",
+      "as_written": "128 random 2048 token"
+    },
+    {
+      "text": "Damping is set to 1% of the average diagonal value.",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "For smaller models, applying dampening, that is adding a small constant λ (we always choose 1% of",
+      "as_written": "1% of"
+    },
+    {
+      "text": "The paper says 4-bit GPTQ perplexity is at most 0.25 lower than full precision.",
+      "value": "0.25",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "at 4 bits, GPTQ models reach only ≤ 0.25 lower perplexity than the full-precision versions, with a",
+      "as_written": "≤ 0.25 lower perplexity"
+    },
+    {
+      "text": "The paper says 3-bit only loses 0.3 to 0.6, with more than 5× compression.",
+      "value": "5×",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "good performance on most tasks, losing only 0.3 − 0.6 points for more than 5× compression. We",
+      "as_written": "more than 5× compression"
+    },
+    {
+      "text": "Grouping every 1024 weights adds about 0.02 bits and improves perplexity by about 0.2 on average.",
+      "value": "0.02",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "group-size 1024 (≈ 0.02 extra bits) improves perplexities by about 0.2 on average and group-size",
+      "as_written": "≈ 0.02 extra bits"
+    },
+    {
+      "text": "Grouping every 128 weights adds about 0.15 bits.",
+      "value": "0.15",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "128 (≈ 0.15 extra bits) by another 0.1, which is only 0.1 − 0.3 off from the uncompressed accuracy.",
+      "as_written": "≈ 0.15 extra bits"
+    },
+    {
+      "text": "RTN at 4 bits on 175B raises perplexity by 2.2.",
+      "value": "2.2",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "only 0.03 perplexity at 4-bit on the 175B model, while RTN drops 2.2 points, performing worse than",
+      "as_written": "2.2 points"
+    },
+    {
+      "text": "2-bit grouping every 128 weights raises perplexity by less than 1.5.",
+      "value": "1.5",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "less than 1.5 points, while dropping to 0.6 - 0.7 at ≈ 2.6 bit (group-size 32), which is only slightly",
+      "as_written": "less than 1.5 points"
+    },
+    {
+      "text": "Ternary quantization reaches 9.20 on OPT-175B.",
+      "value": "9.20",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "if we reduce group size to 8, we can apply ternary (-1, 0, +1) quantization, which achieves 9.20",
+      "as_written": "9.20"
+    },
+    {
+      "text": "GPTQ quantizes a 175B model in about four GPU hours.",
+      "value": "four",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "175 billion parameters in approximately four GPU hours, reducing the bitwidth",
+      "as_written": "approximately four GPU hours"
+    },
+    {
+      "text": "ResNet-50 (25M parameters) takes about 1 hour with OBQ.",
+      "value": "25M",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "can fully quantize the ResNet-50 model (25M parameters) in ≈ 1 hour on a single GPU, which is",
+      "as_written": "25M parameters"
+    },
+    {
+      "text": "Block size B is 128.",
+      "value": "128",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "together, thus achieving much better GPU utilization. Concretely, we apply the algorithm to B =",
+      "as_written": "B ="
+    },
+    {
+      "text": "For large batches, decompressing the matrix takes under 1.5 ms on an A100.",
+      "value": "1.5ms",
+      "source_url": "https://arxiv.org/abs/2210.17323",
+      "quote": "the matrix before performing the corresponding matrix-matrix calculations: this takes < 1.5ms on",
+      "as_written": "< 1.5ms"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "7e4687d88a84d0a3"
+}
