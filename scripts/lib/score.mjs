@@ -2,6 +2,12 @@
 import { grams, gramSimilarity, sha } from "./text.mjs";
 
 export const TIER_WEIGHT = { official: 3, primary: 2.5, eval: 1.5, discovery: 1, media: 0.8 };
+/* 高质量个人长文：机器人按 AGENTS.md 第 5 节判断后用 --essay 标记，层级仍是 discovery，打分时按一手研究的权重算 */
+export const ESSAY_WEIGHT = 2.5;
+export const isEssay = it => it?.essay === true && it?.tier === "discovery";
+export const tierWeight = it => (isEssay(it) ? ESSAY_WEIGHT : (TIER_WEIGHT[it?.tier] ?? 1));
+/* 主材料能不能写稿：官方或一手；或者标记为高质量个人长文的 discovery。其它线索（HN、播客、短帖、聚合站）不写 */
+export const draftableMain = c => ["official", "primary"].includes(c?.tier) || isEssay(c);
 const BOOST = /(launch|introduc|release|announc|open[- ]?sourc|now available|发布|推出|开源|上线|模型|model|agent)/i;
 const DAMP = /(hiring|webinar|customer story|case study|podcast recap|招聘|活动报名|客户案例)/i;
 
@@ -26,10 +32,10 @@ export function cluster(items, { threshold = 0.55, windowHours = 72 } = {}) {
 }
 
 export function scoreEvent(ev, now = Date.now()) {
-  const best = ev.items.reduce((a, b) => (TIER_WEIGHT[b.tier] ?? 1) * (b.weight ?? 1) > (TIER_WEIGHT[a.tier] ?? 1) * (a.weight ?? 1) ? b : a);
+  const best = ev.items.reduce((a, b) => tierWeight(b) * (b.weight ?? 1) > tierWeight(a) * (a.weight ?? 1) ? b : a);
   const sources = new Set(ev.items.map(x => x.source)).size;
   const ageH = (now - ev.t) / 3600e3;
-  let s = (TIER_WEIGHT[best.tier] ?? 1) * (best.weight ?? 1);
+  let s = tierWeight(best) * (best.weight ?? 1);
   s += 0.6 * Math.log2(1 + sources);
   s += ageH < 12 ? 1.5 : ageH < 24 ? 1 : ageH < 72 ? 0.5 : 0;
   if (BOOST.test(ev.title)) s += 0.8;
@@ -40,9 +46,9 @@ export function scoreEvent(ev, now = Date.now()) {
 /* 候选：每个事件选「信源层级最高」的那条当主材料 */
 export function toCandidates(items, now = Date.now()) {
   return cluster(items).map(ev => {
-    /* 层级高的优先；同层级时，直接抓到的一手页面优先于 X 帖子转述，再按先发布 */
+    /* 层级高的优先（个人长文按一手研究的权重算，同权重时让给官方和一手）；同层级时，直接抓到的一手页面优先于 X 帖子转述，再按先发布 */
     const main = [...ev.items].sort((a, b) =>
-      ((TIER_WEIGHT[b.tier] ?? 1) - (TIER_WEIGHT[a.tier] ?? 1)) || ((a.via ? 1 : 0) - (b.via ? 1 : 0)) ||
+      (tierWeight(b) - tierWeight(a)) || ((isEssay(a) ? 1 : 0) - (isEssay(b) ? 1 : 0)) || ((a.via ? 1 : 0) - (b.via ? 1 : 0)) ||
       (a.published || a.fetched_at).localeCompare(b.published || b.fetched_at))[0];
     return {
       id: sha(main.key, 10),
@@ -57,6 +63,7 @@ export function toCandidates(items, now = Date.now()) {
       ...(main.text ? { text: main.text } : {}),
       ...(main.via ? { via: main.via } : {}),
       ...(main.discovered_by ? { discovered_by: main.discovered_by } : {}),
+      ...(isEssay(main) ? { essay: true } : {}),
       related: ev.items.filter(x => x !== main).map(x => ({ title: x.title, url: x.url, publisher: x.publisher, tier: x.tier, ...(x.text ? { text: x.text } : {}) }))
     };
   }).sort((a, b) => b.score - a.score);

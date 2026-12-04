@@ -41,6 +41,7 @@ node scripts/bot.mjs status
 | 读仓库里的一切、读 data 分支 | 直接读 |
 | 往素材库加你在网页上发现的一手发布 | `node scripts/bot.mjs inbox-add …`，再 `bash scripts/ci/commit-data.sh "bot: 收件箱"` |
 | 把在 X 上读到的发布帖放进素材库，并存档帖子原文 | `node scripts/bot.mjs x-add --url <帖子链接> --file <帖子原文.txt>`，再推送 data |
+| 把达到第 5 节标准的个人长文放进素材库 | X 长文：`x-add … --essay`；作者博客：`inbox-add --essay --title … --url … --publisher <作者>`，再推送 data |
 | 标记某个候选不写 | `node scripts/bot.mjs skip <ID> --reason "…"`，再推送 data |
 | 让流水线写某个候选 | `gh workflow run draft.yml -f id=<候选ID>` |
 | 初审 `draft/*` PR：改那一篇文章的 JSON、评论、打标签 | 见 `bot/skills/pr-review.md` |
@@ -74,7 +75,7 @@ node scripts/bot.mjs status
 3. 有可以拆开讲的结构：数字、流程、对比、取舍，适合配解读图。
 4. 72 小时内发布；同一事件还没写过（先查 `content/articles/` 和打开的 `draft/*` PR）。
 
-高质量个人长文也可以写：有清楚论点，并有可迁移的方法、框架或具体实践，对读者有直接用处。主材料是作者原文，栏目一般为 `insight`。标题、导语和署名要写明这是作者的看法，不是厂商发布。拿不准是否达到质量标准时，按第 6 节开 Issue，不要猜测。这类稿初审通过后只打 `bot-reviewed`，不要默认加上 `auto-publish`；由 Jianmei 合并，或之后再请你补上该标签。
+高质量个人长文也可以写：有清楚论点，并有可迁移的方法、框架或具体实践，对读者有直接用处。主材料是作者原文，栏目一般为 `insight`。放进素材库时**必须加 `--essay`**（`x-add --essay` 或 `inbox-add --essay`），层级会自动定为 `discovery`；没加 `--essay` 的 discovery 条目，写稿流水线一律不写。写稿时按「个人长文」的写法写：标题、导语和署名写明这是作者的看法，文章页自动标「作者观点」。这类稿和其他稿件一样，校验通过就打 `auto-publish` 自动发布，不需要等人合并。拿不准是否达到质量标准时，按第 6 节开 Issue，不要猜测，也不要加 `--essay`。
 
 **不写**：招聘、活动、客户案例、融资传闻、纯观点（没有清楚论点、也没有可迁移的方法、框架或具体实践的评论、展望或立场文章）、营销软文、短帖清单、随口建议、小版本修复、同一事件的重复报道。用 `skip` 标记并写原因。客户案例即使带数字也不算实证研究。上面的高质量个人长文不是纯观点。
 
@@ -105,6 +106,8 @@ node scripts/bot.mjs source-test --url <地址> --type page --pattern '^/blog/[a
 node scripts/bot.mjs inbox-add --title … --url … --tier official --publisher …
 node scripts/bot.mjs skip <候选ID> --reason …
 node scripts/bot.mjs x-add --url https://x.com/<账号>/status/<ID> --file /tmp/post.txt
+node scripts/bot.mjs x-add --url https://x.com/<账号>/status/<ID> --file /tmp/post.txt --essay   # 个人长文
+node scripts/bot.mjs inbox-add --essay --title … --url <作者博客原文> --publisher <作者>         # 个人长文
 node scripts/bot.mjs weekly > /tmp/weekly.md
 node scripts/validate.mjs content/articles/<slug>.json   # 在 draft 分支上校验一篇
 bash scripts/ci/commit-data.sh "bot: …"              # 推送 data/ 的改动

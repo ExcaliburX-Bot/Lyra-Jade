@@ -81,9 +81,9 @@ fs.cpSync(path.join(SITE, "assets"), path.join(DIST, "assets"), { recursive: tru
 
 /* 一种语言一套页面。dir：放在哪个子目录；base：页面到网站根（资源、API）的相对路径由深度决定 */
 const LANGS = {
-  zh: { lang: "zh", html: "zh-CN", dir: "", list: articles, cat: CAT_NAME, siteDesc: "每天从一手来源挑出值得讲的 AI 发布，用文字和动态图讲透。",
+  zh: { lang: "zh", html: "zh-CN", dir: "", list: articles, cat: CAT_NAME, siteDesc: "每天从一手来源和高质量个人长文里挑出值得讲的 AI 内容，用文字和动态图讲透。",
     titleTail: SITE_NAME, home: "AI 解读", altLabel: "EN", altTitle: "English edition", altLang: "en" },
-  en: { lang: "en", html: "en", dir: "en/", list: articlesEn, cat: CAT_NAME_EN, siteDesc: "The AI releases worth understanding, explained from primary sources, every day.",
+  en: { lang: "en", html: "en", dir: "en/", list: articlesEn, cat: CAT_NAME_EN, siteDesc: "The AI releases and essays worth understanding, explained from the original sources, every day.",
     titleTail: "Lyra-Jade", home: "AI Explained", altLabel: "中文", altTitle: "中文版", altLang: "zh-CN" }
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
@@ -183,7 +183,7 @@ function buildLang(L) {
   /* 专题页：t/<专题>.html，和首页同一个列表模板，只显示这个专题的文章 */
   for (const tp of topics) {
     render(L, { page: `t/${tp.k}.html`, depth: 1, title: en ? `${tp.name} · AI Explained · ${L.titleTail}` : `${tp.name} 专题 · ${SITE_NAME}`,
-      desc: en ? `Every Lyra-Jade explainer about ${tp.name} (${tp.sub}), from primary sources.` : `玲珑玉关于 ${tp.name}（${tp.sub}）的全部解读，只用一手来源。`, main: listingTpl, data: { ...data, topic: tp.k } });
+      desc: en ? `Every Lyra-Jade explainer about ${tp.name} (${tp.sub}), from the original sources.` : `玲珑玉关于 ${tp.name}（${tp.sub}）的全部解读，以一手来源为依据。`, main: listingTpl, data: { ...data, topic: tp.k } });
   }
 
   /* 论文精读的路线导航：这篇论文在哪几条路线里，前后各是哪篇（已精读链到文章，没精读链到书单） */
@@ -208,16 +208,16 @@ function buildLang(L) {
     const rel = list.filter(x => x.slug !== a.slug && x.category === a.category).slice(0, 4);
     const T = en ? {
       back: "Back to AI Explained", verified: "Checked by an editor", ai: "AI-assisted", pub: `Published ${enDate(a._day)}`, src: a.paper ? `Paper: ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `Source dated ${enDate(a.date)}` : "",
-      min: `${minOf(a)} min read`, from: `Source: ${a.publisher}`, more: "Keep reading",
-      disclose: `This explainer was written with AI assistance from the primary sources listed above, then translated and adapted into English by AI. Key figures were checked against the original${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a>${CONTACT ? ` · Spotted an error? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      min: `${minOf(a)} min read`, from: `Source: ${a.publisher}`, more: "Keep reading", essay: "Author's view",
+      disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. Key figures were checked against the original${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a>${CONTACT ? ` · Spotted an error? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     } : {
       back: "返回 AI 解读", verified: "人工已核对", ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
-      min: `约 ${minOf(a)} 分钟`, from: `来源 ${a.publisher}`, more: "继续读",
-      disclose: `本文由 AI 辅助撰写，依据上方列出的一手来源，关键数字已与原文核对${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a>${CONTACT ? ` · 发现错误请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      min: `约 ${minOf(a)} 分钟`, from: `来源 ${a.publisher}`, more: "继续读", essay: "作者观点",
+      disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，关键数字已与原文核对${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a>${CONTACT ? ` · 发现错误请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     };
     const main = `<article class="reader" id="reader">
     ${a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
-    <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${(a.category === "paper" ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}</div>
+    <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(a.category === "paper" ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}</div>
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
     ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
@@ -247,15 +247,17 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
   const about = en ? `<article class="reader about" id="reader">
   <a href="index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>Back to AI Explained</a>
   <h1>About Lyra-Jade</h1>
-  <p class="lede">Every day, Lyra-Jade picks the AI releases worth understanding from vendor blogs, papers and official accounts, and takes them apart in words and interactive figures: what happened, why it matters and who it's for.</p>
-  <h2>Primary sources only</h2>
-  <p class="body">Every explainer is built on an official announcement, paper, model card or code repository, linked at the end of the article. We don't rewrite secondhand coverage, chase funding rumors or tell you something is "game-changing".</p>
+  <p class="lede">Every day, Lyra-Jade picks the AI releases worth understanding from vendor blogs, papers and official accounts, along with a few personal essays worth reading, and takes them apart in words and interactive figures: what happened, why it matters and who it's for.</p>
+  <h2>Built on original sources</h2>
+  <p class="body">Most explainers are built on an official announcement, paper, model card or code repository, linked at the end of the article. We don't rewrite secondhand coverage, chase funding rumors or tell you something is "game-changing".</p>
+  <p class="body" id="essay">We also explain a small number of high-quality personal essays: pieces with a clear argument and methods or practices you can reuse. These are marked "Author's view". They are based on the author's own article, linked at the end, and the views are the author's, not a company announcement.</p>
   <h2 id="ai">How we use AI</h2>
-  <p class="body">Our explainers are written with AI assistance, and every article says so. Each one is based on the primary sources listed at the end, and its key figures are checked against the original one by one; anything that doesn't match isn't published.</p>
+  <p class="body">Our explainers are written with AI assistance, and every article says so. Each one is based on the original sources listed at the end, and its key figures are checked against the original one by one; anything that doesn't match isn't published.</p>
   <p class="body">Lyra-Jade is edited in Chinese first. The English edition is translated and adapted from the Chinese by AI, with every number checked against the Chinese version before it goes live. Articles an editor has read through are marked "Checked by an editor". If an article and its source disagree, the source prevails.</p>
   <h2>Labels you'll see</h2>
   <ul class="body">
-    <li><b>AI summary</b>: the summary at the top of each article is generated by AI from the primary sources listed at the end; like the rest of the article, the source prevails.</li>
+    <li><b>AI summary</b>: the summary at the top of each article is generated by AI from the sources listed at the end; like the rest of the article, the source prevails.</li>
+    <li><b>Author's view</b>: the article explains a personal essay; the views are the author's, not a company announcement.</li>
     <li><b>AI-assisted</b>: key figures checked against the original.</li>
     <li><b>Checked by an editor</b>: an editor has read it against the original.</li>
     <li><b>Illustrative</b>: the example in the figure shows the structure; it isn't data from the source. Data figures name their source.</li>
@@ -266,15 +268,17 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
 </article>` : `<article class="reader about" id="reader">
   <a href="index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>返回 AI 解读</a>
   <h1>关于玲珑玉</h1>
-  <p class="lede">玲珑玉 Lyra-Jade 每天从厂商官方博客、论文和官方账号里挑出值得讲的 AI 发布，用文字和动态图把它拆开讲透：发生了什么、为什么重要、对谁有用。</p>
-  <h2>我们只写有一手来源的事</h2>
-  <p class="body">每篇解读的主材料都是官方公告、论文、模型卡或代码仓库，文末列出原文链接。我们不转述二手报道，不追融资传闻，也不替你下「颠覆」「最强」这类结论。</p>
+  <p class="lede">玲珑玉 Lyra-Jade 每天从厂商官方博客、论文和官方账号里挑出值得讲的 AI 发布，也挑少量值得一读的个人长文，用文字和动态图把它拆开讲透：发生了什么、为什么重要、对谁有用。</p>
+  <h2>我们只写有原文出处的事</h2>
+  <p class="body">大部分解读的主材料是官方公告、论文、模型卡或代码仓库，文末列出原文链接。我们不转述二手报道，不追融资传闻，也不替你下「颠覆」「最强」这类结论。</p>
+  <p class="body" id="essay">我们也解读少量高质量的个人长文：作者有清楚的论点，并给出可以借鉴的方法或实践。这类文章标有「作者观点」，以作者原文为依据，文末链接原文；文中的观点属于作者，不是厂商发布。</p>
   <h2 id="ai">内容怎么来</h2>
-  <p class="body">我们的解读由 AI 辅助撰写，并在每篇文章上明确标注。每篇都以文末列出的一手原文为依据，文中的关键数字会与原文逐条核对，对不上的不发布。</p>
+  <p class="body">我们的解读由 AI 辅助撰写，并在每篇文章上明确标注。每篇都以文末列出的原文为依据，文中的关键数字会与原文逐条核对，对不上的不发布。</p>
   <p class="body">经编辑逐篇读过的文章会标注「人工已核对」。如果文章和原文有出入，请以原文为准。英文版由 AI 从中文版翻译改写，数字逐条与中文版核对后才上线。</p>
   <h2>页面上的标记</h2>
   <ul class="body">
-    <li><b>AI 总结</b>：文章开头的这段总结由 AI 根据文末的一手原文生成，和正文一样以原文为准。</li>
+    <li><b>AI 总结</b>：文章开头的这段总结由 AI 根据文末列出的原文生成，和正文一样以原文为准。</li>
+    <li><b>作者观点</b>：这篇解读的是个人作者的文章，观点属于作者，不是厂商发布。</li>
     <li><b>AI 辅助撰写</b>：关键数字已与原文核对。</li>
     <li><b>人工已核对</b>：编辑对照原文通读过。</li>
     <li><b>示意图</b>：图里的例子用来说明结构，不是原文给出的数据；真实数据图会注明来源。</li>

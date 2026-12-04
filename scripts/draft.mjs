@@ -11,7 +11,7 @@ import { htmlToText, sha } from "./lib/text.mjs";
 import { writeArticle, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
-import { toCandidates } from "./lib/score.mjs";
+import { toCandidates, draftableMain } from "./lib/score.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -97,9 +97,10 @@ async function main() {
   for (const c of list) {
     if (!only && made.length + failed >= top) break;
     console.log(`\n▶ ${c.title}（${c.score} 分）`);
-    /* 主材料必须是一手来源。发现渠道（小互、KOL、媒体）只提供线索，没找到原文就不写 */
-    if (!["official", "primary"].includes(c.tier)) {
-      const msg = `主材料不是一手来源（${c.tier}：${c.url}），不写`;
+    /* 主材料通常必须是官方或一手；唯一例外是机器人标记的高质量个人长文（discovery ＋ essay），用作者原文写。
+       其它发现渠道（小互、HN、播客、短帖、媒体）只提供线索，没找到原文就不写 */
+    if (!draftableMain(c)) {
+      const msg = `主材料不是一手来源（${c.tier}：${c.url}），也不是标记过的个人长文，不写`;
       if (only) { console.log(`  ✗ ${msg}`); failed++; continue; }
       console.log(`  · 跳过：${msg}`);
       skipList.push({ id: c.id, reason: msg, title: c.title, at: new Date().toISOString() });
@@ -126,6 +127,7 @@ async function main() {
         c.discovered_by ? "选题：见主材料（标题请根据主材料自拟，不要参考任何二手标题）" : `选题：${c.title}`,
         `主材料：${c.url}（${c.publisher}，${c.published}）`,
         c.category_hint ? `栏目建议：${c.category_hint}` : "",
+        c.essay ? `体裁：个人长文（作者观点）。主材料是 ${c.publisher} 的个人文章，不是厂商发布。按系统提示里「个人长文」一节写。` : "",
         ...Object.entries(texts).map(([u, t]) => `\n<source url="${u}">\n${t}\n</source>`)
       ].filter(Boolean).join("\n");
 
@@ -139,7 +141,9 @@ async function main() {
       a.publisher ||= c.publisher;
       a.sources ||= {};
       a.sources.main ||= { title: c.title, publisher: c.publisher, date: (c.published || "").slice(0, 10), url: c.url };
-      a.pipeline = { origin: mock ? "mock" : "auto", candidate: c.id, tier: c.tier, via: c.via || null, provider: mock ? "mock" : PROVIDER, model: mock ? "mock" : DEFAULT_MODEL, generated_at: new Date().toISOString() };
+      a.pipeline = { origin: mock ? "mock" : "auto", candidate: c.id, tier: c.tier, ...(c.essay ? { essay: true } : {}), via: c.via || null, provider: mock ? "mock" : PROVIDER, model: mock ? "mock" : DEFAULT_MODEL, generated_at: new Date().toISOString() };
+      /* 个人长文：文章页标「作者观点」，文末说明观点属于原作者 */
+      if (c.essay) a.essay = true; else delete a.essay;
 
       /* 自动修正格式小问题：图里写成文字的数值转成数字 */
       const fixes = normalizeArticle(a);
