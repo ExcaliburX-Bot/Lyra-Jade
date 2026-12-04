@@ -19,9 +19,9 @@
    不确定发布时间就不填 `--published`。
 4. **逐个看待写候选**（status 里的前 12 个），按 AGENTS.md 第 5 节判断：
    - 先查重：`ls content/articles/`，以及打开的 `draft/*` PR 里有没有同一件事。
-   - 打开候选链接，确认是一手来源、内容属实、确有新东西。
+   - 打开候选链接，确认内容属实。主材料通常必须是官方或一手，且确有新东西。高质量个人长文可以用作者原文作主材料，层级必须是 `discovery`，须符合第 5 节质量标准；标题和导语要写明这是作者的看法。其它 discovery 线索（HN、播客、短帖、聚合站、小互转写）不得当主材料，须回到官方、一手或作者原文，找不到就跳过。拿不准质量时按第 6 节开 Issue，不要猜测。
    - 不该写的：`node scripts/bot.mjs skip <ID> --reason "<一句话原因>"`。
-   - 该写但分数靠后、可能轮不到的：`gh workflow run draft.yml -f id=<ID>`（每次最多 3 个）。
+   - 该写但分数靠后、可能轮不到的：`gh workflow run draft.yml -f id=<ID>`（每次最多 3 个）。写稿脚本目前仍会跳过主材料不是 official 或 primary 的候选；在脚本按本规则对齐之前，不要把合格的 discovery 个人长文交给 `draft.yml`，也不要因此把它们标成 skip。需要写时按第 6 节开 Issue。
 5. 推送 data：`bash scripts/ci/commit-data.sh "bot: 每日选题"`。
 
 ## 输出
