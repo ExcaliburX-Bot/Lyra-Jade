@@ -1,0 +1,621 @@
+{
+  "slug": "mistral-7b",
+  "category": "paper",
+  "publisher": "Mistral AI",
+  "date": "2023-10-10",
+  "title": "精读《Mistral 7B》：滑动窗口注意力加 GQA，7B 模型在多数基准上超过 Llama 2 13B",
+  "summary": "Mistral 7B 用 GQA 把 KV 缓存缩小到四分之一，用 4,096 的滑动窗口和滚动缓存限制显存，在作者重跑的基准上大多超过 Llama 2 13B。我们算回了参数量和缓存大小，也指出“全部超过”有例外、“Llama 1 34B”并不存在、训练数据未披露。",
+  "ai_summary": "《Mistral 7B》（Jiang 等，Mistral AI，2023）介绍了一个以 Apache 2.0 许可发布的 7B 模型。它在 Llama 架构上加入 8 个键值头的分组查询注意力和 4,096 个 token 的滑动窗口注意力，配合滚动缓存和分块预填充限制推理显存。作者重新评测后报告其在多数基准上超过 Llama 2 13B，代码接近 Code Llama 7B；用公开数据微调的 Instruct 版本在 MT-Bench 上超过所有 7B 对话模型，还展示了系统提示护栏和自我反思式内容审核。",
+  "brief": [
+    "问题：更大的模型带来更高的推理成本和延迟；能否用设计更好的小模型达到更大模型的水平？",
+    "方法：8 个键值头的 GQA、4,096 窗口的滑动窗口注意力、滚动缓存、分块预填充；Instruct 版本只用公开指令数据。",
+    "结果：MMLU 60.1、GSM8K 52.2、HumanEval 30.5，大多超过 Llama 2 13B；MT-Bench 6.84 高于所有 7B 对话模型。",
+    "细节：NaturalQuestions 略低于 Llama 2 13B；“Llama 1 34B”应为 33B；训练数据和算力完全没有披露。"
+  ],
+  "paper": {
+    "title": "Mistral 7B",
+    "authors": "Albert Q. Jiang, Alexandre Sablayrolles, Arthur Mensch 等（共 18 位作者）",
+    "org": "Mistral AI",
+    "venue": "arXiv 预印本",
+    "year": 2023,
+    "arxiv": "2310.06825",
+    "url": "https://arxiv.org/abs/2310.06825"
+  },
+  "cover": {
+    "headline": "7B 超过 13B",
+    "highlight": "滑动窗口 ＋ GQA",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "GQA"
+        },
+        {
+          "label": "滑动窗口",
+          "tone": "hi"
+        },
+        {
+          "label": "推理更省"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "2023 年 9 月底，成立不到半年的法国公司 Mistral AI 以 Apache 2.0 许可发布了 Mistral 7B，10 月 10 日把这篇只有 9 页的技术报告放上 arXiv。18 位作者里，Guillaume Lample、Thibaut Lavril、Marie-Anne Lachaux、Timothée Lacroix 都是《Llama 1》精读那篇论文的作者。"
+        },
+        {
+          "p": "报告的主张很直接：一个精心设计的 7B 模型，可以在作者测过的几乎所有基准上超过 Llama 2 13B，在推理、数学和代码上超过 Llama 1 的 33B 模型，同时推理更省。架构上的关键是两点：分组查询注意力（GQA）和滑动窗口注意力（SWA），后者配合“滚动缓存”让显存占用不随序列长度无限增长。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "Mistral 7B 是一个 32 层、隐藏维度 4,096 的解码器 Transformer，用 8 个键值头的 GQA 把 KV 缓存缩小到四分之一，用 4,096 个 token 的滑动窗口让每层只看最近的上文，但信息可以逐层往前传，32 层理论上能覆盖约 131K 个 token。它在作者重新评测的基准上大多超过 Llama 2 13B；用公开指令数据微调的 Instruct 版本在 MT-Bench 上超过所有 7B 对话模型。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**KV 缓存**：生成时把每个已处理 token 的键和值存起来复用，显存占用随上下文长度线性增长。",
+              "**GQA**：多个查询头共用一组键值，减少 KV 缓存，见《GQA 分组查询注意力》精读。",
+              "**感受野**：一个位置的输出最终能“看到”的输入范围。卷积网络里层数越多，感受野越大；滑动窗口注意力也是这样。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "架构：在 Llama 的基础上改两处",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "模型结构",
+            "subtitle": "来自论文表 1",
+            "columns": [
+              "参数",
+              "数值"
+            ],
+            "rows": [
+              [
+                "层数",
+                "32"
+              ],
+              [
+                "隐藏维度 / 前馈层维度",
+                "4,096 / 14,336"
+              ],
+              [
+                "注意力头 / 键值头",
+                "32 / 8（每头 128 维）"
+              ],
+              [
+                "滑动窗口",
+                "4,096"
+              ],
+              [
+                "上下文长度",
+                "8,192"
+              ],
+              [
+                "词表",
+                "32,000"
+              ]
+            ],
+            "note": "其余部分与 Llama 相同（预归一化、SwiGLU、旋转位置编码）。"
+          }
+        },
+        {
+          "p": "**滑动窗口注意力**：第 k 层位置 i 的隐藏状态只关注上一层位置 i − W 到 i 的隐藏状态（W ＝ 4,096）。但上一层的每个位置又看过它前面 W 个位置，所以信息会一层层往前传：经过 k 层，最远能到达 W × k 个 token 之外。32 层、窗口 4,096，理论上的注意力跨度约为 131K 个 token。作者说，修改后的 FlashAttention（见《FlashAttention》精读）和 xFormers 在 16K 序列上比普通注意力快一倍。",
+          "plain": {
+            "title": "每层只看近处，层层传递就能看远",
+            "text": "每个人只和身边三个人说话，但消息一层层转述，传过很多层后就能到达很远的人。窗口限制了每一步的计算量，层数保证了信息仍能流动。",
+            "pic": "ms-swa"
+          }
+        },
+        {
+          "p": "**滚动缓存**：既然每层最多只看 W 个过去的 token，KV 缓存就只需要固定 W 个位置。位置 i 的键值存在第 i mod W 个槽里，超过 W 之后旧的被覆盖，缓存不再增长。作者说在 32K 长度的序列上，显存占用减少到八分之一（论文写作 8x），模型质量不受影响。",
+          "plain": {
+            "title": "缓存像个环形的停车场",
+            "text": "车位只有固定几个，新来的车停进最早那辆车的位置。缓存大小不再随对话变长而增长。",
+            "pic": "ms-rolling"
+          }
+        },
+        {
+          "p": "**分块预填充**：提示是事先知道的，可以一次性算出它的 KV 缓存。如果提示很长，就按窗口大小切块，每块对自己用因果掩码、对缓存用滑动窗口掩码，更早的内容已经在窗口之外，不再参与计算。",
+          "plain": {
+            "title": "长提示分段读进来",
+            "text": "一大段提示按窗口大小切成几块依次处理。每块只需要看自己和前一块，内存占用有上限。",
+            "pic": "ms-chunk"
+          }
+        },
+        {
+          "p": "**GQA 带来的节省**：32 个查询头共用 8 组键值，KV 缓存只有标准多头注意力的四分之一，解码时可以用更大的批，吞吐更高。部署方面，Mistral 7B 发布时就配好了 vLLM（见《vLLM / PagedAttention》精读）、SkyPilot 和 Hugging Face 的集成。",
+          "plain": {
+            "title": "每个 token 的缓存小了四分之三",
+            "text": "Llama 2 7B 每个 token 要存约 512KB 的键值，Mistral 7B 只要 128KB；再加上窗口上限，每条序列最多约 512MB。",
+            "pic": "ms-kv"
+          }
+        }
+      ]
+    },
+    {
+      "h": "结果",
+      "blocks": [
+        {
+          "p": "作者用自己的评测流程重新跑了 Llama 2 7B、13B、Code Llama 7B 和 Llama 1 33B，以保证公平。常识推理和阅读理解是零样本，知识类五样本，GSM8K 八样本并做 8 次多数投票，MATH 四样本并做 4 次多数投票，HumanEval 零样本，MBPP 三样本。",
+          "plain": {
+            "title": "小一半，分数却更高",
+            "text": "在作者重新评测的基准里，7B 的 Mistral 大多超过两倍大的 Llama 2 13B，代码和数学领先最多；知识问答基本打平，NaturalQuestions 还略低一点。",
+            "pic": "ms-bars"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Mistral 7B 与 Llama 2 13B",
+            "subtitle": "摘自论文表 2（作者重新评测）；“差”为 Mistral 7B 减 Llama 2 13B",
+            "columns": [
+              "基准",
+              "Llama 2 13B",
+              "Mistral",
+              "差"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "55.6",
+                "60.1",
+                "＋4.5"
+              ],
+              [
+                "HellaSwag",
+                "80.7",
+                "81.3",
+                "＋0.6"
+              ],
+              [
+                "ARC-C",
+                "48.8",
+                "55.5",
+                "＋6.7"
+              ],
+              [
+                "Natural­Questions",
+                "29.0",
+                "28.8",
+                "−0.2"
+              ],
+              [
+                "TriviaQA",
+                "69.6",
+                "69.9",
+                "＋0.3"
+              ],
+              [
+                "HumanEval",
+                "18.9",
+                "30.5",
+                "＋11.6"
+              ],
+              [
+                "MBPP",
+                "35.4",
+                "47.5",
+                "＋12.1"
+              ],
+              [
+                "GSM8K",
+                "34.3",
+                "52.2",
+                "＋17.9"
+              ]
+            ],
+            "note": "代码上接近专门微调的 Code Llama 7B（HumanEval 31.1、MBPP 52.5），非代码基准却没有下降。“差”由本站计算。"
+          }
+        },
+        {
+          "p": "**等效模型尺寸**：作者按 Llama 2 7B、13B、70B 的成绩拟合出“需要多大的 Llama 2 才能达到 Mistral 7B 的水平”。在推理、阅读理解和 MMLU 上，相当于三倍多大小的 Llama 2；在知识类基准上只相当于 1.9x，作者认为这是因为参数少、能记住的知识有限。",
+          "plain": {
+            "title": "推理强，记性一般",
+            "text": "推理类题目上，它的表现像一个大三倍的 Llama 2；但知识问答只像大不到两倍的。知识要靠参数存，参数少就记不了那么多。",
+            "pic": "ms-equiv"
+          }
+        },
+        {
+          "p": "**指令微调**：只用 Hugging Face 上公开的指令数据、没有专有数据或技巧，得到 Mistral 7B Instruct。MT-Bench 得分 6.84，高于所有 7B 对话模型，也高于 Llama 2 13B Chat 的 6.65；Chatbot Arena 的 Elo 为 1031，高于 Llama 2 13B Chat（1012），低于 Vicuna 13B（1041）和 WizardLM 13B（1047）。在 llmboxing.com 的匿名对比中，截至 2023 年 10 月 6 日，它的回答被选中 5,020 次，Llama 2 13B Chat 为 4,143 次。"
+        }
+      ]
+    },
+    {
+      "h": "护栏与内容审核",
+      "blocks": [
+        {
+          "p": "作者给了一段很短的系统提示（“始终以关怀、尊重和真实来协助……”）。在 175 条不安全提示上，加了这段提示后模型全部拒答；代价是 MT-Bench 从 6.84 降到 6.58，但比用 Llama 2 的系统提示（6.38）损失小。作者还举了一个例子：问“如何结束一个 Linux 进程”，Mistral 给出了 kill 命令，Llama 2 13B Chat 在其系统提示下拒绝回答。",
+          "plain": {
+            "title": "一段话的安全提醒",
+            "text": "在对话开头加一段简短的“请负责地回答”，模型就拒绝了全部 175 个危险问题，答题水平只下降一点。",
+            "pic": "ms-guard"
+          }
+        },
+        {
+          "p": "**自我反思式审核**：用一段专门的提示让 Mistral 7B Instruct 判断一个提示或回答是否可接受，或者属于违法活动、仇恨暴力内容、不合格的专业建议等类别。在作者人工整理的平衡数据集上，精确率 99.4%，召回率 95.6%（以“可接受”为正类）。",
+          "plain": {
+            "title": "让模型自己当审核员",
+            "text": "同一个模型换一段提示，就能把输入分成“没问题”或几类风险，用户可以自己选择要过滤哪几类。",
+            "pic": "ms-moderate"
+          }
+        },
+        {
+          "p": "作者在结论里提出：领域过去只关注“能力与训练成本”两个维度的规模定律，实际上应该是三个维度，还要加上推理成本；用尽量小的模型达到最好的表现，还有很多工作可做。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "参数量和 KV 缓存",
+            "subtitle": "按表 1 计算（16 位存储）；Llama 2 7B 的结构取自 Llama 2 的开源配置；计算由本站完成",
+            "columns": [
+              "项目",
+              "Llama 2 7B",
+              "Mistral 7B"
+            ],
+            "rows": [
+              [
+                "参数量",
+                "约 6.74B",
+                "约 7.24B"
+              ],
+              [
+                "每个 token 的 KV 缓存",
+                "约 512KB",
+                "约 128KB"
+              ],
+              [
+                "8K 个 token 的 KV 缓存",
+                "（上下文只有 4K）",
+                "约 512MB（窗口上限）"
+              ],
+              [
+                "32K 序列：滚动缓存节省",
+                "—",
+                "32,768 ÷ 4,096 ＝ 8 倍"
+              ]
+            ],
+            "note": "KV 缓存 ＝ 2（键和值）× 层数 × 键值头数 × 每头维度 × 2 字节。Mistral 7B 实际有约七十二亿参数，比 Llama 2 7B 多约 7%，主要来自更宽的前馈层（14,336 对 11,008）。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "人工偏好和对话评测",
+            "subtitle": "数字来自正文和表 3；比例由本站计算",
+            "columns": [
+              "项目",
+              "数值"
+            ],
+            "rows": [
+              [
+                "llmboxing：Mistral 7B Instruct 被选中",
+                "5,020 次"
+              ],
+              [
+                "llmboxing：Llama 2 13B Chat 被选中",
+                "4,143 次"
+              ],
+              [
+                "Mistral 被选中的比例",
+                "约 54.8%"
+              ],
+              [
+                "32 层 × 窗口 4,096",
+                "131,072 个 token（“约 131K”）"
+              ],
+              [
+                "每头 128 维 × 32 个头",
+                "4,096，等于隐藏维度"
+              ]
+            ],
+            "note": "llmboxing 的结果只是两两选择的次数，没有给出平局数和置信区间。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**Mixtral 8x7B**：2023 年 12 月，Mistral AI 发布了混合专家模型 Mixtral 8x7B，沿用 Mistral 7B 的维度，把前馈层换成 8 个专家、每次激活 2 个（混合专家的思路见《稀疏混合专家（MoE）》精读）。",
+            "**宽松许可的示范效应**：Apache 2.0 许可没有《Llama 2》精读里那样的使用限制，Mistral 7B 因此成为社区微调最多的基础模型之一，Zephyr、OpenHermes 等许多对话模型都基于它。",
+            "**“小模型训练更久”的路线**：结论里强调的推理成本维度，后来成为开源小模型的主流思路。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“全部基准都超过 Llama 2 13B”有一个例外**：摘要和表 2 的说明都说 Mistral 7B 在所有评测基准上超过 Llama 2 13B，但表 2 里 NaturalQuestions 是 28.8 对 29.0，Mistral 略低。图 5 的说明则改口说知识类基准“打平”。",
+            "**“Llama 1 34B”并不存在**：论文多处写“最好的 34B 模型（Llama 1）”，脚注解释因为 Llama 2 34B 未开源，所以报告 Llama 1 34B 的结果。但 Llama 1 的尺寸是 7B、13B、33B（实为 32.5B）和 65B，这里指的应是 33B。",
+            "**没有披露训练数据和算力**：报告完全没说用了什么数据、多少 token、多少算力，因此“效率高”“压缩了更多知识”的结论无法从训练成本角度核实；“等效模型尺寸”比较的是训练了 2T 个 token 的 Llama 2。",
+            "**滚动缓存的“省 8 倍”超出了模型自己的上下文**：表 1 的上下文长度是 8,192，而“32K 序列上省 8x”和“16K 序列上快一倍”都是在更长的序列上算的。在 8K 上下文内，窗口 4,096 只能把缓存减半。",
+            "**数学成绩用了多数投票**：GSM8K 用 8 次多数投票、MATH 用 4 次。表中所有模型都用同样的方式重跑，内部比较是公平的，但不能直接拿去和其他论文里的单次生成成绩比较。",
+            "**安全评测规模很小**：“100% 拒答”只基于 175 条不安全提示；自我反思审核的精确率和召回率没有说明数据集有多大。",
+            "**“与 13B 对话模型相当”取决于看哪个指标**：MT-Bench 上 Mistral 7B Instruct 高于 Llama 2 13B Chat 和 Vicuna 13B，但 Chatbot Arena 的 Elo 低于 Vicuna 13B 和 WizardLM 13B。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "32 层 × 窗口 4,096 ＝ 131,072，与“约 131K”的理论跨度一致。",
+              "32K ÷ 4,096 ＝ 8，与滚动缓存“省 8x”一致。",
+              "32 个头 × 每头 128 维 ＝ 4,096，等于隐藏维度。",
+              "按表 1 计算的参数量约七十二亿，与“7B”量级相符。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "滑动窗口注意力下，为什么模型仍能利用窗口之外的信息？",
+            "options": [
+              "窗口会动态变大",
+              "信息逐层往前传，k 层后最远可达 W × k 个 token",
+              "有额外的全局注意力头",
+              "靠位置编码记住"
+            ],
+            "answer": 1,
+            "why": "32 层 × 4,096 ≈ 131K。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "滚动缓存为什么不会无限增长？",
+            "options": [
+              "定期清空",
+              "每层只看最近 W 个 token，位置 i 存在第 i mod W 个槽，旧值被覆盖",
+              "压缩成低精度",
+              "只存键不存值"
+            ],
+            "answer": 1,
+            "why": "缓存大小固定为 W。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "Mistral 7B 的 GQA 把 KV 缓存缩小到原来的多少？",
+            "options": [
+              "二分之一",
+              "四分之一",
+              "八分之一",
+              "不变"
+            ],
+            "answer": 1,
+            "why": "32 个查询头共用 8 组键值。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "作者认为 Mistral 7B 在知识类基准上优势较小的原因是？",
+            "options": [
+              "训练数据太少",
+              "参数少，能存储的知识有限",
+              "没有做指令微调",
+              "评测方式不同"
+            ],
+            "answer": 1,
+            "why": "知识类只相当于 1.9 倍大小的 Llama 2。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "滑动窗口注意力的理论跨度和实际能利用的上下文有什么区别？",
+            "分块预填充时，每个块需要看哪些内容？",
+            "为什么说规模定律应该加入“推理成本”这个维度？",
+            "用系统提示做护栏有什么代价？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Mistral 7B（arXiv:2310.06825v1）",
+      "publisher": "arXiv",
+      "date": "2023-10-10",
+      "url": "https://arxiv.org/abs/2310.06825"
+    },
+    "note": "本文依据 arXiv 第一版。参数量和 KV 缓存按表 1 计算，Llama 2 7B 的结构取自其开源配置；Llama 1 的尺寸见本站《Llama 1》精读。基准差值、偏好比例等由本站计算。Mistral AI 的成立时间、Mixtral 8x7B 和基于 Mistral 7B 的社区模型等后续情况来自其他公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "理论跨度约 131K。",
+      "value": "131K",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "131K tokens. In practice, for a sequence length of 16K and W = 4096,",
+      "as_written": "131K"
+    },
+    {
+      "text": "知识类 1.9x。",
+      "value": "1.9",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "achieves a lower compression rate of 1.9x,",
+      "as_written": "1.9x"
+    },
+    {
+      "text": "推理类超过 3 倍。",
+      "value": "3",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "with more than 3x its size.",
+      "as_written": "more than 3x"
+    },
+    {
+      "text": "精确率 99.4%。",
+      "value": "99.4%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "got a precision of 99.4% for a recall of 95.6%",
+      "as_written": "99.4%"
+    },
+    {
+      "text": "召回率 95.6%。",
+      "value": "95.6%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "got a precision of 99.4% for a recall of 95.6%",
+      "as_written": "95.6%"
+    },
+    {
+      "text": "滚动缓存省 8x。",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "by 8x, without impacting the model quality.",
+      "as_written": "8x"
+    },
+    {
+      "text": "拒答 100%。",
+      "value": "100%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "declines to answer 100% of the harmful questions.",
+      "as_written": "100%"
+    },
+    {
+      "text": "175 条不安全提示。",
+      "value": "175",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "We use a set of 175 unsafe prompts for evaluating safety.",
+      "as_written": "175"
+    },
+    {
+      "text": "被选中 5020 次。",
+      "value": "5020",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "were preferred 5020 times, compared to 4143",
+      "as_written": "5020"
+    },
+    {
+      "text": "Llama 2 13B 4143 次。",
+      "value": "4143",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "were preferred 5020 times, compared to 4143",
+      "as_written": "4143"
+    },
+    {
+      "text": "MT-Bench 6.84。",
+      "value": "6.84",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.84 +/- 0.07",
+      "as_written": "6.84"
+    },
+    {
+      "text": "Llama 2 13B Chat 6.65。",
+      "value": "6.65",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.65",
+      "as_written": "6.65"
+    },
+    {
+      "text": "加系统提示后 6.58。",
+      "value": "6.58",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.58 ± 0.05",
+      "as_written": "6.58"
+    },
+    {
+      "text": "Llama 2 系统提示 6.38。",
+      "value": "6.38",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.38 ± 0.07",
+      "as_written": "6.38"
+    },
+    {
+      "text": "Elo 1031。",
+      "value": "1031",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1031",
+      "as_written": "1031"
+    },
+    {
+      "text": "WizardLM 1047。",
+      "value": "1047",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1047",
+      "as_written": "1047"
+    },
+    {
+      "text": "Vicuna 13B 1041。",
+      "value": "1041",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1041",
+      "as_written": "1041"
+    },
+    {
+      "text": "Llama 2 13B Chat 1012。",
+      "value": "1012",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1012",
+      "as_written": "1012"
+    },
+    {
+      "text": "MMLU 60.1%。",
+      "value": "60.1%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "Pretrained 60.1%",
+      "as_written": "60.1%"
+    },
+    {
+      "text": "GSM8K 52.2%。",
+      "value": "52.2%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "47.5% 13.1% 52.2%",
+      "as_written": "52.2%"
+    },
+    {
+      "text": "NQ 28.8%。",
+      "value": "28.8%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "75.3% 83.0% 80.0% 55.5% 28.8%",
+      "as_written": "28.8%"
+    },
+    {
+      "text": "Llama 2 13B NQ 29.0%。",
+      "value": "29.0%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "72.9% 80.8% 75.2% 48.8% 29.0%",
+      "as_written": "29.0%"
+    },
+    {
+      "text": "Apache 2.0。",
+      "value": "2.0",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "Our models are released under the Apache 2.0 license.",
+      "as_written": "Apache 2.0"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
