@@ -105,3 +105,33 @@ test("个人长文：文章页标「作者观点」，文末说明观点属于�
   assert.match(fs.readFileSync(path.join(dist, "about.html"), "utf8"), /id="essay"/);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test("个人长文：小互指向的名单外 X 帖子只算线索；--essay 收录时把素材库里同一链接的旧条目改标", async () => {
+  const { tierOfUrl } = await import("../scripts/lib/original.mjs");
+  const official = new Set(["openai"]);
+  assert.equal(tierOfUrl("https://x.com/OpenAI/status/1991234567890123456", official), "official");
+  assert.equal(tierOfUrl("https://x.com/addyosmani/status/2128026328871952420", official), "discovery");
+  assert.equal(tierOfUrl("https://twitter.com/someone/status/1", official), "discovery");
+  assert.equal(tierOfUrl("https://openai.com/index/x", official), "official");
+
+  /* 收件箱读写 WG_DATA，放到子进程里跑，免得碰到仓库里的 data/ */
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wg-essay-inbox-"));
+  const script = `
+    import { ingestInbox, writeInbox } from "./scripts/lib/inbox.mjs";
+    import { toCandidates } from "./scripts/lib/score.mjs";
+    const post = "https://x.com/addyosmani/status/2128026328871952420";
+    const items = {
+      old1: { id: "old1", key: post, url: post, via: "https://xiaohu.ai/article/addy/", tier: "official", title: "Ambition", source: "xiaohu", fetched_at: "2026-12-04T00:00:00Z" },
+      other: { id: "other", key: "https://openai.com/x", url: "https://openai.com/x", tier: "official", title: "Other", source: "openai", fetched_at: "2026-12-04T00:00:00Z" }
+    };
+    writeInbox("bot-x-test", [{ title: "Ambition", url: post, tier: "discovery", source: "bot:x", publisher: "@addyosmani", essay: true, category: "insight" }]);
+    const log = ingestInbox(items, "2026-12-04T15:00:00Z").join("\\n");
+    const cand = toCandidates(Object.values(items), Date.parse("2026-12-04T16:00:00Z")).find(c => c.url === post);
+    console.log(JSON.stringify({ log, old1: items.old1, other: items.other, cand }));`;
+  const r = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: ROOT, env: { ...process.env, WG_DATA: tmp }, encoding: "utf8" }));
+  assert.match(r.log, /1 条已有素材改标为个人长文/);
+  assert.deepEqual([r.old1.tier, r.old1.essay], ["discovery", true]);
+  assert.equal(r.other.essay, undefined);
+  assert.deepEqual([r.cand.tier, r.cand.essay], ["discovery", true]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});

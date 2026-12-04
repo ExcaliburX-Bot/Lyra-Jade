@@ -45,11 +45,17 @@ export function ingestInbox(items, now = new Date().toISOString()) {
     try { list = JSON.parse(fs.readFileSync(file, "utf8")); }
     catch (e) { log.push(`✗ 收件箱 ${f}：不是合法 JSON，已保留待人工处理`); continue; }
     if (!Array.isArray(list)) { log.push(`✗ 收件箱 ${f}：应为数组，已保留待人工处理`); continue; }
-    let added = 0, bad = 0;
+    let added = 0, bad = 0, upgraded = 0;
     for (const it of list) {
       const problems = checkInboxItem(it);
       if (problems.length) { bad++; log.push(`  · 跳过「${String(it?.title || "").slice(0, 40)}」：${problems.join("；")}`); continue; }
       const key = normalizeUrl(it.url), id = sha(it.via ? normalizeUrl(it.via) : key);
+      /* 机器人判定为高质量个人长文：素材库里同一链接的旧条目（例如小互指过来、当时按官方算的）一并改为 discovery ＋ essay */
+      if (it.essay === true) {
+        const same = Object.values(items).filter(x => x.key === key);
+        for (const x of same) Object.assign(x, { tier: "discovery", essay: true, ...(it.category ? { category_hint: it.category } : {}) });
+        if (same.length) { upgraded += same.length; if (items[id]) continue; }
+      }
       if (items[id]) continue;
       items[id] = {
         id, key, title: it.title.trim(), url: it.url, published: it.published || now, summary: it.summary || "",
@@ -60,7 +66,7 @@ export function ingestInbox(items, now = new Date().toISOString()) {
       added++;
     }
     fs.rmSync(file);
-    log.push(`✓ 收件箱 ${f}：新增 ${added} 条${bad ? `，${bad} 条格式不对已跳过` : ""}`);
+    log.push(`✓ 收件箱 ${f}：新增 ${added} 条${upgraded ? `，${upgraded} 条已有素材改标为个人长文` : ""}${bad ? `，${bad} 条格式不对已跳过` : ""}`);
   }
   return log;
 }
