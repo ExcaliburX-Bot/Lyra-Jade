@@ -1,13 +1,32 @@
 /* 发现渠道（如小互）→ 一手原文：从它的文章页里找出「主材料」链接，并判断这个链接属于哪一层。
    只取链接，不取对方的文字。 */
+import fs from "node:fs";
 import { decodeEntities, htmlToText } from "./text.mjs";
+import { X_ACCOUNTS } from "./paths.mjs";
 
 const MAIN_LABELS = /查看主材料|阅读原文|主材料|原文地址|原文链接|官方原文|Source|Original/i;
 const PRIMARY_HOSTS = /(^|\.)(arxiv\.org|github\.com|huggingface\.co|openreview\.net|aclanthology\.org|paperswithcode\.com)$/;
 const MEDIA_HOSTS = /(^|\.)(tweaktown\.com|techradar\.com|tomshardware\.com|theverge\.com|techcrunch\.com|venturebeat\.com|wired\.com|arstechnica\.com|engadget\.com|zdnet\.com|cnbc\.com|bloomberg\.com|reuters\.com|theinformation\.com|36kr\.com|qbitai\.com|jiqizhixin\.com|ifanr\.com|sohu\.com|163\.com|qq\.com|youtube\.com|youtu\.be|bilibili\.com|medium\.com|substack\.com)$/;
 
-/* 链接属于哪一层：论文、代码、模型页是 primary；科技媒体是 media（不能当主材料）；其余按厂商官方算 official */
-export function tierOfUrl(url) {
+/* X 名单里官方层级的账号（厂商官方号、厂商负责人）；名单外的个人账号不算官方 */
+let officialX = null;
+function officialXHandles() {
+  if (!officialX) {
+    try {
+      officialX = new Set(JSON.parse(fs.readFileSync(X_ACCOUNTS, "utf8"))
+        .filter(g => g.enabled !== false && ["official", "primary"].includes(g.tier))
+        .flatMap(g => g.handles || []).map(h => h.toLowerCase()));
+    } catch { officialX = new Set(); }
+  }
+  return officialX;
+}
+
+/* 链接属于哪一层：论文、代码、模型页是 primary；科技媒体是 media（不能当主材料）；
+   X 帖子只有名单里的官方账号算 official，其他个人账号只算线索（discovery），是不是高质量个人长文由机器人判断后用 --essay 标记；
+   其余按厂商官方算 official */
+export function tierOfUrl(url, xOfficial = officialXHandles()) {
+  const xm = String(url).match(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]+)\/status\//i);
+  if (xm) return xOfficial.has(xm[1].toLowerCase()) ? "official" : "discovery";
   let h; try { h = new URL(url).hostname.replace(/^www\./, ""); } catch { return null; }
   if (PRIMARY_HOSTS.test(h)) return "primary";
   if (MEDIA_HOSTS.test(h)) return "media";
