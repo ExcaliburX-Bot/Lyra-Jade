@@ -1,7 +1,8 @@
 /* 素材收件箱 data/inbox/*.json
    X 监测脚本、Grok Bot（用浏览器抓到的内容）都往这里放文件；每次抓取时并入素材库，然后删除文件。
    每个文件是一个数组，每条：
-   { title, url, tier, source, publisher, published?, summary?, text?, via?, weight?, category? } */
+   { title, url, tier, source, publisher, published?, summary?, text?, via?, weight?, category?, essay? }
+   essay: true 表示高质量个人长文（AGENTS.md 第 5 节），层级必须是 discovery */
 import fs from "node:fs";
 import path from "node:path";
 import { dataFile } from "./store.mjs";
@@ -20,6 +21,8 @@ export function checkInboxItem(it) {
   if (typeof it.source !== "string" || !it.source) problems.push("缺 source（来自哪个监测组或哪个机器人任务）");
   if (it.published && Number.isNaN(Date.parse(it.published))) problems.push("published 不是合法时间");
   if (it.via && !/^https?:\/\//.test(it.via)) problems.push("via 必须是链接");
+  if (it.essay !== undefined && typeof it.essay !== "boolean") problems.push("essay 只能是 true 或 false");
+  if (it.essay === true && it.tier !== "discovery") problems.push("个人长文（essay）的层级必须是 discovery，不能标成 official 或 primary");
   return problems;
 }
 
@@ -52,7 +55,7 @@ export function ingestInbox(items, now = new Date().toISOString()) {
         id, key, title: it.title.trim(), url: it.url, published: it.published || now, summary: it.summary || "",
         ...(it.text ? { text: it.text } : {}), ...(it.via ? { via: it.via } : {}),
         source: it.source, publisher: it.publisher || it.source, tier: it.tier, weight: it.weight ?? 1,
-        category_hint: it.category || null, fetched_at: now
+        category_hint: it.category || null, fetched_at: now, ...(it.essay === true ? { essay: true } : {})
       };
       added++;
     }

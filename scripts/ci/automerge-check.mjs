@@ -28,10 +28,13 @@ export function automergeProblems(pr, article, { categories = CATEGORIES, label 
   if (f && !/^content\/articles\/[a-z0-9-]+\.json$/.test(f.path)) p.push(`改的不是文章文件：${f.path}`);
   if (pr.fileIsNew !== true) p.push("不是新增文章（改已有文章必须人工合并）");
   if (!article) { p.push("读不出文章 JSON"); return p; }
-  /* 直接上线模式不等人工核对、不限栏目，但主材料仍必须是官方或一手 */
+  /* 直接上线模式不等人工核对、不限栏目，但主材料仍必须是官方或一手；
+     唯一例外：写稿流水线标记的高质量个人长文（discovery ＋ essay，文章页会标「作者观点」） */
   if (!direct && article.verified !== true) p.push("verified 不是 true（初审还没核对完）");
   const tiers = direct ? ["official", "primary"] : ["official"];
-  if (!tiers.includes(article.pipeline?.tier)) p.push(`主材料层级是 ${article.pipeline?.tier || "未知"}，不是 ${tiers.join(" 或 ")}`);
+  const essay = article.essay === true && article.pipeline?.essay === true && article.pipeline?.tier === "discovery";
+  if (!tiers.includes(article.pipeline?.tier) && !essay)
+    p.push(`主材料层级是 ${article.pipeline?.tier || "未知"}，不是 ${tiers.join(" 或 ")}，也不是标记过的个人长文`);
   if (!direct && !categories.includes(article.category)) p.push(`栏目 ${article.category} 不在自动合并范围（${categories.join("、")}）`);
   const r = validateArticle(article, { sourceTexts });
   if (r.errors.length) p.push(`校验有 ${r.errors.length} 个必须修改：${r.errors.slice(0, 3).join("；")}`);

@@ -2,11 +2,13 @@
 /* 给维护机器人（Grok Bot）用的小工具。所有命令只读，或只写 data/inbox/，不改文章和代码。
    node scripts/bot.mjs status                    当前状况：候选、源健康、收件箱、用量
    node scripts/bot.mjs inbox-add --title T --url U --tier official --publisher P [--published ISO] [--summary S] [--category product] [--source bot:browser]
+   node scripts/bot.mjs inbox-add --essay --title T --url U --publisher 作者 [--published ISO]   高质量个人长文（作者原文博客等）：层级自动为 discovery，栏目默认 insight
    node scripts/bot.mjs source-test --url U [--type rss|page] [--pattern 正则]     试抓一个源，看能解析出什么
    node scripts/bot.mjs source-test --id <sources.json 里的 id>
    node scripts/bot.mjs skip <候选ID> --reason "为什么不写"   标记不写，定时写稿会跳过它
    node scripts/bot.mjs source-add --url U --file 原文.txt   人工补原文：原站拒绝程序抓取时，由人从浏览器复制正文存档
-   node scripts/bot.mjs x-add --url https://x.com/<账号>/status/<ID> --file 帖子.txt [--title T] [--tier official] [--category product]
+   node scripts/bot.mjs x-add --url https://x.com/<账号>/status/<ID> --file 帖子.txt [--title T] [--tier official] [--category product] [--essay]
+                                                  加 --essay：帖子本身是高质量个人长文，层级固定为 discovery（名单里的账号也一样），栏目默认 insight
                                                   Grok Bot 在 X 上读到的帖子：放进收件箱，并把帖子原文（含作者自己的整串）存档，写稿时不再调用 xAI API
    node scripts/bot.mjs weekly [--days 7]         周报（Markdown），可以直接贴进 GitHub Issue */
 import fs from "node:fs";
@@ -70,10 +72,13 @@ function status() {
 }
 
 function inboxAdd() {
+  const essay = rest.includes("--essay");
   const it = {
-    title: arg("--title"), url: arg("--url"), tier: arg("--tier"), publisher: arg("--publisher"),
+    title: arg("--title"), url: arg("--url"), tier: arg("--tier") || (essay ? "discovery" : undefined), publisher: arg("--publisher"),
     source: arg("--source", "bot:browser"), published: arg("--published", new Date().toISOString()),
-    ...(arg("--summary") ? { summary: arg("--summary") } : {}), ...(arg("--category") ? { category: arg("--category") } : {})
+    ...(arg("--summary") ? { summary: arg("--summary") } : {}),
+    ...(arg("--category") || essay ? { category: arg("--category") || "insight" } : {}),
+    ...(essay ? { essay: true } : {})
   };
   const problems = checkInboxItem(it);
   if (problems.length) { console.error(`没有写入：${problems.join("；")}`); process.exit(1); }
@@ -143,7 +148,7 @@ function sourceAdd() {
 
 /* Grok Bot 用订阅自带的 X 访问读帖子，代替按量计费的 xAI X 搜索。
    帖子原文存进 data/sources/，写稿时直接用存档；名单里的账号用名单的层级，名单外的默认只算线索（discovery） */
-export function xAddItem({ url, text, title, tier, category }, groups = []) {
+export function xAddItem({ url, text, title, tier, category, essay = false }, groups = []) {
   const m = String(url || "").match(/^https:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{5,25})/);
   if (!m) throw new Error("--url 要是 X 帖子链接，形如 https://x.com/<账号>/status/<数字ID>");
   const body = String(text || "").trim();
@@ -152,10 +157,14 @@ export function xAddItem({ url, text, title, tier, category }, groups = []) {
   const group = groups.find(g => g.enabled !== false && (g.handles || []).some(h => h.toLowerCase() === handle.toLowerCase()));
   const canon = `https://x.com/${handle}/status/${id}`;
   const published = new Date(Number((BigInt(id) >> 22n) + 1288834974657n)).toISOString();
+  /* 个人长文：层级固定为 discovery，不沿用名单里的 official；栏目默认 insight */
+  if (essay && tier && tier !== "discovery") throw new Error(`个人长文（--essay）的层级只能是 discovery，不能是 ${tier}`);
+  if (essay) { tier = "discovery"; category ||= "insight"; }
   const item = {
     title: (title || body.split("\n")[0]).trim().slice(0, 200), url: canon, publisher: `@${handle}`,
     tier: tier || group?.tier || "discovery", source: `bot:x${group ? ":" + group.id : ""}`, published,
-    summary: body.slice(0, 280), ...(category || group?.category ? { category: category || group.category } : {})
+    summary: body.slice(0, 280), ...(category || group?.category ? { category: category || group.category } : {}),
+    ...(essay ? { essay: true } : {})
   };
   return { item, archive: `URL: ${canon}\nFETCHED: ${new Date().toISOString()}\nNOTE: X 帖子原文（含作者自己的整串），由 Grok Bot 在 X 上读取\n\n${body}` };
 }
@@ -164,7 +173,7 @@ function xAdd() {
   const file = arg("--file");
   if (!file || !fs.existsSync(file)) { console.error("要给 --file（帖子原文的文本文件，含作者自己的整串）"); process.exit(1); }
   let r;
-  try { r = xAddItem({ url: arg("--url"), text: fs.readFileSync(file, "utf8"), title: arg("--title"), tier: arg("--tier"), category: arg("--category") }, readJson(X_ACCOUNTS, [])); }
+  try { r = xAddItem({ url: arg("--url"), text: fs.readFileSync(file, "utf8"), title: arg("--title"), tier: arg("--tier"), category: arg("--category"), essay: rest.includes("--essay") }, readJson(X_ACCOUNTS, [])); }
   catch (e) { console.error(`没有写入：${e.message}`); process.exit(1); }
   const problems = checkInboxItem(r.item);
   if (problems.length) { console.error(`没有写入：${problems.join("；")}`); process.exit(1); }
@@ -172,7 +181,7 @@ function xAdd() {
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, r.archive);
   const inbox = writeInbox(`bot-x-${new Date().toISOString().replace(/[:.]/g, "")}`, [r.item]);
-  console.log(`已写入 ${path.relative(process.cwd(), inbox)}（层级 ${r.item.tier}），帖子原文已存档。用 bash scripts/ci/commit-data.sh "bot: X 帖子" 推送到 data 分支。`);
+  console.log(`已写入 ${path.relative(process.cwd(), inbox)}（层级 ${r.item.tier}${r.item.essay ? "，个人长文" : ""}），帖子原文已存档。用 bash scripts/ci/commit-data.sh "bot: X 帖子" 推送到 data 分支。`);
 }
 
 const commands = { status, skip, "x-add": xAdd, "source-add": sourceAdd, "inbox-add": inboxAdd, "source-test": sourceTest, weekly };
