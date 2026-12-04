@@ -15,7 +15,7 @@ const I18N = {
     qPh:"搜标题或标签，比如「语音」「Agent」",all:"全部",byTime:"按时间",byLane:"按栏目",
     featured:"今日精选",readFull:"读全文",min:"{n} 分钟",verified:"已核对",
     countLine:"最新解读 · 共 <b>{n}</b> 篇，按发布时间排",countFiltered:"「{c}」· 共 <b>{n}</b> 篇",countSearch:"搜索「{q}」· 找到 <b>{n}</b> 篇",
-    today:"今天",yesterday:"昨天",md:"{m} 月 {d} 日",dayMeta:"{md} · {w} · {n} 篇",headAbove:"，头条在上面",
+    today:"今天",yesterday:"昨天",md:"{m} 月 {d} 日",dayMeta:"{md} · {w} · {n} 篇",headAbove:"，头条在上面",nAbove:"，其中 {n} 篇在上面",
     weeks:["星期日","星期一","星期二","星期三","星期四","星期五","星期六"],
     loadMore:"加载更多",noMore:"已经到底了",empty:"没有找到相关解读，换个关键词试试",
     lanePieces:"{n} 篇",seeAll:"看全部",archive:"全部 {n} 篇目录 · 按月份",ym:"{y} 年 {m} 月",
@@ -42,7 +42,7 @@ const I18N = {
     qPh:"Search titles or tags, e.g. \"voice\", \"agent\"",all:"All",byTime:"By date",byLane:"By section",
     featured:"Today's pick",readFull:"Read",min:"{n} min",verified:"Checked",
     countLine:"Latest · <b>{n}</b> explainers, newest first",countFiltered:"\"{c}\" · <b>{n}</b> explainers",countSearch:"\"{q}\" · <b>{n}</b> results",
-    today:"Today",yesterday:"Yesterday",md:"{mon} {d}",dayMeta:"{md} · {w} · {n}",headAbove:", top story above",
+    today:"Today",yesterday:"Yesterday",md:"{mon} {d}",dayMeta:"{md} · {w} · {n}",headAbove:", top story above",nAbove:", {n} of them above",
     weeks:["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],
     loadMore:"Load more",noMore:"That's everything",empty:"Nothing found. Try another keyword.",
     lanePieces:"{n}",seeAll:"See all",archive:"All {n} explainers · by month",ym:"{mon} {y}",
@@ -69,7 +69,7 @@ const I18N = {
     qPh:"タイトルやタグで検索（例：音声、Agent）",all:"すべて",byTime:"新着順",byLane:"カテゴリ別",
     featured:"今日のピックアップ",readFull:"全文を読む",min:"{n} 分",verified:"確認済み",
     countLine:"最新の解説 · 全 <b>{n}</b> 本",countFiltered:"「{c}」· <b>{n}</b> 本",countSearch:"「{q}」· <b>{n}</b> 件",
-    today:"今日",yesterday:"昨日",md:"{m} 月 {d} 日",dayMeta:"{md} · {w} · {n} 本",headAbove:"、トップは上に",
+    today:"今日",yesterday:"昨日",md:"{m} 月 {d} 日",dayMeta:"{md} · {w} · {n} 本",headAbove:"、トップは上に",nAbove:"、うち {n} 本は上に",
     weeks:["日曜日","月曜日","火曜日","水曜日","木曜日","金曜日","土曜日"],
     loadMore:"もっと見る",noMore:"これで全部です",empty:"見つかりませんでした。別のキーワードでお試しください",
     lanePieces:"{n} 本",seeAll:"すべて見る",archive:"全 {n} 本の目次 · 月別",ym:"{y} 年 {m} 月",
@@ -263,8 +263,10 @@ function renderTime(list){
   for(const g of groups){
     const dd=new Date(g.date+"T12:00:00Z");
     const name=g.date===SITE.today?t("today"):g.date===fmtDate(yd)?t("yesterday"):mdLabel(g.date);
-    const hasFeat=!!FEATURED&&S.cat==="all"&&!S.q&&g.date===FEATURED.date;
-    html+=`<section class="day"><h2 class="day-h"><strong>${name}</strong><small>${t("dayMeta",{md:short(g.date),w:t("weeks")[dd.getUTCDay()],n:total(g.date)})}${hasFeat?t("headAbove"):""}</small></h2>
+    /* 这一天放在首屏拼格里的篇数（今日精选和右边两小格）：总数照算，但要说明有几篇在上面，免得和下面看到的篇数对不上 */
+    const top=FEATURED&&S.cat==="all"&&!S.q?list.filter(a=>a.date===g.date&&(a.id===FEATURED.id||SIDE_IDS.has(a.id))):[];
+    const above=top.length===1&&top[0].id===FEATURED.id?t("headAbove"):top.length?t("nAbove",{n:top.length}):"";
+    html+=`<section class="day"><h2 class="day-h"><strong>${name}</strong><small>${t("dayMeta",{md:short(g.date),w:t("weeks")[dd.getUTCDay()],n:total(g.date)})}${above}</small></h2>
       <div class="grid">${g.items.map(card).join("")}</div></section>`;
   }
   html+=`<div class="more">${S.shown<list.length?`<button class="btn btn-ghost" id="loadMore">${t("loadMore")}</button>`:`<span class="muted">${t("noMore")}</span>`}</div>`;
