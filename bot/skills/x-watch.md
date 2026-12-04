@@ -15,8 +15,9 @@
      `node scripts/bot.mjs inbox-add --title "<原文标题>" --url "<官方链接>" --tier official --publisher "<厂商>" --published "<原文发布时间>" --source bot:x --category product`
      （论文、模型卡、代码仓库用 `--tier primary`。）
    - **帖子本身就是高质量个人长文**（没有官方页面，或链接是作者自己的原文博客 / 长文），且达到 AGENTS.md 第 5 节质量标准：把帖子正文**原样**存档（做法同下一条）。主材料用作者原文，必须显式加上 `--tier discovery`，不要沿用账号名单里的 official / primary，也不要事后改成 official 或 primary。栏目一般用 `--category insight`。拿不准质量就开 Issue，不要收。
-     若用 `x-add`：`node scripts/bot.mjs x-add --url "https://x.com/<账号>/status/<ID>" --file /tmp/post.txt --tier discovery --category insight`
-     若作者原文在自己的博客上：用博客链接做 `inbox-add`，`--tier discovery --category insight`，并把帖子存档备查。
+     若用 `x-add`：`node scripts/bot.mjs x-add --url "https://x.com/<账号>/status/<ID>" --file /tmp/post.txt --essay`（层级自动为 discovery，栏目默认 insight；以搭建步骤为主的可加 `--category howto`）
+     若作者原文在自己的博客上：`node scripts/bot.mjs inbox-add --essay --title "<原文标题>" --url "<博客原文链接>" --publisher "<作者>" --published "<发布时间>"`，并把帖子存档备查。
+     **一定要加 `--essay`**：不加的 discovery 条目写稿流水线不会写。加了以后会正常写稿，校验通过即自动发布。
    - **帖子本身就是公告**（没有链接，或链接是视频、图片）：把帖子正文**原样**复制进一个文本文件，作者自己接着发的整串也一起复制，按顺序，每条之间空一行。不要翻译、总结或改写。然后：
      `node scripts/bot.mjs x-add --url "https://x.com/<账号>/status/<ID>" --file /tmp/post.txt`
 5. **补读候选里的 X 帖子**：`node scripts/bot.mjs status` 列出的待写候选里，链接是 `x.com/.../status/...`、而 `data/sources/` 里还没有存档的（多半是小互挑中的帖子），照第 4 步里把帖子正文原样存档的做法（`x-add`）存档。若该帖只是官方公告的线索，写稿时仍须回到官方原文，不要升成 official。
