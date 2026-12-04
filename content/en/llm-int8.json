@@ -1,0 +1,684 @@
+{
+  "slug": "llm-int8",
+  "category": "paper",
+  "publisher": "University of Washington · Meta · Hugging Face",
+  "date": "2022-08-15",
+  "title": "LLM.int8(), explained: pull the outlier columns aside and run 100B models in 8-bit without loss",
+  "summary": "LLM.int8() combines vector-wise quantization with mixed-precision decomposition: it keeps a tiny number of outlier feature dimensions in 16-bit and multiplies the remaining 99.9% of values in 8-bit, so a 175B-parameter model can run inference in 8-bit with no loss and about half the memory. The paper also finds that outlier features spread across all layers at around 6.7B parameters. We redid the quantization-error and memory arithmetic by hand and caught details such as a speedup claim that doesn't match the appendix.",
+  "ai_summary": "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale (Dettmers, Lewis, Belkada, Zettlemoyer, NeurIPS 2022) found that large models' hidden states contain a small number of very large, highly systematic outlier feature dimensions, which appear in all layers at around 6.7B parameters and cause ordinary Int8 quantization to fail. The paper proposes LLM.int8(): apply vector-wise absmax quantization to the remaining dimensions and 16-bit multiplication to the outlier dimensions (mixed-precision decomposition). It holds 16-bit perplexity and zero-shot accuracy on OPT and BLOOM models up to 175B parameters, roughly halves memory, and lets a single consumer-GPU server run OPT-175B.",
+  "brief": [
+    "The problem: 8-bit quantization can halve memory, but on models beyond a few billion parameters quality suddenly collapses.",
+    "The method: vector-wise quantization assigns a separate scaling constant to each input row and each weight column; outlier feature dimensions are split off into 16-bit, everything else stays in 8-bit.",
+    "The result: models up to 175B parameters match 16-bit perplexity and zero-shot accuracy; eight RTX 3090 GPUs are enough to run OPT-175B.",
+    "Details: the intro claims speedups from 6.7B upward, but Appendix Table 5 shows 6.7B is slower; the fp16 maximum is misstated as 65535."
+  ],
+  "paper": {
+    "title": "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale",
+    "authors": "Tim Dettmers, Mike Lewis, Younes Belkada, Luke Zettlemoyer",
+    "org": "University of Washington, Meta AI, Hugging Face, ENS Paris-Saclay",
+    "venue": "NeurIPS 2022",
+    "year": 2022,
+    "arxiv": "2208.07339",
+    "url": "https://arxiv.org/abs/2208.07339"
+  },
+  "cover": {
+    "headline": "Lossless 8-bit inference",
+    "highlight": "Outlier dimensions stay in 16-bit",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Find the outlier dimensions"
+        },
+        {
+          "label": "16-bit + 8-bit",
+          "tone": "hi"
+        },
+        {
+          "label": "Memory cut in half"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what the paper actually does",
+      "blocks": [
+        {
+          "p": "In August 2022, Tim Dettmers of the University of Washington, Mike Lewis of Meta AI, Younes Belkada of Hugging Face, and Luke Zettlemoyer of the University of Washington / Meta AI published this paper; it was accepted at NeurIPS 2022 that same year. Their method, LLM.int8(), lets a 175B-parameter model be converted directly to 8-bit and run inference with no loss in quality. The companion bitsandbytes library and Hugging Face integration made load_in_8bit the first argument many people use when loading a large model."
+        },
+        {
+          "p": "Quantization replaces 16-bit floating-point values with 8-bit integers for storage and compute, cutting memory use in half. Previous 8-bit methods had only been studied on models up to 350M parameters, and when applied to multi-billion-parameter models, quality suddenly collapsed. This paper identifies the cause: a few extreme \"outlier feature\" dimensions in the hidden states of large models."
+        },
+        {
+          "p": "Ordinary quantization uses a single scaling constant for the whole tensor: map the largest absolute value to 127. If even one value is very large, all the normal values get squeezed into a few integer bins, and almost all information is lost.",
+          "plain": {
+            "title": "One ruler for elephants and ants",
+            "text": "Use a ruler with 1-meter marks to measure both an elephant and an ant: the elephant comes out fine, but the ant rounds to zero. The table below shows exactly this: a single 60 turns 0.1, −0.5, and 1.2 into 0, −1, and 3.",
+            "pic": "i8-ruler"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "LLM.int8() has two steps. First, \"vector-wise quantization\" assigns a separate scaling constant to every input row and every weight column in the matrix multiplication. Second, \"mixed-precision decomposition\" takes the few outlier feature dimensions with absolute values above 6 (about 0.1% of dimensions) and multiplies them in 16-bit, while the remaining 99.9%+ of values are multiplied in 8-bit, then adds the two results. On models up to 175B parameters, perplexity and zero-shot accuracy stay at 16-bit levels, memory use roughly halves, and a single server with eight consumer GPUs can run OPT-175B and BLOOM. The paper also systematically describes how outlier features \"suddenly\" spread to all layers at around 6.7B parameters."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to understand this paper",
+            "list": [
+              "**Quantization** is representing values with fewer bits. An 8-bit integer can only represent −127 to 127, so you need a scaling factor to convert between floats and integers.",
+              "**Perplexity** measures how well a language model predicts the next token; lower is better.",
+              "**Feature dimensions of the hidden state**: the vector output by each Transformer layer has d_model components; each component is called a feature dimension."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "How quantization works",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "`X_i8 = round(127·X / max|X|)`",
+            "parts": [
+              {
+                "sym": "max|X|",
+                "desc": "The max absolute value of the 16-bit tensor X — its infinity norm."
+              },
+              {
+                "sym": "X_i8",
+                "desc": "The quantized 8-bit integer, ranging from −127 to 127."
+              }
+            ],
+            "note": "This is called absolute-maximum quantization (absmax), the most common symmetric quantization. The alternative, zero-point quantization, shifts and then scales the values so it can use the full range; it's more accurate for data that's all positive or all negative, but it costs extra computation on GPUs."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "By hand: how much precision one outlier destroys",
+            "subtitle": "Imagine a hidden-state row of 0.1, −0.5, 1.2, 60; quantization and reconstruction computed here with the formula above.",
+            "columns": [
+              "Approach",
+              "Quantized",
+              "Reconstructed"
+            ],
+            "rows": [
+              [
+                "Whole tensor absmax (scale 127÷60)",
+                "0, −1, 3, 127",
+                "0, −0.47, 1.42, 60"
+              ],
+              [
+                "Keep 60 in 16-bit; absmax the rest (scale 127÷1.2)",
+                "11, −53, 127",
+                "0.104, −0.501, 1.2 (60 kept unchanged)"
+              ]
+            ],
+            "note": "In the first row, 0.1 becomes 0, −0.5 is off by about 6%, and 1.2 by nearly 20%; in the second row, the errors are all within 5%. Mixed-precision decomposition does what the second row does."
+          },
+          "plain": {
+            "title": "Step aside, tall one",
+            "text": "In a group photo, if a two-meter-tall person stands in the middle, the camera has to zoom out and everyone else becomes a dot. Photograph them separately, then bring everyone else closer and reshoot: now every face is clear."
+          }
+        },
+        {
+          "p": "**Vector-wise quantization**: matrix multiplication XW can be seen as a series of inner products between row vectors and column vectors. The authors give each row of X a scaling constant c_x and each column of W a scaling constant c_w. The 8-bit integers are multiplied and accumulated into 32-bit integers, then divided by c_x ⊗ c_w (the outer product of the two sets of constants) to recover 16-bit values. This is much finer than one constant for the whole tensor, and by itself it preserves quality up to about 2.7B parameters.",
+          "plain": {
+            "title": "A ruler for every row and column",
+            "text": "Instead of one ruler for the whole table, give each row and each column its own ruler. After measuring, convert the result back using the two rulers' scales.",
+            "pic": "i8-vector"
+          }
+        }
+      ]
+    },
+    {
+      "h": "The core: mixed-precision decomposition",
+      "blocks": [
+        {
+          "p": "Vector-wise quantization scales by row (each token), but in large models the outliers are concentrated in columns (a few feature dimensions). Almost every token has an extreme value in these columns, so each row's scaling constant still gets stretched by them. The authors' solution is to separate those columns out entirely:"
+        },
+        {
+          "formula": {
+            "expr": "`C ≈ X_O·W_O + S·(X_i8·W_i8)`",
+            "parts": [
+              {
+                "sym": "O",
+                "desc": "The set of outlier dimensions: dimensions where at least one value has absolute value greater than the threshold α = 6; X_O and W_O are those columns of X and those rows of W."
+              },
+              {
+                "sym": "First term",
+                "desc": "Outlier dimensions stay in 16-bit and are multiplied directly."
+              },
+              {
+                "sym": "Second term",
+                "desc": "The remaining dimensions use vector-wise 8-bit matrix multiplication; S is the denormalization constant (the paper's Equation 8 writes this as a sum over dimension h)."
+              }
+            ],
+            "note": "For models up to 13B parameters, no more than 7 dimensions are outliers (6 out of 4096, roughly 0.15%), so the extra memory is only about 0.1%, and more than 99.9% of values are still multiplied in 8-bit."
+          },
+          "plain": {
+            "title": "The outlier columns take the 16-bit path",
+            "text": "Think of shipping packages: most go through the standard lane (8-bit), while the few especially fragile ones go through the insured lane (16-bit), and they meet again at the other end.",
+            "pic": "i8-split"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "C4 validation perplexity (excerpt)",
+            "subtitle": "From the paper's Table 1 (all Int8 methods, fp32 baseline); lower is better.",
+            "columns": [
+              "Method",
+              "125M",
+              "2.7B",
+              "6.7B",
+              "13B"
+            ],
+            "rows": [
+              [
+                "fp32",
+                "25.65",
+                "14.43",
+                "13.30",
+                "12.45"
+              ],
+              [
+                "absmax",
+                "87.76",
+                "15.11",
+                "14.59",
+                "19.08"
+              ],
+              [
+                "Zero-point",
+                "56.66",
+                "14.76",
+                "13.49",
+                "13.94"
+              ],
+              [
+                "absmax vector-wise",
+                "35.84",
+                "14.98",
+                "14.13",
+                "16.48"
+              ],
+              [
+                "Zero-point vector-wise",
+                "25.72",
+                "14.36",
+                "13.38",
+                "13.47"
+              ],
+              [
+                "LLM.int8()",
+                "25.83",
+                "14.44",
+                "13.24",
+                "12.45"
+              ]
+            ],
+            "highlight": {
+              "row": 5
+            },
+            "note": "The methods without mixed-precision decomposition are worse at 13B than at 6.7B; LLM.int8() stays level with 32-bit, and is even slightly better at 6.7B. Once decomposition is added, zero-point quantization loses its advantage."
+          }
+        },
+        {
+          "p": "On zero-shot tasks across the OPT family (125M to 175B), LLM.int8()'s average accuracy stays in line with 16-bit throughout; the baseline 8-bit vector-wise absmax quantization degrades rapidly after 6.7B to near random-guess levels."
+        }
+      ]
+    },
+    {
+      "h": "Outlier features: the sudden emergence at 6.7B parameters",
+      "blocks": [
+        {
+          "p": "The other half of the paper is a descriptive analysis of outlier features. The authors define an outlier feature as a feature dimension where some value has absolute magnitude at least 6, and where this occurs in at least 25% of layers and at least 6% of tokens. The analysis covers OpenAI's GPT-2, Meta's fairseq-trained models, and EleutherAI's GPT-J; the same phenomenon appears across all three training frameworks."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How outlier features change with model scale",
+            "subtitle": "From the paper's Appendix Table 4 (excerpt)",
+            "columns": [
+              "Model",
+              "Outlier dimensions",
+              "Affected layers",
+              "Affected tokens",
+              "top-1 probability"
+            ],
+            "rows": [
+              [
+                "FSEQ 125M",
+                "2",
+                "25%",
+                "22%",
+                "32% → 24%"
+              ],
+              [
+                "FSEQ 1.3B",
+                "4",
+                "64%",
+                "47%",
+                "39% → 15%"
+              ],
+              [
+                "FSEQ 2.7B",
+                "5",
+                "52%",
+                "18%",
+                "45% → 13%"
+              ],
+              [
+                "GPT-J 6.0B",
+                "6",
+                "62%",
+                "28%",
+                "55% → 10%"
+              ],
+              [
+                "FSEQ 6.7B",
+                "6",
+                "100%",
+                "75%",
+                "35% → 13%"
+              ],
+              [
+                "FSEQ 13B",
+                "7",
+                "100%",
+                "73%",
+                "37% → 16%"
+              ]
+            ],
+            "highlight": {
+              "row": 4
+            },
+            "note": "The \"top-1 probability\" column is the mean attention top-1 probability when outlier features are kept vs. removed. By 6.7B, the same outlier dimensions appear in every layer and in about three quarters of tokens — exactly the scale where earlier quantization methods start to fail. Most outliers are one-sided (only positive or only negative), which explains why zero-point quantization does better below 13B."
+          },
+          "plain": {
+            "title": "The phase shift at 6.7B",
+            "text": "By parameter count, outlier features \"suddenly\" fill every layer somewhere between 6B and 6.7B parameters; but by perplexity, their emergence grows smoothly and exponentially as the model improves. The authors therefore argue the phase shift may be determined by model capability (perplexity) rather than parameter count alone.",
+            "pic": "i8-phase"
+          }
+        },
+        {
+          "p": "These dimensions matter a lot. Zeroing them out drops the mean top-1 attention probability from about 40% to about 20% and raises validation perplexity by 600–1000%; zeroing the same number of random dimensions drops top-1 probability by only 0.02–0.3% and raises perplexity by only about 0.1%. A single 2048-token sequence in a 6.7B model contains roughly 150,000 outlier values, yet they are concentrated in just 6 feature dimensions.",
+          "plain": {
+            "title": "Small change, huge effect",
+            "text": "Erase just 6 of 4096 dimensions and the model behaves like a different network, with perplexity several times worse; erase 7 other random dimensions and almost nothing happens. These few dimensions carry the network's most important signal.",
+            "pic": "i8-zero"
+          }
+        },
+        {
+          "p": "The authors also speculate that 16-bit floating-point training becomes unstable above 6.7B because of these outliers: if a vector's entries are all around 60, the inner product of two such vectors exceeds the 16-bit floating-point limit after only a dozen or so terms."
+        }
+      ]
+    },
+    {
+      "h": "How much memory you save, and how fast it runs",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "How big a model fits on one machine",
+            "subtitle": "From the paper's Table 2 (same as Appendix Table 3); total memory computed here.",
+            "columns": [
+              "Hardware",
+              "Total memory",
+              "Runs in 8-bit",
+              "Runs in 16-bit"
+            ],
+            "rows": [
+              [
+                "8 × A100 80GB",
+                "640 GB",
+                "OPT-175B / BLOOM",
+                "OPT-175B / BLOOM"
+              ],
+              [
+                "8 × A100 40GB",
+                "320 GB",
+                "OPT-175B / BLOOM",
+                "OPT-66B"
+              ],
+              [
+                "8 × RTX 3090",
+                "192 GB",
+                "OPT-175B / BLOOM",
+                "OPT-66B"
+              ],
+              [
+                "4 × RTX 3090",
+                "96 GB",
+                "OPT-66B",
+                "OPT-30B"
+              ],
+              [
+                "Colab Pro",
+                "15 GB",
+                "OPT-13B",
+                "GPT-J-6B"
+              ],
+              [
+                "Colab free tier",
+                "12 GB",
+                "T0 / T5-11B",
+                "GPT-2 1.3B"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "Using a rough estimate of 1 byte per parameter (8-bit) or 2 bytes per parameter (16-bit): OPT-175B needs about 175 GB in 8-bit, which just fits in the 192 GB total of eight RTX 3090s; in 16-bit it would need about 350 GB. The actual memory saving for BLOOM-176B is 1.96×."
+          },
+          "plain": {
+            "title": "It now fits",
+            "text": "Eight consumer GPUs add up to 192 GB. In 16-bit, OPT-175B needs about 350 GB, so it doesn't fit; in 8-bit it needs about 175 GB, so it just barely does.",
+            "pic": "i8-fit"
+          }
+        },
+        {
+          "p": "This paper is about saving memory, not speed. Appendix Table 5 measures matrix-multiplication speed on GPT-3 feed-forward layers at several sizes: raw Int8 multiplication can be more than twice as fast on large matrices, but after adding the cost of quantization, dequantization, and decomposition, LLM.int8() only beats 16-bit at 13B (1.22×) and 175B (1.81×); smaller models get slower. End-to-end BLOOM-176B generation on eight A100s goes from 239 ms to 253 ms per token — slightly slower — but LLM.int8() can run on just three A100s at roughly 16-bit speed.",
+          "plain": {
+            "title": "Smaller models get slower",
+            "text": "8-bit multiplication itself is faster, but each call has to convert to integers and back, plus the outlier columns need special handling. The smaller the matrix, the larger a share of the time those steps take, so the overall result ends up slower than plain 16-bit.",
+            "pic": "i8-speed"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Only Int8 was studied**: the paper didn't test 8-bit floating point (FP8); the authors believe most findings transfer over.",
+            "**Only up to 175B parameters**: larger models may have new emergent properties that break this method.",
+            "**Attention itself is not quantized**: only the parameterized linear layers are quantized; the matrix multiplications inside attention remain 16-bit.",
+            "**Inference only**: appendix experiments show that with 8-bit training, feed-forward layers are fine, but attention linear projections degrade on larger models.",
+            "**Speed isn't the selling point**: decomposition overhead slows small and medium models; it needs custom optimized CUDA kernels."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**4-bit quantization**: GPTQ, slightly later that same year, quantizes only the weights and uses second-order information to correct errors column by column, compressing models to 4 bits or even 3 bits (covered next in this series). Dettmers' own QLoRA uses the 4-bit NF4 format plus LoRA for fine-tuning.",
+            "**SmoothQuant (2022)**: instead of removing outliers, it \"moves\" the outlier magnitude from activations into the weights, so both activations and weights can use 8-bit and actually get faster.",
+            "**FP8 becomes practical**: new GPUs such as NVIDIA H100 have native FP8 support, so large-model training and inference can use 8-bit floats directly.",
+            "**Outlier-feature research**: later work (such as \"attention sinks\" and \"massive activations\") finds these huge activations are often concentrated in a few tokens and dimensions, closely tied to how attention works."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth a close look",
+      "blocks": [
+        {
+          "list": [
+            "**The \"speedup at 6.7B and above\" claim conflicts with the appendix**: the introduction says there is \"modest matrix multiplication speedup\" for GPT-3-scale models at 6.7B and above, but Appendix Table 5 shows LLM.int8() at 6.7B is 0.86× — a slowdown — and the appendix text says only 13B and 175B are faster.",
+            "**The 16-bit floating-point maximum is wrong**: Section 4.2 says the maximum 16-bit value is 65535, which is the limit for a 16-bit unsigned integer; the fp16 maximum is 65504. The conclusion is unaffected: for a vector of values around 60, an inner product exceeds the limit after about 18 terms.",
+            "**Which model the 150,000 outliers belong to**: the introduction and Section 4.2 say it's the 6.7B model, concentrated in 6 dimensions; the start of Section 4 says it's the 13B model, with up to 7 dimensions.",
+            "**Main-text numbers don't fully match Appendix Table 4**: Section 4.2 says affected layers jump from 65% to 100% and affected tokens rise from 35% to 75%; in Table 4, the 6.0B GPT-J shows just over 60% and just under 30%, respectively. The main-text figures may come from smoothed curves in Figure 3.",
+            "**\"Degrades after 2.7B\" isn't quite right**: Section 3.4 says absmax, row-wise, and zero-point quantization all do worse after 2.7B than smaller models, but in Table 1 absmax at 6.7B scores 14.59 — better than 15.11 at 2.7B; the real degradation is at 13B. Table 1's note that \"13B is worse than 6.7B\" is the accurate statement.",
+            "**The zero-point formula has a variable mistake**: Equation (2) writes the zero point as round(X · min X); by definition it should use the scaling factor nd_x times the minimum, yielding a scalar rather than a tensor.",
+            "**The width of GPT-3 13B**: Appendix Table 5 and the main text give the GPT-3 13B model width as 5140 (feed-forward size 20560), following numbers in the GPT-3 paper, but 40 heads × 128 dimensions = 5120.",
+            "**The “GPT-2 1.3B” entry in Table 2**: there is no 1.3B-parameter version of GPT-2 (the largest is 1.5B). Estimating 2 bytes per parameter, the Colab free tier actually has enough memory to fit a 2.7B-parameter model in 16-bit."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and that check out",
+            "list": [
+              "Each row of Table 2: estimating 1 byte per parameter in 8-bit and 2 bytes in 16-bit, the largest model that fits matches the total memory in every row (only the 16-bit column in the last row is on the conservative side).",
+              "Outlier-dimension share: 6 ÷ 4096 for the 6.7B model and 7 ÷ 5120 for the 13B model are both about 1.4–1.5 per thousand, consistent with the paper's “about 0.1%”.",
+              "The Table 4 note that outliers are 3–20× larger than other dimensions: other dimensions usually fall within ±3.5, while the 13B model's outlier quartiles (including extremes) reach as low as −63, roughly 18×.",
+              "BLOOM-176B end-to-end: 253 ÷ 239 ≈ 1.06, so 8-bit is about 6% slower; with three A100s it's 247 ms, about 3% slower."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Why does ordinary 8-bit quantization fail on large models?",
+            "options": [
+              "8 bits aren't enough to represent the weights.",
+              "A few feature dimensions develop extreme outliers, which stretch the scaling factor and leave almost every other value quantized to 0.",
+              "The model has too many layers.",
+              "GPUs don't support it."
+            ],
+            "answer": 1,
+            "why": "These outliers begin to spread through all layers at around 6.7B."
+          }
+        },
+        {
+          "quiz": {
+            "q": "How does mixed-precision decomposition handle outliers?",
+            "options": [
+              "It clips them outright.",
+              "It takes the few feature dimensions that contain outliers, multiplies them in 16-bit, multiplies the rest in 8-bit, and adds the results.",
+              "Switch everything to 16-bit.",
+              "Represent them in 4 bits."
+            ],
+            "answer": 1,
+            "why": "Outlier dimensions make up about 0.1% of the total, so the extra memory is small."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does vector-wise quantization assign scaling factors to?",
+            "options": [
+              "One for the whole tensor.",
+              "One for each input row and each weight column.",
+              "One for every element.",
+              "One per layer."
+            ],
+            "answer": 1,
+            "why": "On reconstruction, divide by the outer product of the two sets of scaling constants."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What's the main benefit of LLM.int8()?",
+            "options": [
+              "It doubles speed across all models.",
+              "Memory roughly halves with no loss in quality, letting larger models fit on fewer GPUs.",
+              "Faster training.",
+              "Better accuracy."
+            ],
+            "answer": 1,
+            "why": "On speed, only large matrices at 13B and above get faster."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What's the difference between absmax and zero-point quantization, and which distributions suit each?",
+            "Why is vector-wise quantization ineffective for outlier features?",
+            "What patterns do outlier features follow, and why are they tied to perplexity rather than just parameter count?",
+            "What happens when you zero out the outlier dimensions, and what does that tell you?",
+            "Why does LLM.int8() make smaller models slower?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2022-11-10",
+      "url": "https://arxiv.org/abs/2208.07339"
+    },
+    "note": "This article is based on arXiv v2. The quantization-error example, memory estimates, outlier-dimension shares, and speed ratios were computed by us directly from the paper's numbers. GPTQ, QLoRA, SmoothQuant, FP8 hardware, and later outlier-activation research come from other public sources and are not covered here."
+  },
+  "claims": [
+    {
+      "text": "LLM.int8() computes outlier dimensions in 16-bit, while the remaining 99.9%+ of values are multiplied in 8-bit.",
+      "value": "99.9%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "dimensions into a 16-bit matrix multiplication while still more than 99.9% of values",
+      "as_written": "more than 99.9% of values"
+    },
+    {
+      "text": "The outlier-feature definition requires occurrence in at least 25% of layers and at least 6% of sequence dimensions.",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "is at least 6.0, affects at least 25% of layers, and affects at least 6% of the sequence dimensions.",
+      "as_written": "at least 25% of layers"
+    },
+    {
+      "text": "The outlier-feature definition requires at least 6% of sequence dimensions to be affected.",
+      "value": "6%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "is at least 6.0, affects at least 25% of layers, and affects at least 6% of the sequence dimensions.",
+      "as_written": "at least 6% of the sequence dimensions"
+    },
+    {
+      "text": "After removing outlier features, mean top-1 probability drops from about 40% to about 20%.",
+      "value": "40%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "softmax probability is reduced from about 40% to about 20%, and validation perplexity increases by",
+      "as_written": "from about 40%"
+    },
+    {
+      "text": "After removing outlier features, mean top-1 probability drops to about 20%.",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "softmax probability is reduced from about 40% to about 20%, and validation perplexity increases by",
+      "as_written": "to about 20%"
+    },
+    {
+      "text": "Removing outlier features raises validation perplexity by 600% to 1000%.",
+      "value": "600-1000%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "degrades validation perplexity by 600-1000%",
+      "as_written": "600-1000%"
+    },
+    {
+      "text": "Removing the same number of random features raises perplexity by only about 0.1%.",
+      "value": "0.1%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "probability by a maximum of 0.3% and degrades perplexity by about 0.1%.",
+      "as_written": "about 0.1%"
+    },
+    {
+      "text": "Random removal drops top-1 probability by only 0.02–0.3%.",
+      "value": "0.02-0.3%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "feature dimensions instead, the top-1 probability decreases only between 0.02-0.3%, and perplexity",
+      "as_written": "0.02-0.3%"
+    },
+    {
+      "text": "BLOOM-176B's memory footprint falls by 1.96×.",
+      "value": "1.96",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "we reduce the memory footprint of the model by 1.96x.",
+      "as_written": "1.96x"
+    },
+    {
+      "text": "In Appendix Table 5, LLM.int8() is 1.81× at 175B.",
+      "value": "1.81",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "1.81x",
+      "as_written": "1.81x"
+    },
+    {
+      "text": "In Appendix Table 5, LLM.int8() is 1.22× at 13B.",
+      "value": "1.22",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "1.22x",
+      "as_written": "1.22x"
+    },
+    {
+      "text": "In Appendix Table 5, LLM.int8() is 0.86× at 6.7B.",
+      "value": "0.86",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "0.86x",
+      "as_written": "0.86x"
+    },
+    {
+      "text": "The introduction claims a modest matrix-multiplication speedup for models at 6.7B and above.",
+      "value": "6.7B",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "modest matrix multiplication speedups for GPT-3 models of size 6.7B parameters or",
+      "as_written": "6.7B parameters or"
+    },
+    {
+      "text": "The appendix says only 13B and 175B see speedups.",
+      "value": "13B",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "only the 13B and 175B",
+      "as_written": "only the 13B and 175B"
+    },
+    {
+      "text": "The paper gives the 16-bit maximum as 65535.",
+      "value": "65535",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "16-bit value 65535 by chance",
+      "as_written": "65535"
+    },
+    {
+      "text": "The start of Section 4 says a 13B model has up to 150,000 outliers per 2048-token sequence.",
+      "value": "150k",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "up to 150k outliers exist per 2048 token sequence for a 13B model",
+      "as_written": "150k"
+    },
+    {
+      "text": "The introduction says 150,000 outliers appear at the 6.7B scale.",
+      "value": "150,000",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "at the 6.7B scale, 150,000 outliers occur",
+      "as_written": "150,000 outliers"
+    },
+    {
+      "text": "Affected layers increase from 65% to 100%.",
+      "value": "65%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "the percentage of layers affected increases from 65% to 100%.",
+      "as_written": "65% to 100%"
+    },
+    {
+      "text": "Affected sequence dimensions rise sharply from 35% to 75%.",
+      "value": "35%",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "affected increases rapidly from 35% to 75%.",
+      "as_written": "35% to 75%"
+    },
+    {
+      "text": "Outliers are 3 to 20× larger than other dimensions.",
+      "value": "3-20x",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "maximum range show that the outlier magnitude is 3-20x larger than the largest magnitude of other",
+      "as_written": "3-20x"
+    },
+    {
+      "text": "The paper gives the GPT-3 13B width as 5140.",
+      "value": "5140",
+      "source_url": "https://arxiv.org/abs/2208.07339",
+      "quote": "at a model size of 5140 (hidden size 20560).",
+      "as_written": "5140"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "326b828903723acc"
+}
