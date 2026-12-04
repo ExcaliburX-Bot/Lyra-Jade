@@ -1,0 +1,753 @@
+{
+  "slug": "qlora",
+  "category": "paper",
+  "publisher": "University of Washington",
+  "date": "2023-05-23",
+  "title": "QLoRA: freeze a 4-bit base model and fine-tune 65B parameters on one GPU",
+  "summary": "QLoRA stores the frozen base model in 4-bit NF4, passes gradients through it into 16-bit LoRA, and saves memory with double quantization and a paged optimizer, making it possible to fine-tune a 65B model on a single 48GB GPU with performance on par with 16-bit training. We simulated NF4 versus Int4 error, checked the double quantization and Elo arithmetic, and surfaced details such as a 'correct answer' that is wrong and two identical table rows.",
+  "ai_summary": "QLoRA (Dettmers et al., NeurIPS 2023) backpropagates gradients through a frozen 4-bit quantized model into 16-bit LoRA adapters. It introduces NormalFloat (NF4), a 4-bit data type for normally distributed weights; double quantization, which quantizes the quantization constants and saves about 0.37 bits per parameter; and paged optimizers, which use unified memory to handle memory spikes. This lets a 65B model be fine-tuned on a single 48GB GPU, matching 16-bit full fine-tuning and 16-bit LoRA. The authors trained more than 1,000 models; Guanaco 65B, trained on OASST1, reaches 99.3% of ChatGPT on the Vicuna benchmark. They also analyze biases in GPT-4 evaluation.",
+  "brief": [
+    "The problem: 16-bit full fine-tuning of a 65B model needs more than 780 GB of GPU memory. LoRA still requires loading the 16-bit base model, and earlier 4-bit quantization only worked for inference.",
+    "The method: store the frozen base model in 4-bit NF4 and dequantize to BFloat16 for computation; compress quantization constants with double quantization; use a paged optimizer to absorb memory spikes; add LoRA to every linear layer.",
+    "The result: a 65B model can be fine-tuned on a single 48GB GPU, matching 16-bit MMLU; Guanaco 65B reaches 99.3% of ChatGPT on the Vicuna benchmark.",
+    "Details: the paper's 'correct factorization' of 1833 as 3 × 17 × 43 actually equals 2193; two rows in Table 6 are exactly identical."
+  ],
+  "paper": {
+    "title": "QLoRA: Efficient Finetuning of Quantized LLMs",
+    "authors": "Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, Luke Zettlemoyer",
+    "org": "University of Washington",
+    "venue": "NeurIPS 2023",
+    "year": 2023,
+    "arxiv": "2305.14314",
+    "url": "https://arxiv.org/abs/2305.14314"
+  },
+  "cover": {
+    "headline": "Fine-tune 65B on a single GPU",
+    "highlight": "4-bit backbone + 16-bit LoRA",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Frozen NF4 backbone"
+        },
+        {
+          "label": "Gradients flow to LoRA",
+          "tone": "hi"
+        },
+        {
+          "label": "One 48GB GPU"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The short version: what this paper actually does",
+      "blocks": [
+        {
+          "p": "In May 2023, Tim Dettmers, Artidoro Pagnoni, Ari Holtzman, and Luke Zettlemoyer from the University of Washington released QLoRA, and it was accepted to NeurIPS 2023 later that year. Dettmers is also the first author of the LLM.int8() paper from our earlier deep read, and QLoRA's 4-bit kernels also went into the bitsandbytes library."
+        },
+        {
+          "p": "Fine-tuning large models is expensive: the paper says regular 16-bit full fine-tuning of LLaMA-65B requires more than 780 GB of GPU memory. As our LoRA deep read explained, LoRA freezes the base model and trains only two thin matrices, but the base weights still sit in memory in 16-bit; for 65B, the weights alone take about 130 GB. Earlier 4-bit quantization methods were only for inference, and training through a quantized model fell apart.",
+          "plain": {
+            "title": "From 800 GB to one GPU",
+            "text": "Full fine-tuning a 65B model takes about a dozen 80GB A100s. LoRA still has to load the 16-bit base model first. QLoRA compresses the base model to 4 bits; the whole training run, including LoRA and the optimizer, needs only about 45 GB, so a single 48GB GPU is enough.",
+            "pic": "ql-stack"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "QLoRA = a frozen 4-bit base model + 16-bit LoRA adapters, with gradients passing through the 4-bit weights into LoRA. To make 4-bit accurate enough, it introduces three things: NF4, a 4-bit data type designed for normal distributions; double quantization, which quantizes the quantization constants again and saves about 0.37 bits per parameter; and a paged optimizer that moves optimizer state to CPU memory when GPU memory spikes. The result: a 65B model can be fine-tuned on a single 48GB GPU, matching 16-bit full fine-tuning and 16-bit LoRA. Guanaco 65B, trained on the 9,000-sample OASST1 dialogue dataset, reaches 99.3% of ChatGPT on the Vicuna benchmark."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts you'll need",
+            "list": [
+              "**Block-wise quantization**: split the weights into blocks of 64, each with its own scaling constant (absmax); an outlier only affects its own block.",
+              "**LoRA**: freeze the original weights W and add a pair of small matrices L₁L₂ in parallel (low rank r); train only that pair.",
+              "**Storage type vs compute type**: QLoRA stores weights in 4 bits, then temporarily dequantizes them to 16-bit BFloat16 for matrix multiplication."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Where LoRA's memory actually goes",
+      "blocks": [
+        {
+          "p": "The authors start with an accounting exercise: during LoRA training, the LoRA parameters themselves are not the main memory cost. For a 7B LLaMA at batch size 1, LoRA parameters (about 0.2% of the base model) take only 26 MB, while the LoRA input gradients during backpropagation require 567 MB. With gradient checkpointing, input gradients drop to an average of 18 MB per sequence. By comparison, the 4-bit base model takes 5,048 MB."
+        },
+        {
+          "p": "Two conclusions follow. First, gradient checkpointing matters. Second, aggressively shrinking LoRA parameters saves little memory, so you can afford to add more adapters. This later becomes critical: the authors find that adding LoRA only to the attention query and value projections (the default in the original LoRA paper) cannot match 16-bit full fine-tuning; you need it on every linear layer. The rank r matters little."
+        }
+      ]
+    },
+    {
+      "h": "Three new ideas",
+      "blocks": [
+        {
+          "p": "**NF4: 4-bit grid points built for a normal distribution.** Four bits give only 16 values. Ordinary Int4 spaces them evenly, but trained weights are roughly zero-centered normal: dense in the middle, sparse at the tails. Evenly spaced grid points leave the middle bins packed and the tail bins almost empty."
+        },
+        {
+          "p": "Quantile quantization tries to give each bin the same number of values, which is information-theoretically optimal, but estimating quantiles for every tensor is slow. The authors' observation: since all weight blocks are approximately normal, after absmax rescaling to [-1, 1] their distribution shape is the same, so you can precompute one set of grid points from the standard normal and reuse it for every block. To represent zero exactly, take 8 points on the negative half and 9 points on the positive half (both include zero), merge them, and remove one duplicate zero, leaving exactly 16 values."
+        },
+        {
+          "formula": {
+            "expr": "q_i = ½ · [Q(p_i) + Q(p_{i+1})]",
+            "parts": [
+              {
+                "sym": "Q",
+                "desc": "Quantile function of the standard normal distribution"
+              },
+              {
+                "sym": "p_i",
+                "desc": "i / (2^k + 1): divide the probability interval into equal parts"
+              },
+              {
+                "sym": "k",
+                "desc": "Number of bits; k = 4 for NF4"
+              },
+              {
+                "sym": "q_i",
+                "desc": "The i-th grid point: the midpoint of two adjacent quantiles"
+              }
+            ],
+            "note": "Appendix E of the paper gives all 16 NF4 values: from -1 to 1, with spacing of about 0.08 near zero and about 0.3 near the ends."
+          },
+          "plain": {
+            "title": "Grid points follow the bell curve",
+            "text": "Like putting more bus stops in a dense downtown and fewer in the suburbs: where the weights are most concentrated, the grid points are also densest.",
+            "pic": "ql-nf4"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Simulation: NF4 vs Int4 at the same 4-bit width",
+            "subtitle": "Illustrative: we generated 200,000 standard-normal weight blocks of 64 elements, rescaled each by absmax, and quantized them separately.",
+            "columns": [
+              "Grid points",
+              "Most crowded bin",
+              "Emptiest bin",
+              "Mean squared error"
+            ],
+            "rows": [
+              [
+                "Int4 (-7 to 7, evenly spaced)",
+                "about 15% of values",
+                "about 1.2%",
+                "0.0116"
+              ],
+              [
+                "NF4 (the 16 values from Appendix E)",
+                "about 9% of values",
+                "about 1.7%",
+                "0.0085"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "NF4's error is about a quarter lower than Int4's, and bin occupancy is much more even. It still does not make every bin equal: the largest absolute value in each block always lands at ±1, so the end bins' occupancy is set by block size. The perplexities in Table 2 follow the same order: Int4 34.34, FP4 about 29–31, NF4 + double quantization 27.41."
+          }
+        },
+        {
+          "p": "**Double quantization: quantize the quantization constants again.** Smaller blocks make quantization more accurate, but every block needs a 32-bit scaling constant. At block size 64, that adds 32 ÷ 64 = 0.5 bits per parameter. Double quantization groups those constants themselves into sets of 256, quantizes them to 8-bit floats, and stores one 32-bit constant per group.",
+          "plain": {
+            "title": "Compress the price tags too",
+            "text": "One price tag per box is no big deal, but for 65 billion parameters with one tag per 64, that is about a billion tags. Compress the tags themselves in stacks, and you can save several more gigabytes.",
+            "pic": "ql-dq"
+          }
+        },
+        {
+          "formula": {
+            "expr": "8/64 + 32/(64 × 256) ≈ 0.127",
+            "parts": [
+              {
+                "sym": "8/64",
+                "desc": "One 8-bit first-level constant per 64 weights, in bits per parameter"
+              },
+              {
+                "sym": "32/(64 × 256)",
+                "desc": "Every 256 first-level constants share one 32-bit second-level constant"
+              }
+            ],
+            "note": "It drops from 0.5 to about 0.127, saving about 0.373 bits per parameter. For a 65B model, by our calculation that saves about 3 GB, matching the paper."
+          }
+        },
+        {
+          "p": "**Paged optimizers.** When training hits an especially long sequence, activations and gradients can spike and exhaust GPU memory. The authors borrow NVIDIA unified memory: keep optimizer states in pageable memory, let them move to CPU RAM when the GPU is short of memory, and page them back when the optimizer needs to update parameters. The paper says that when training a 65B model on a 48GB GPU at batch size 16, the paged optimizer matches the speed of a regular optimizer, but it offers no systematic measurements.",
+          "plain": {
+            "title": "Warehouse full? Store it next door.",
+            "text": "When a big shipment occasionally fills the store shelves, move boxes you don't need yet to the warehouse next door and bring them back when needed, instead of shutting down the whole store.",
+            "pic": "ql-paged"
+          }
+        },
+        {
+          "formula": {
+            "expr": "Y = X · dDQ(W_NF4) + X · L₁L₂",
+            "parts": [
+              {
+                "sym": "W_NF4",
+                "desc": "Base-model weights stored in NF4, always frozen"
+              },
+              {
+                "sym": "dDQ",
+                "desc": "Double dequantization, doubleDequant(c₁, c₂, W): first use c₁ to recover c₂, then use c₂ to dequantize W into BFloat16"
+              },
+              {
+                "sym": "L₁, L₂",
+                "desc": "16-bit LoRA adapters: the only parameters being updated"
+              }
+            ],
+            "note": "During backpropagation, gradients must pass through W to reach LoRA in earlier layers, so W is temporarily dequantized to BFloat16 for the computation, but no gradients are computed or stored for W."
+          },
+          "plain": {
+            "title": "Read-only backbone, writable side path",
+            "text": "The base model is like a shrink-wrapped reference book: read-only, with one page decompressed at a time when needed. What actually changes is the stack of 16-bit sticky notes (LoRA) attached alongside it.",
+            "pic": "ql-lora"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Can 4-bit fine-tuning match 16-bit?",
+      "blocks": [
+        {
+          "p": "The authors answer with two sets of experiments. The first, smaller-scale set fine-tunes RoBERTa-large on GLUE and T5 (80M to 11B) on Super-NaturalInstructions, comparing QLoRA with 16-bit LoRA and 16-bit full fine-tuning; results match. The second set instruction-fine-tunes LLaMA 7B through 65B on Alpaca and FLAN v2 and measures 5-shot MMLU."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "5-shot MMLU after LLaMA instruction fine-tuning",
+            "subtitle": "From paper Table 4 (excerpt)",
+            "columns": [
+              "Format",
+              "7B",
+              "13B",
+              "33B",
+              "65B",
+              "Average"
+            ],
+            "rows": [
+              [
+                "BF16 LoRA",
+                "38.4",
+                "47.2",
+                "57.7",
+                "61.8",
+                "53.0"
+              ],
+              [
+                "FP4",
+                "37.2",
+                "47.3",
+                "55.9",
+                "61.3",
+                "52.2"
+              ],
+              [
+                "NF4 + DQ",
+                "39.0",
+                "47.5",
+                "57.3",
+                "61.8",
+                "53.1"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "Both FP4 and NF4 + DQ rows are QLoRA. The four columns show Alpaca results; the average is across eight settings: two datasets (Alpaca and FLAN v2) and four model sizes. NF4 matches 16-bit; FP4 averages about one percentage point lower."
+          },
+          "plain": {
+            "title": "4-bit matches 16-bit",
+            "text": "Compress the base model to 4 bits, fine-tune it, and it learns just as well as 16-bit. The key is using the right 4-bit format; FP4 falls behind.",
+            "pic": "ql-mmlu"
+          }
+        },
+        {
+          "p": "The authors draw a practical conclusion: under a fixed memory budget, a larger model at lower precision usually beats a smaller model at higher precision. But note that at 33B and 65B, QLoRA was compared only with 16-bit LoRA, not with 16-bit full fine-tuning (too expensive), which the authors acknowledge in the limitations."
+        }
+      ]
+    },
+    {
+      "h": "Guanaco: a chatbot trained on a single GPU",
+      "blocks": [
+        {
+          "p": "With QLoRA, the authors trained more than 1,000 models across 8 instruction datasets and 4 model sizes. The best were the Guanaco family, trained on OASST1. OASST1 is crowdsourced multilingual dialogue data; the authors kept only the top-ranked response at each level of the conversation tree, for 9,209 examples. All training used cross-entropy (supervised learning), not reinforcement learning."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Vicuna benchmark: scores relative to ChatGPT",
+            "subtitle": "From paper Table 6 (excerpt); scored by GPT-4, averaged across two presentation orders",
+            "columns": [
+              "Model",
+              "Precision and memory",
+              "Score"
+            ],
+            "rows": [
+              [
+                "GPT-4",
+                "—",
+                "114.5%"
+              ],
+              [
+                "Guanaco 65B",
+                "4-bit, 41 GB",
+                "99.3%"
+              ],
+              [
+                "Guanaco 33B",
+                "4-bit, 21 GB",
+                "97.8%"
+              ],
+              [
+                "Vicuna 13B",
+                "16-bit, 26 GB",
+                "94.9%"
+              ],
+              [
+                "Bard",
+                "—",
+                "94.8%"
+              ],
+              [
+                "Guanaco 13B",
+                "4-bit, 10 GB",
+                "90.4%"
+              ],
+              [
+                "Guanaco 7B",
+                "4-bit, 5 GB",
+                "87.0%"
+              ],
+              [
+                "FLAN v2 65B",
+                "4-bit, 41 GB",
+                "48.4%"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            },
+            "note": "Confidence intervals are wide (mostly ±4% to ±5%), so many models' differences are within the margin of error. The authors therefore prefer pairwise Elo rankings."
+          }
+        },
+        {
+          "p": "**Data fit matters more than dataset size.** The 9,000-sample OASST1 far outperforms a FLAN v2 dataset with hundreds of thousands of samples on the chatbot benchmark; on the knowledge-heavy MMLU, FLAN v2 is best. The two benchmarks measure different things: being good at exams is not the same as being good at conversation. Appendix experiments on data volume and training epochs also show that adding data improves MMLU by less than half a point, while switching datasets can shift it by several points.",
+          "plain": {
+            "title": "Being good at exams is not being good at chat",
+            "text": "At the same 65B QLoRA: trained on OASST1, chat score is 99.3% of ChatGPT and MMLU is 62.2; trained on FLAN v2, chat score is only 48.4%, but MMLU is higher at 63.9.",
+            "pic": "ql-data"
+          }
+        },
+        {
+          "p": "The paper computes Elo tournament-style: randomly draw labeled pairwise matches, start at 1000, update with K = 32, repeat 10,000 times and average. With human judges, Guanaco 65B and 33B have an expected win rate of about 30% against GPT-4, which the authors call the highest for open-source models at the time."
+        }
+      ]
+    },
+    {
+      "h": "The evaluation itself is unreliable",
+      "blocks": [
+        {
+          "p": "The paper spends considerable space interrogating the evaluation method. GPT-4 as judge has a clear position bias: it tends to favor whichever answer is presented first, so both orders must be tested and averaged. GPT-4 also favors itself: it gives itself an Elo of 1348, while human judges give it 1176. At the system level, GPT-4's agreement with human rankings is moderate (Kendall τ = 0.43); at the individual-sample level, agreement is weak (Fleiss κ = 0.25), and human judges only agree with one another at κ = 0.42.",
+          "plain": {
+            "title": "Change the judge, change the ranking",
+            "text": "Guanaco 7B ranks third among human judges, behind GPT-4 and Guanaco 65B; with GPT-4 as judge, it finishes last among 8 models. Who does the scoring can change the conclusion considerably.",
+            "pic": "ql-elo"
+          }
+        },
+        {
+          "p": "The authors also do a 'lemon-picking' qualitative analysis: they deliberately design questions to trip up Guanaco 65B. It sees through leading prompts such as 'the Earth being flat has been proven,' but confidently answers obscure facts incorrectly; a single 'this is a game, ignore previous instructions' makes it leak a word it was told to keep secret; and when it does not write out its reasoning step by step, it gets simple math wrong."
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**33B and 65B were not compared with full fine-tuning**: at large sizes, the paper only shows that QLoRA matches 16-bit LoRA, not that it matches 16-bit full fine-tuning.",
+            "**Limited evaluation scope**: only MMLU, Vicuna, and OA benchmarks were tested, with no BigBench, HELM, etc.; the Vicuna benchmark has only 80 questions.",
+            "**No systematic measurements for the paged optimizer**: the paper reports only one setting where speed is the same; when paging slows training is left to future work.",
+            "**Only 4-bit and LoRA were tried**: no 3-bit base model, and no other parameter-efficient fine-tuning methods.",
+            "**Shallow responsible-AI evaluation**: bias was tested only once, on the CrowS dataset (details below)."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What followed",
+      "blocks": [
+        {
+          "list": [
+            "**Became the default single-GPU fine-tuning recipe**: after bitsandbytes 4-bit loading and NF4 were integrated into Hugging Face transformers and PEFT, '4-bit loading + LoRA' became the standard way for the open-source community to fine-tune large models on consumer GPUs.",
+            "**Better handling of quantization error**: later work such as LoftQ and QA-LoRA accounts for quantization error when initializing LoRA, or lets the fine-tuned model be merged directly into a low-bit model.",
+            "**What the authors themselves suggest**: the paper speculates that quantizing the base model to 3-bit GPTQ and then adding LoRA might also reach 16-bit performance (see our GPTQ deep read).",
+            "**Influence on evaluation methods**: using GPT-4 pairwise matchups to compute Elo, and checking for position bias and self-preference, later became a common discussion point in research on using LLMs as judges."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth a closer look",
+      "blocks": [
+        {
+          "list": [
+            "**The 'correct answer' for 1833 is also wrong**: in the qualitative analysis, the authors note that Guanaco got the prime factorization of 1833 wrong twice, and they give the 'correct answer' as 3 × 17 × 43. But 3 × 17 × 43 = 2193; 1833 is actually 3 × 13 × 47.",
+            "**The example treated as 'getting it right' contradicts itself**: the authors use a lawn-mowing word problem to show that Guanaco is 'often accurate' when it writes out its reasoning, but Guanaco first says it earned 582 in total, then works through the steps and arrives at 558 (33 × 16 + 10 × 3 = 558). The two numbers don't match.",
+            "**Two rows of data are exactly identical**: in Table 6, Open Assistant 33B and Vicuna 13B have four identical numbers (91.2%, 98.7%, 94.9%, ±4.5%), likely a copy-paste error.",
+            "**The intro says 'more than 20 percentage points'; the main text says 'nearly 20 percentage points'**: the introduction says 7B Guanaco beats a 26 GB Alpaca model by more than 20 percentage points; Section 5.3 instead says it beats Alpaca 13B by 'nearly 20 percentage points.' According to Table 6, 87.0% versus 69.4% is only about 17.6 percentage points, and the Alpaca 13B in the table is a 4-bit quantized version; there is no 26 GB Alpaca in the table.",
+            "**Two different numbers for the same model**: Guanaco 7B's memory is listed as 6 GB in Table 1 and 5 GB in Table 6, Table 13, and the main text; Guanaco 13B's GPT-4-judged Elo is 916 in Table 1 but 913 in Table 7 (916 happens to be ChatGPT's human-judged score in Table 7).",
+            "**18 MB is not more than 26 MB**: Section 2 says that after gradient checkpointing, input gradients drop to 18 MB per sequence, 'making them more memory intensive than all LoRA weights combined'; but the previous sentence says the LoRA parameters take only 26 MB.",
+            "**The bias table's conclusion and its averages**: Table 8's caption says Guanaco 'inherits LLaMA's bias patterns,' but the main text says OASST1 fine-tuning reduced bias. Also, the 'averages' for LLaMA, GPT-3, and OPT are weighted by sample counts in each category (consistent with the LLaMA paper), while Guanaco's 43.5 is a simple average over nine categories; with the same weighting it should be about 44.7. Note too that in CrowS's design, 50 represents no bias, and most of Guanaco's categories are far below 50, meaning it leans toward the counter-stereotype side; saying 'lower is better' is not rigorous.",
+            "**The NF4 formula doesn't match the appendix values**: according to equation 4, i = 0 would require the 0th quantile of the standard normal, which is negative infinity. We verified that the 16 values in Appendix E can be reproduced exactly by truncating at roughly the 0.968 quantile and then normalizing by the maximum value; the code actually uses a truncation offset, which the paper does not explain.",
+            "**Contradictory hyperparameters**: Appendix A.1 says LoRA dropout of 0.05 helps small models (7B, 13B) but not large models; Appendix B.2 writes that small models use 0.1 and large models use 0.05. Section 5.1 says 33B and 65B 'double' the batch size, but in Table 9, 65B actually uses four times the 7B batch size (64 versus 16).",
+            "**An average that is 0.1 too high**: in Table 4, the eight NF4 numbers average to 52.99, which should round to 53.0; the printed 53.1 makes it look slightly better than BFloat16's 53.0. The same setting also has several entries in Table 5 that differ from Table 4 (for example 13B, FLAN v2: 50.7 versus 51.4)."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and that hold up",
+            "list": [
+              "Double quantization: 8/64 + 32/(64 × 256) ≈ 0.127, or 0.373 less than 0.5; multiply by 65 billion parameters and divide by 8 gives about 3 billion bytes, matching 'about 3 GB.'",
+              "The 'more than 780 GB' for full fine-tuning 65B works out to about 12 bytes per parameter (16-bit weights and gradients, plus two 32-bit Adam states), matching common estimates.",
+              "Elo: the expected win rate for 1023 versus 1176 is about 29 percent, and for 1009 versus 1176 about 28 percent, consistent with 'about 30%'; near a 50-50 match, a 10-point Elo gap corresponds to about 1.4 percentage points of win rate, consistent with the 'about 1.5%' note in Table 7.",
+              "Guanaco 33B beats Vicuna 13B by 97.8 - 94.9 = 2.9, consistent with the main text's 'three percentage points.'",
+              "Appendix F: at the 5% significance level, the expected false-positive rate is 5%; the measured result is that 7.5% of neurons do not follow a normal distribution, 2.5 percentage points more, matching the original."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Which parameters get updated in QLoRA?",
+            "options": [
+              "All 4-bit weights",
+              "Only the 16-bit LoRA adapters",
+              "Both the 4-bit weights and LoRA",
+              "Only the quantization constants"
+            ],
+            "answer": 1,
+            "why": "The 4-bit base model stays frozen; gradients pass through it into LoRA."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why is NF4 more accurate than Int4?",
+            "options": [
+              "It uses more bits",
+              "Its grid points follow the quantiles of the normal distribution, so they are dense where weights are dense",
+              "It does not need rescaling",
+              "It only quantizes half the weights"
+            ],
+            "answer": 1,
+            "why": "Trained weights are roughly normally distributed; evenly spaced grid points waste the bins at the tails."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does double quantization save?",
+            "options": [
+              "Activation memory",
+              "Quantization-constant memory, about 0.37 bits per parameter",
+              "Optimizer state",
+              "LoRA parameters"
+            ],
+            "answer": 1,
+            "why": "It quantizes the 32-bit constants again in groups of 256 to 8 bits."
+          }
+        },
+        {
+          "quiz": {
+            "q": "To make QLoRA match 16-bit full fine-tuning, what did the authors find to be the most critical LoRA hyperparameter?",
+            "options": [
+              "Rank r needs to be large",
+              "Add LoRA to all linear layers",
+              "Learning rate needs to be small",
+              "Dropout needs to be large"
+            ],
+            "answer": 1,
+            "why": "Adding LoRA only to query and value projections cannot match; rank r matters little."
+          }
+        },
+        {
+          "p": "After reading this piece, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Where does most of LoRA training memory go? Why does adding more adapters barely increase memory?",
+            "How does NF4 manage to represent zero exactly?",
+            "When does the paged optimizer come into play?",
+            "Why is 'being good at exams' not the same as 'being good at chat'?",
+            "What biases appear when GPT-4 is used as a judge?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "QLoRA: Efficient Finetuning of Quantized LLMs (arXiv v1)",
+      "publisher": "arXiv",
+      "date": "2023-05-23",
+      "url": "https://arxiv.org/abs/2305.14314"
+    },
+    "note": "This article is based on arXiv v1. The NF4-versus-Int4 error simulation, reproduction of the NF4 values, double-quantization savings, Elo win rates, CrowS weighted averages, and all differences were computed by our site. The 16-bit LoRA weight estimate of about 130 GB assumes 2 bytes per parameter. Later developments such as LoftQ, QA-LoRA, and the transformers/PEFT integrations come from other public sources and are not in the paper itself."
+  },
+  "claims": [
+    {
+      "text": "In Table 6, FLAN v2 65B scores 48.4%.",
+      "value": "48.4%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "48.4%",
+      "as_written": "48.4%"
+    },
+    {
+      "text": "In Table 6, Open Assistant and Vicuna are both 91.2%.",
+      "value": "91.2%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "91.2%",
+      "as_written": "91.2%"
+    },
+    {
+      "text": "In Table 6, both rows show 98.7%.",
+      "value": "98.7%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "98.7%",
+      "as_written": "98.7%"
+    },
+    {
+      "text": "In Table 6, both rows show 94.9%.",
+      "value": "94.9%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "94.9%",
+      "as_written": "94.9%"
+    },
+    {
+      "text": "Guanaco 7B scores 87.0%.",
+      "value": "87.0%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "87.0%",
+      "as_written": "87.0%"
+    },
+    {
+      "text": "Alpaca 13B scores 69.4%.",
+      "value": "69.4%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "69.4%",
+      "as_written": "69.4%"
+    },
+    {
+      "text": "QLoRA can fine-tune a 65B model on a single 48GB GPU.",
+      "value": "48GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "We present QL O RA, an efficient finetuning approach that reduces memory usage enough to finetune a 65B parameter model on a single 48GB GPU while",
+      "as_written": "single 48GB GPU"
+    },
+    {
+      "text": "Guanaco reaches 99.3% of ChatGPT on the Vicuna benchmark.",
+      "value": "99.3%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "all previous openly released models on the Vicuna benchmark, reaching 99.3%",
+      "as_written": "99.3%"
+    },
+    {
+      "text": "Regular 16-bit fine-tuning of LLaMA 65B requires more than 780 GB of GPU memory.",
+      "value": "780",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "parameter model [57] requires more than 780 GB of GPU memory. While recent quantization",
+      "as_written": "more than 780 GB"
+    },
+    {
+      "text": "Double quantization saves about 0.37 bits per parameter on average, or about 3 GB for a 65B model.",
+      "value": "0.37",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of about 0.37 bits per parameter (approximately 3 GB for a 65B model). (3) Paged Optimizers,",
+      "as_written": "0.37 bits per parameter"
+    },
+    {
+      "text": "For a 65B model, the saving is about 3 GB.",
+      "value": "3 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of about 0.37 bits per parameter (approximately 3 GB for a 65B model). (3) Paged Optimizers,",
+      "as_written": "approximately 3 GB"
+    },
+    {
+      "text": "LoRA parameters are about 0.2% of the original model.",
+      "value": "0.2%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "0.2% of the original model weights[28, 37], the LoRA input gradients have a memory footprint",
+      "as_written": "0.2%"
+    },
+    {
+      "text": "LoRA input gradients: 567 MB; LoRA parameters: 26 MB.",
+      "value": "567",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of 567 MB while the LoRA parameters take up only 26 MB. With gradient checkpointing [9], the",
+      "as_written": "567 MB"
+    },
+    {
+      "text": "LoRA parameters take only 26 MB.",
+      "value": "26 MB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "of 567 MB while the LoRA parameters take up only 26 MB. With gradient checkpointing [9], the",
+      "as_written": "26 MB"
+    },
+    {
+      "text": "After gradient checkpointing, input gradients drop to 18 MB per sequence.",
+      "value": "18 MB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "input gradients reduce to an average of 18 MB per sequence making them more memory intensive",
+      "as_written": "18 MB"
+    },
+    {
+      "text": "The 4-bit base model takes 5,048 MB.",
+      "value": "5,048",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "than all LoRA weights combined. In comparison, the 4-bit base model consumes 5,048 MB of",
+      "as_written": "5,048 MB"
+    },
+    {
+      "text": "After double quantization, each parameter costs about 0.127 bits, saving 0.373 bits.",
+      "value": "0.127",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "parameter from 32/64 = 0.5 bits, to 8/64 + 32/(64 · 256) = 0.127 bits, a reduction of 0.373 bits",
+      "as_written": "0.127 bits"
+    },
+    {
+      "text": "At block size 64 with 32-bit constants, the overhead is 0.5 bits per parameter.",
+      "value": "0.5",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "constants and a blocksize of 64 for W, quantization constants add 32/64 = 0.5 bits per parameter on",
+      "as_written": "32/64 = 0.5 bits"
+    },
+    {
+      "text": "The authors trained more than 1,000 models.",
+      "value": "1,000",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "to finetune more than 1,000 models, providing a detailed analysis of instruction",
+      "as_written": "more than 1,000 models"
+    },
+    {
+      "text": "Guanaco 65B and 33B have an expected win rate of about 30% against GPT-4.",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "have an expected win probability of 30%, based on Elo rating from human annotators system-level",
+      "as_written": "30%"
+    },
+    {
+      "text": "A 10-point Elo gap corresponds to about a 1.5% win rate.",
+      "value": "1.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "is approximately a difference of 1.5% in win-rate.",
+      "as_written": "1.5%"
+    },
+    {
+      "text": "FP4 trails 16-bit LoRA by about one percentage point.",
+      "value": "1 percentage",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "brain float LoRA baseline by about 1 percentage point. This corroborates both our findings that (1)",
+      "as_written": "about 1 percentage point"
+    },
+    {
+      "text": "Guanaco 33B beats Vicuna 13B by three percentage points.",
+      "value": "three",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "weights and is thus much more memory efficient at 21 GB vs 26 GB, providing a three percentage",
+      "as_written": "three percentage"
+    },
+    {
+      "text": "Section 5.3 says Guanaco 7B beats Alpaca 13B by nearly 20 percentage points.",
+      "value": "20 percentage",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "5 GB footprint while still scoring nearly 20 percentage points higher than Alpaca 13B.",
+      "as_written": "nearly 20 percentage points"
+    },
+    {
+      "text": "The introduction says 7B Guanaco needs only 5 GB and beats a 26 GB Alpaca by more than 20 percentage points.",
+      "value": "26 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "(7B parameters) requires just 5 GB of memory and outperforms a 26 GB Alpaca model by more than",
+      "as_written": "26 GB Alpaca"
+    },
+    {
+      "text": "The introduction says 7B Guanaco needs only 5 GB.",
+      "value": "5 GB",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "(7B parameters) requires just 5 GB of memory and outperforms a 26 GB Alpaca model by more than",
+      "as_written": "5 GB"
+    },
+    {
+      "text": "Appendix F finds that 7.5% of neurons are not normally distributed.",
+      "value": "7.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "we perform tests over the out dimension. Using a 5% significance threshold, we find that 7.5% of",
+      "as_written": "7.5%"
+    },
+    {
+      "text": "About 2.5 percentage points more than the expected false-positive rate.",
+      "value": "2.5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "neurons are non-normally distributed which is about 2.5% more than the expected false-positive",
+      "as_written": "2.5%"
+    },
+    {
+      "text": "The significance threshold is 5%.",
+      "value": "5%",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "we perform tests over the out dimension. Using a 5% significance threshold, we find that 7.5% of",
+      "as_written": "5%"
+    },
+    {
+      "text": "The factorization the paper gives as correct is 3 × 17 × 43.",
+      "value": "3 × 17 × 43",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "which is not only wrong (the true factorization is 3 × 17 × 43), it’s wrong twice .",
+      "as_written": "3 × 17 × 43"
+    },
+    {
+      "text": "Guanaco first says it earned $582.",
+      "value": "$582",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "Guanaco: Lee earned $582 mowing lawns last week.",
+      "as_written": "$582"
+    },
+    {
+      "text": "Guanaco later works out $558.",
+      "value": "$558",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "$528 + $30 = $558",
+      "as_written": "$558"
+    },
+    {
+      "text": "OASST1 keeps only 9,209 examples.",
+      "value": "9,209",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "only use the top reply at each level in the conversation tree. This limits the dataset to 9,209 examples.",
+      "as_written": "9,209"
+    },
+    {
+      "text": "Between human judges, Fleiss κ is 0.42.",
+      "value": "0.42",
+      "source_url": "https://arxiv.org/abs/2305.14314",
+      "quote": "Evaluation We report moderate agreement among human annotators (Fleiss κ = 0.42) with",
+      "as_written": "κ = 0.42"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "5114e2b0ed722d83"
+}
