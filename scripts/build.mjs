@@ -74,7 +74,8 @@ const articlesEn = articles.map(zh => {
 }).filter(Boolean);
 const hasEn = new Set(articlesEn.map(a => a.slug));
 
-const today = new Date().toISOString().slice(0, 10);
+/* 「今天」按北京时间算，和文章的上线日（_day）同一个时区；原来用 UTC，北京时间 0–8 点构建时会差一天 */
+const today = bjDay(new Date().toISOString());
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(path.join(DIST, "a"), { recursive: true });
 fs.cpSync(path.join(SITE, "assets"), path.join(DIST, "assets"), { recursive: true });

@@ -117,7 +117,8 @@ const FOOT = { fDaily:[["navJiedu"],["nRss","rss.xml"]], fLearn:[["nAbout","abou
 const DATA = window.SITE_DATA || {articles:[], today:new Date().toISOString().slice(0,10)};
 const BASE = window.SITE_BASE || "./";            /* 到网站根目录：资源、API */
 const HOME = window.SITE_HOME || BASE;             /* 到本语言首页所在目录：首页、文章、关于、RSS */
-SITE.today = DATA.today || SITE.today;
+/* 「今天」「昨天」按读者打开页面时的北京时间算，不按构建时间：几天没重新构建，日期标题也不会过时 */
+SITE.today = (()=>{ try{ return new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Shanghai"}); }catch(e){ return DATA.today || SITE.today; } })();
 const ARTICLES = DATA.articles || [];
 const TOPICS = DATA.topics || [];                    /* 专题（Claude、OpenAI、Gemini、Grok……），见 scripts/lib/topics.mjs */
 const TOPIC = TOPICS.find(t=>t.k===DATA.topic) || null; /* 在专题页上：只看这个专题 */
