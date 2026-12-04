@@ -1,0 +1,606 @@
+{
+  "slug": "multi-agent-orchestrator-architecture",
+  "date": "2026-12-03",
+  "category": "howto",
+  "publisher": "@ErwinWu000",
+  "title": "从零搭多智能体编排器：四个工程模块，每层两条路线",
+  "summary": "想把 Claude Code 和 Codex 放进同一个团队干活？这篇拆解从零讲清多智能体编排器要搭哪四层，以及每层两条路线的取舍。",
+  "ai_summary": "这篇帖子把 T3 Code、Orca 这类多智能体编排工具拆成四层，讲的是把 Claude Code、Codex 这类原生 harness 放进一个团队时要解决的系统工程问题。四个问题是：让模型知道自己在编排器里、代理之间怎么通信、崩溃后状态怎么恢复、切模型时怎么不丢上下文。能力注入有 MCP 和 CLI + Skill 两条路线，通信有 RPC 执行树和邮箱队列两种模型，容错靠 Outbox 和 Dispatch 分离，上下文交接靠两层记录做增量同步。适合选型或想自己搭工具的人。限制是没有代码和跑分，prompt cache 的 TTL 只给了几分钟到一小时的区间。",
+  "brief": [
+    "作者把 T3 Code、Orca 这类编排工具拆成四层：能力注入、代理通信、状态容错、上下文交接。",
+    "能力注入两条路线：MCP 赢在可靠，CLI + Skill 赢在灵活和低上下文开销。",
+    "通信分 RPC 执行树和持久邮箱队列；邮箱可以放在 JSON 文件、进程内存或 SQLite。",
+    "切模型时靠两层对话记录做增量同步，只补缺失轮次，不重放，保住 prompt cache。"
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "这是什么：一篇从零拆解多智能体编排器的架构笔记",
+      "blocks": [
+        {
+          "p": "作者 @ErwinWu000 最近在拆 T3 Code、Orca 这类多智能体编排工具的架构。他问了一个很直接的问题：如果要自己从零搭一个，从下到上需要哪些模块，每一层又有哪些真实的工程权衡？"
+        },
+        {
+          "p": "这是系列的第一部分，只讲架构骨架，作者明确说先跳过样板代码。文章最后预告，下一部分会讲怎么驱动底层 harness、怎么避免多个代理抢资源、怎么管理不同代理的工作权限。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "四层骨架，每层都是两条路线的取舍",
+            "subtitle": "按原文归纳的四组关键数字",
+            "note": "四层依次是：能力注入、代理通信、状态容错、上下文交接",
+            "items": [
+              {
+                "value": 4,
+                "unit": "层",
+                "label": "从下到上的模块",
+                "note": "能力注入 → 通信 → 容错 → 交接"
+              },
+              {
+                "value": 2,
+                "unit": "条",
+                "label": "能力注入路线",
+                "note": "MCP / CLI + Skill"
+              },
+              {
+                "value": 2,
+                "unit": "种",
+                "label": "通信模型",
+                "note": "RPC 执行树 / 邮箱队列"
+              },
+              {
+                "value": 2,
+                "unit": "层",
+                "label": "对话记录拆分层数",
+                "note": "AppThread / ProviderThread"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "先分清两件事：Agent Harness 和编排工具不是一回事",
+      "blocks": [
+        {
+          "p": "Claude Code、Codex 是原生 agent harness（智能体执行环境），它们围绕模型提供工具链、提示词格式和 agentic loop（代理循环，即模型反复「思考—调用工具—看结果」的循环）。想榨干一个模型，通常要用它的原生 harness，因为模型是针对这套循环和工具格式做过 post-training（训练后的适配）的。"
+        },
+        {
+          "p": "但 harness 这一层也能跨供应商：OpenCode、DeepSeek Harness 可以接多个模型供应商，让不同模型共享同一个工作区。不过这仍发生在单个 harness 内部，所有模型共享同一套工具。"
+        },
+        {
+          "p": "T3 Code、Orca 在更上面一层，是编排工具。它们不替换底下的 Claude Code 或 Codex，而是把这些互相隔离、互不知晓的 harness 包成一个团队。一个 harness 里跑多个模型相对直接；编排工具要解决的是跨 harness 协作。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "编排工具站在 harness 之上，把它们包成一个团队",
+            "subtitle": "示意图：琥珀色是这次的主角——编排工具，底下是它包装而非替换的 harness 和模型",
+            "glyph": {
+              "kind": "stack",
+              "layers": [
+                {
+                  "label": "编排工具（T3 Code、Orca）",
+                  "tone": "hi"
+                },
+                {
+                  "label": "Agent Harness（Claude Code、Codex、OpenCode…）",
+                  "tone": "base"
+                },
+                {
+                  "label": "底层模型",
+                  "tone": "base"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "h": "第一层：怎么让模型知道「你在编排器里，还能召唤队友」",
+      "blocks": [
+        {
+          "p": "编排器的第一件事不是调度，而是教底层模型两件事：你正跑在我的宿主环境里；你有能力召唤其他代理。"
+        },
+        {
+          "p": "今天有两种主流做法。MCP（例如 T3 Code）：编排器起一个 MCP server，把 delegate_task 这类动作注册成标准工具，再把它们的 JSON schema 直接塞进模型 API 的原生 tools 参数。CLI + Skill（例如 Orca）：系统提示指向一本 Skill 手册，模型需要协作时读手册、在终端里跑编排器的 CLI 命令。"
+        },
+        {
+          "p": "MCP 赢在可靠和合规。参数类型、必填字段都走模型原生工具调用协议，还有 constrained decoding（受限解码，生成时强制符合 schema）兜底，出错少。CLI 的问题是模型要手拼 shell 字符串，记错 flag、引号 bug、跳过手册凭记忆猜命令都会发生。"
+        },
+        {
+          "p": "CLI 赢在复杂工作流。在 Bash 里就能把编排命令接进 Unix 管道：跑 git diff、用 jq 解析、再用 for 循环一次扇出三个子任务。MCP 做不到，每次工具调用都是一次隔离的往返。"
+        },
+        {
+          "p": "集成成本上，CLI 零摩擦：能跑终端的 coding agent 就能立刻加入。MCP 在部分 agent 里还要插件或手工接线。上下文开销上，CLI + Skill 按需加载更省；MCP 会把所有已注册工具的完整 JSON schema 一次性加载进上下文，即使这一轮根本没做编排，也要付这笔 token 税。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "MCP 稳，CLI 灵活省上下文：四个维度各有所长",
+            "subtitle": "按原文列出的四个权衡维度整理",
+            "columns": [
+              "权衡维度",
+              "MCP（如 T3 Code）",
+              "CLI + Skill（如 Orca）"
+            ],
+            "rows": [
+              [
+                "可靠性与合规性",
+                "强：走模型原生工具调用协议",
+                "弱：手写 shell，可能记错参数"
+              ],
+              [
+                "复杂工作流组合",
+                "弱：每次调用是独立往返",
+                "强：一条 Bash 接进 Unix 管道"
+              ],
+              [
+                "集成成本",
+                "部分 agent 需插件或手工接线",
+                "低：能跑终端就能加入"
+              ],
+              [
+                "上下文开销",
+                "启动即加载所有 JSON schema",
+                "按需加载，更省 token"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "第二层：两个代理之间没有直连管道，消息怎么送",
+      "blocks": [
+        {
+          "p": "代理之间从不直接对话，编排器永远是中间人。怎么设计这个中间层，分成两种很不同的通信模型：RPC 执行树和持久邮箱队列。"
+        },
+        {
+          "p": "RPC（T3 Code 风格）像异步函数调用：协调者调一个委托工具，spawn 一个子 worker，拿到 thread handle（线程句柄），然后继续干别的、异步等 worker 返回。好处是简单，编排器几乎不用管中间运行状态。"
+        },
+        {
+          "p": "裂缝在协作变复杂时出现。假设后端 worker 代码写到中途，不知道 spec 里的某个 API 字段——纯 RPC 是围绕请求/响应返回值建的，子代理只能停下来，把问题作为 partial result（部分结果）抛回协调者。就算支持之后恢复同一个线程句柄，每次来回都要经过协调者、算一次新的往返。"
+        },
+        {
+          "p": "这带来两个直接瓶颈：协调者变成消息中继，碎片化的恢复周期和重新委派会撑大主线程上下文；worker 之间不能直接对话，A 想问 B 一个字段名也得经过协调者，整个团队的上限被这一个瓶颈卡死。"
+        },
+        {
+          "p": "邮箱队列（Orca 风格）借用 Actor Model：每个活跃代理都是一个真实、持久的实体，有自己的 inbox 地址。同样那个卡住的 worker，不是拆掉重来，而是给正确的队友发一条消息、原地挂起。编排工具截获消息、查接收者状态：对方忙，消息就排队等这一轮结束；回复一到，编排工具把挂起的 worker 从原处唤醒。"
+        },
+        {
+          "p": "换来的是真正的双向异步和 worker 之间的点对点通信，不用烦协调者。代价是工程重量：编排工具要自己管路由、排队、挂起和唤醒的完整生命周期。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "邮箱队列让 worker 绕过协调者，直接互发消息",
+            "subtitle": "示意图：琥珀色是中间的邮箱队列，灰色表示协调者不再当中继",
+            "glyph": {
+              "kind": "hub",
+              "center": {
+                "label": "邮箱队列",
+                "tone": "hi"
+              },
+              "nodes": [
+                {
+                  "label": "Worker A",
+                  "tone": "base"
+                },
+                {
+                  "label": "Worker B",
+                  "tone": "base"
+                },
+                {
+                  "label": "协调者",
+                  "tone": "dim"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "h": "邮箱放哪：文件、内存还是数据库",
+      "blocks": [
+        {
+          "p": "不只是第三方编排工具，前沿原生 harness 在多轮协作里也在向邮箱模式收敛，差别主要在邮箱存在哪。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "邮箱可以放在文件、内存或数据库里",
+            "subtitle": "三种落地的差别在于持久性和触发能力",
+            "columns": [
+              "实现",
+              "邮箱放在",
+              "特点"
+            ],
+            "rows": [
+              [
+                "Claude Code Agent Teams",
+                "本地 JSON 文件",
+                "每个队友一个本地 JSON inbox 文件"
+              ],
+              [
+                "Codex Multi-Agent V2",
+                "进程内存队列",
+                "队列存在进程内存里"
+              ],
+              [
+                "Orca",
+                "外部数据库（SQLite）",
+                "持久化，支持依赖触发"
+              ]
+            ]
+          }
+        },
+        {
+          "p": "Claude Code 的 Agent Teams 给每个队友一个本地 JSON inbox 文件；Codex Multi-Agent V2 把队列放在进程内存里；Orca 用 SQLite 持久化，换来持久性和依赖触发器。"
+        }
+      ]
+    },
+    {
+      "h": "第三层：崩溃和过期任务怎么兜底",
+      "blocks": [
+        {
+          "p": "去掉术语，基线很简单：这些工具都用外部数据库或 JSON 文件配合锁来持久化运行状态。区别在于各自保护失败生命周期的哪个阶段——执行前的可靠派发，还是执行后的过期写入隔离。"
+        },
+        {
+          "p": "T3 Code 管执行前，重点是可靠投递。它是个多客户端同步的控制平面，状态一致性优先。编排器既要更新数据库状态、又要拉起本地或远端代理进程；如果应用在数据库里把任务标成 running 之后、进程真正启动之前崩了，重启就会留下一个僵尸任务。解法是 Transactional Outbox（事务性发件箱）：状态更新和待派发命令放进同一个数据库事务提交，后台循环扫描执行，断线或崩溃后每个连接的客户端仍严格同步。"
+        },
+        {
+          "p": "Orca 管执行后，用并行多终端 worktree 调度隔离过期 worker。假设任务给 Worker A，A 卡住，协调者超时后把任务重派给 Worker B；过了一会儿 A 复活，覆盖掉 B 的新输出。堵这个洞的办法，是把逻辑 Task 和每次具体的 Dispatch 尝试分开：每次重派都铸一个新 Dispatch ID，过期 worker 拿着过期 ID 回来汇报时，编排器直接丢弃。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "一个防执行前崩溃，一个防执行后过期写入",
+            "subtitle": "琥珀色是各自的关键机制；两者不是二选一",
+            "left": {
+              "label": "执行前：T3 Code",
+              "sub": "可靠派发",
+              "items": [
+                {
+                  "label": "防的问题",
+                  "tag": "执行前崩溃 → 僵尸任务",
+                  "state": "base"
+                },
+                {
+                  "label": "关键机制",
+                  "tag": "Transactional Outbox",
+                  "state": "hi"
+                },
+                {
+                  "label": "做法",
+                  "tag": "状态更新与派发命令同一事务提交",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "执行后：Orca",
+              "sub": "隔离过期 worker",
+              "items": [
+                {
+                  "label": "防的问题",
+                  "tag": "执行后过期写入",
+                  "state": "base"
+                },
+                {
+                  "label": "关键机制",
+                  "tag": "Task / Dispatch 分离",
+                  "state": "hi"
+                },
+                {
+                  "label": "做法",
+                  "tag": "每次重派生成新 Dispatch ID",
+                  "state": "base"
+                }
+              ]
+            },
+            "footer": "Outbox 重试本身可能产生重复派发，所以 Dispatch ID 常作第二道防线"
+          }
+        },
+        {
+          "p": "这两个模式不是二选一，生产级编排器往往两个都要：Outbox 重试可能产生重复派发，所以 Dispatch ID 的隔离就是天然的第二道防线。"
+        }
+      ]
+    },
+    {
+      "h": "第四层：切模型时，怎么不丢对话和缓存",
+      "blocks": [
+        {
+          "p": "日常用编排工具的人熟悉这个流程：同一个线程里，第 1–3 轮用 Codex 做实现，第 4–5 轮切 Claude Code 设计重构，第 6 轮切回 Codex 应用改动。"
+        },
+        {
+          "p": "朴素的第 6 轮做法是开一个全新 Codex 会话、把第 1–5 轮从头重放。代价有两个：Codex 第 1–3 轮的 prompt cache 完全失效，token 要重新按全价付；更糟的是，Codex 前几轮通过工具调用读过的文件内容全没了，得把代码库重读一遍。"
+        },
+        {
+          "p": "T3 Code 把对话拆成两层。AppThread（面向用户的账本）记录完整对话；ProviderThread（引擎映射表）记录每个底层 harness 的原生 session ID，外加一个 cursor，标出最后同步到哪一轮。"
+        },
+        {
+          "p": "第 6 轮切回 Codex 时，编排工具查表：Codex 原生会话已经同步到第 1–3 轮，只缺第 4–5 轮，于是复用原来的 Codex 会话、只把缺失的两轮作为 delta 追加。第 7 轮再切回 Claude Code，逻辑完全一样。"
+        },
+        {
+          "fig": {
+            "type": "timeline",
+            "title": "第 6 轮切回 Codex：复用原会话，只补缺失的两轮",
+            "subtitle": "示意图：琥珀色是 Codex 原生会话；轴上 4–5 的空洞是切到 Claude Code 的部分",
+            "note": "轮次来自原文的切换示例",
+            "axis": {
+              "from": 1,
+              "to": 7,
+              "ticks": 7,
+              "unit": "轮"
+            },
+            "lanes": [
+              {
+                "label": "你在用谁",
+                "sub": "单线程里的模型切换",
+                "tone": "base",
+                "segments": [
+                  {
+                    "from": 1,
+                    "to": 3,
+                    "n": 3,
+                    "label": "Codex"
+                  },
+                  {
+                    "from": 4,
+                    "to": 5,
+                    "n": 2,
+                    "label": "Claude Code"
+                  },
+                  {
+                    "from": 6,
+                    "to": 6,
+                    "n": 1,
+                    "label": "Codex"
+                  },
+                  {
+                    "from": 7,
+                    "to": 7,
+                    "n": 1,
+                    "label": "Claude Code"
+                  }
+                ]
+              },
+              {
+                "label": "Codex 原生会话",
+                "sub": "复用后只需补两轮",
+                "tone": "hi",
+                "segments": [
+                  {
+                    "from": 1,
+                    "to": 3,
+                    "n": 3,
+                    "label": "已同步"
+                  },
+                  {
+                    "from": 6,
+                    "to": 6,
+                    "n": 1,
+                    "label": "追加 delta"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "缓存有保质期",
+            "text": "prompt cache 的 TTL（存活时间）通常是几分钟到一小时，具体看供应商。切回太晚，缓存照样过期，还是得重放。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "原文没写的：这些你还得自己判断",
+      "blocks": [
+        {
+          "list": [
+            "没有给任何代码或可运行示例，作者明确说先跳过样板代码",
+            "没有具体价格或费用数字；只提到 prompt cache 失效后要重新按全价付 token，没写金额",
+            "没有 T3 Code、Orca 等工具的性能跑分或端到端对比",
+            "prompt cache TTL 只给了几分钟到一小时的区间，没写各家具体值",
+            "这套架构在哪个开源项目或产品里完整落地，原文没有点明",
+            "下一部分预告的方向（驱动底层 harness、避免冲突、管理权限）本文都没有展开"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁：选型的人、想自己搭的人，以及只想要结论的人",
+      "blocks": [
+        {
+          "p": "价值在于把多智能体编排从黑箱拆成四层可替换的模块：能力注入、通信、状态容错、上下文交接。每一层作者都给了两条路线的取舍，方便你对着现有工具做判断。"
+        },
+        {
+          "p": "代价是这是架构讲稿而不是教程：没有代码，而且假设你已经知道 agent harness、MCP、工具调用这些概念；对完全没接触过 coding agent 的人会有点陡。"
+        },
+        {
+          "list": [
+            "如果你正在 T3 Code、Orca、Claude Code Agent Teams、Codex 之间选型：可以拿这四层当清单，逐层问「它用 MCP 还是 CLI、邮箱放哪、怎么防崩溃、切模型丢不丢缓存」。",
+            "如果你想自己搭一个简单编排器：先按四层骨架动手，能力注入和通信先选一条路线，容错和上下文交接可以后补。",
+            "如果你只关心哪个工具更好用：这篇没有给直接结论，它更多是解释这些工具为什么这样设计，以及各自埋了什么坑。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "How to Build a Multi-Agent Orchestrator from Scratch",
+      "publisher": "@ErwinWu000",
+      "date": "2026-12-03",
+      "url": "https://x.com/ErwinWu000/status/2127418399672463751"
+    },
+    "more": [],
+    "note": "图中各层级关系、通信结构和轮次时序均为按原文文字整理的示意图；所有数字均出自同一条 X 帖子，没有引入二手来源。"
+  },
+  "claims": [
+    {
+      "text": "作者从底层反推，编排器要依次解决四个紧密关联的工程问题",
+      "value": "four",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "四个",
+      "quote": "four tightly linked engineering problems show up in order"
+    },
+    {
+      "text": "四层模块叠起来，就是多智能体编排工具的完整骨架",
+      "value": "four",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "四层",
+      "quote": "Stack these four layers and you have the full skeleton"
+    },
+    {
+      "text": "编排器先要教模型两件事：你在宿主环境里运行、你有能力召唤其他代理",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两件事",
+      "quote": "teaching the underlying model two things"
+    },
+    {
+      "text": "能力注入目前有两种主流方式：MCP 和 CLI + Skill",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两种",
+      "quote": "there are two main ways to do this: MCP and CLI + Skill"
+    },
+    {
+      "text": "CLI 方式可以在 Bash 里用 for 循环一次扇出三个子任务",
+      "value": "three",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "三个",
+      "quote": "loop over the output with for to fan out three sub-tasks at once"
+    },
+    {
+      "text": "代理间通信分成两种非常不同的模型：RPC 执行树和持久邮箱队列",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两种",
+      "quote": "splits into two very different communication models"
+    },
+    {
+      "text": "纯 RPC 模型会带来两个直接瓶颈",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两个",
+      "quote": "That creates two immediate bottlenecks"
+    },
+    {
+      "text": "T3 Code 把对话拆成两层：AppThread 和 ProviderThread",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两层",
+      "quote": "T3 Code solves this by splitting a conversation into two layers"
+    },
+    {
+      "text": "切换模型时只追加缺失的两轮作为 delta",
+      "value": "two",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "两轮",
+      "quote": "appends only the two missing turns as a delta"
+    },
+    {
+      "text": "prompt cache 的 TTL 通常是几分钟到一小时，取决于供应商",
+      "value": "a few minutes to an hour",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "几分钟到一小时",
+      "quote": "keep prompt cache TTL in mind (typically a few minutes to an hour depending on the provider)"
+    },
+    {
+      "text": "示例场景里，第 1–3 轮用 Codex 做实现",
+      "value": "turns 1–3",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 1–3 轮",
+      "quote": "you use Codex for turns 1–3 to build the implementation"
+    },
+    {
+      "text": "第 4–5 轮切到 Claude Code 设计重构",
+      "value": "turns 4–5",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 4–5 轮",
+      "quote": "on turns 4–5 you switch to Claude Code to design a refactor"
+    },
+    {
+      "text": "第 6 轮切回 Codex 应用改动",
+      "value": "turn 6",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 6 轮",
+      "quote": "on turn 6 you switch back to Codex to apply the changes"
+    },
+    {
+      "text": "第 7 轮再切回 Claude Code 时，同样的增量同步逻辑生效",
+      "value": "turn 7",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 7 轮",
+      "quote": "If you switch back to Claude Code on turn 7, the exact same thing happens."
+    },
+    {
+      "text": "朴素做法是在第 6 轮重放第 1–5 轮",
+      "value": "turns 1–5",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 1–5 轮",
+      "quote": "replay turns 1–5 from scratch"
+    },
+    {
+      "text": "切回时，Codex 第 1–3 轮的 prompt cache 会完全失效",
+      "value": "turns 1–3",
+      "source_url": "https://x.com/ErwinWu000/status/2127418399672463751",
+      "as_written": "第 1–3 轮",
+      "quote": "Codex's prompt cache from turns 1–3 is completely invalidated"
+    }
+  ],
+  "cover": {
+    "headline": "从零搭多智能体编排器",
+    "highlight": "四个工程问题，逐层拆",
+    "big": {
+      "value": "4",
+      "unit": "层",
+      "label": "核心模块"
+    },
+    "glyph": {
+      "kind": "hub",
+      "center": {
+        "label": "编排器",
+        "tone": "hi"
+      },
+      "nodes": [
+        {
+          "label": "Claude Code",
+          "tone": "base"
+        },
+        {
+          "label": "Codex",
+          "tone": "base"
+        },
+        {
+          "label": "OpenCode",
+          "tone": "base"
+        },
+        {
+          "label": "DeepSeek",
+          "tone": "base"
+        }
+      ]
+    }
+  },
+  "cover_object": "nodes",
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "f496ce168c",
+    "tier": "official",
+    "via": "https://xiaohu.ai/article/multi-agent-orchestrator-scratch/",
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-04T01:23:53.366Z"
+  }
+}
