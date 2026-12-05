@@ -1,0 +1,374 @@
+{
+  "slug": "openai-agents-api-memory-history",
+  "date": "2026-12-05",
+  "category": "howto",
+  "publisher": "OpenAI",
+  "topics": [
+    "openai"
+  ],
+  "title": "OpenAI Agents API 跨会话记忆：memory 存笔记，history 搜旧对话",
+  "summary": "做客服、旅行预订这类 agent 时，最麻烦的是每次都要重新问偏好、翻不到上次的对话。OpenAI 在 Agents API 里把这两件事做成了 memory（可编辑笔记）和 history（历史会话搜索）两个工具，本文讲清它们各管什么、怎么挂载、怎么验证代理真的查到了。",
+  "ai_summary": "OpenAI 的 Agents API 把「跨会话记忆」做成两个工具：memory 是可编辑文本笔记（path + revision），代理能搜、读、建、改；history 是挂在 store 上的历史会话，代理能搜旧对话、读原始消息。用法是先建 store 拿 ID，填进 agent 或 session 的 tools，会话默认继承。两个 store 可独立开关。更新笔记要带 expected_revision 防并发覆盖。适合想让代理跨会话记住偏好、翻旧对话的开发者。限制：整篇在 beta 下，原文没写价格、配额、上限。",
+  "brief": [
+    "memory 存可编辑文本笔记，history 存挂到 store 的会话对话，两类数据各配一套检索接口。",
+    "store_id 填上就复用旧 store，省略就现场新建，整个工具不写就不启用。",
+    "覆盖 agent 的 tools 是整体替换，要保留的工具必须全部重写。",
+    "更新笔记要带回 expected_revision；遇到 409 或 503 先重读再重试。"
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "这是什么",
+      "blocks": [
+        {
+          "p": "让一个 agent 在多次会话之间「记得住事」，是助手类应用最常见的需求：这次问过用户喜欢靠窗还是过道，下次最好别再问；上次给过预订码，这次要能直接翻出来。OpenAI 的 Agents API 把这两件事拆成了两个可以单独配置的工具——memory（记忆）和 history（历史），并且作为官方原生能力提供。"
+        },
+        {
+          "p": "memory 是一堆可编辑的文本笔记，每条笔记有 path（用来定位）和 revision（版本号）；代理可以搜索、读取、创建、更新这些笔记。history 则是挂在某个 store 上的历史会话，代理可以搜索过去的对话，并读到原始消息。你的应用自己也能直接管理笔记、列出历史会话，还能查看每个工具具体检索回了什么。"
+        },
+        {
+          "p": "启用方式是在创建 agent 或创建 session 时，往 tools 里配置其中一个或两个工具。整篇文档都要求带 OpenAI-Beta: agents=v1 这个 beta 测试版请求头，示例里用的模型是 gpt-6.2-astra。"
+        }
+      ]
+    },
+    {
+      "h": "memory 与 history 各管什么",
+      "blocks": [
+        {
+          "p": "一句话区分：memory 存「结论」，history 存「原话」。前者适合放已经被提炼成一条条笔记的偏好、规则、事实；后者适合回看用户当时到底说了什么、上下文是什么。"
+        },
+        {
+          "p": "memory 的笔记是纯文本，靠 path 定位，带 revision 版本号。代理能搜、读、建、改；应用也可以用笔记的 id 去读、改、删。history 存的是挂在 store 上的会话，代理能搜旧对话、读原始消息；应用能列出 history store 里的 session，再用 session id 取回消息和工具调用记录。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "memory 存结论，history 存原话",
+            "subtitle": "琥珀色是各自独有的能力；其余是共有的检索操作",
+            "left": {
+              "label": "Memory（记忆）",
+              "sub": "可编辑文本笔记",
+              "items": [
+                {
+                  "label": "存什么",
+                  "tag": "path + revision + 文本",
+                  "state": "base"
+                },
+                {
+                  "label": "代理能",
+                  "tag": "搜索、读取",
+                  "state": "base"
+                },
+                {
+                  "label": "独有能力",
+                  "tag": "创建、更新笔记",
+                  "state": "hi"
+                }
+              ]
+            },
+            "right": {
+              "label": "History（历史）",
+              "sub": "挂到 store 的会话对话",
+              "items": [
+                {
+                  "label": "存什么",
+                  "tag": "会话对话",
+                  "state": "base"
+                },
+                {
+                  "label": "代理能",
+                  "tag": "搜索旧对话",
+                  "state": "base"
+                },
+                {
+                  "label": "独有能力",
+                  "tag": "读原始消息",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "应用侧也能直接管理笔记、列出历史会话。"
+          }
+        },
+        {
+          "p": "对大多数场景，两者可以搭配：memory 放「已经确认的偏好」，history 放「用户的原话和过程」。比如「用户喜欢过道座位」存成笔记，而「用户上周给的预订码」藏在历史对话里，需要时去搜。"
+        }
+      ]
+    },
+    {
+      "h": "快速上手：先建 store，再挂到 agent",
+      "blocks": [
+        {
+          "p": "官方给的流程很短：先建两个 store 拿到 ID，再把 ID 挂到 agent 上。之后创建的会话会默认继承这些配置。"
+        },
+        {
+          "p": "建 store 用 REST API：POST /v1/agents/memory_stores 和 POST /v1/agents/history_stores，两个请求都带 OpenAI-Beta: agents=v1 头，返回 JSON 里的 id 就是 store 的 UUID。接着创建 agent 时，在 tools 数组里填 {type: memory, store_id} 和 {type: history, store_id}。创建 session 时把返回的 agent id 作为 agent_id 传入即可。"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "按官方 quickstart 顺序接上记忆",
+            "subtitle": "示意：顺序按官方 quickstart",
+            "steps": [
+              {
+                "name": "建 store",
+                "tool": "REST API",
+                "desc": "POST memory_stores 和 history_stores，各拿一个 ID"
+              },
+              {
+                "name": "挂到 agent",
+                "tool": "tools 数组",
+                "desc": "把 store_id 填进 memory / history 工具"
+              },
+              {
+                "name": "开会话",
+                "tool": "POST sessions",
+                "desc": "会话默认继承 store，也能现场覆盖"
+              },
+              {
+                "name": "验证",
+                "tool": "items 接口",
+                "desc": "用 call_id 把函数调用和结果对上"
+              }
+            ]
+          }
+        },
+        {
+          "p": "也可以在创建 session 时临时覆盖：往 agent.tools 里加 history 工具，把 store_id 设成你想用的历史 store。文档用了一个旅行预订的例子：在会话里告诉代理「我的巴黎预订码是 ZX721」，这个会话就把预订码记进了历史；等这一轮完成，别的会话就能搜到它。"
+        }
+      ]
+    },
+    {
+      "h": "配置开关：复用、新建，还是干脆不挂",
+      "blocks": [
+        {
+          "p": "memory 和 history 可以各自独立配置。官方给了几条路径：沿用现有 store（store_id 填成同项目里该类型的 ID）；新建 store（工具写出来但省略 store_id，API 会在创建 session 时顺手建一个）；不挂某个工具（不需要就整个省略 memory 或 history）。"
+        },
+        {
+          "p": "有一个容易踩的坑：如果你覆盖了一个已保存 agent 的 tools，传进去的 agent.tools 会整体替换原来的列表，不是合并，所以想保留的工具都要重新写一遍。"
+        },
+        {
+          "p": "还有两个细节：memory 工具的返回里可能出现旧的别名 memory_store_id，请求里请统一用 store_id；文档示例里的 session 都不带沙箱，并且关掉了 Programmatic Tool Calling，这样代理才会直接调用这些工具。"
+        }
+      ]
+    },
+    {
+      "h": "笔记并发控制：expected_revision 防覆盖",
+      "blocks": [
+        {
+          "p": "笔记有三个要素：path（定位）、content（文本）、revision（版本号）。创建笔记时用 memory_store_id 指定放哪个 store，path 和 content 用 JSON 传。列笔记只返回元数据（id、path、revision），读到具体某条时才有正文。"
+        },
+        {
+          "p": "记忆工具默认会提示代理「去查相关笔记、保存或更新有用的信息」。你也可以在 tools 里给 memory 写自定义 instructions，比如「只在用户明确要求时才保存写作偏好；偏好变了就更新已有笔记」。注意自定义 instructions 会替换该 session 的默认记忆引导，新 session 要同样生效就得再写一遍。"
+        },
+        {
+          "p": "更新的关键是乐观锁（先读后写，写时检查版本有没有被别人改过）：先读笔记拿到 revision，更新时把读到的值作为 expected_revision 传回。官方示例里读到的 revision 是 1，就传 expected_revision=1；成功后 API 返回新的 revision，下次编辑或删除再用新值。这样能防止你的编辑覆盖掉别人并发的修改。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "记住这个规则",
+            "text": "更新和删除笔记前，先读一次拿到最新 revision；否则你的写操作可能覆盖别人刚做的修改。"
+          }
+        },
+        {
+          "fig": {
+            "type": "schematic",
+            "title": "一条笔记由 path、内容和 revision 组成",
+            "subtitle": "示意：琥珀色高亮的是笔记内容行",
+            "items": [
+              {
+                "glyph": {
+                  "kind": "doc",
+                  "lines": 3,
+                  "select": [
+                    2,
+                    2
+                  ]
+                },
+                "title": "Memory note",
+                "sub": "纯文本笔记",
+                "rows": [
+                  {
+                    "k": "定位",
+                    "v": "`path`，如 preferences.md"
+                  },
+                  {
+                    "k": "内容",
+                    "v": "`content` 纯文本"
+                  },
+                  {
+                    "k": "版本",
+                    "v": "`revision`；更新时传 `expected_revision`"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "如果 API 返回 409（冲突）或 503（服务暂时不可用），官方建议重新读一遍笔记，对比存储里的 content 和 revision 与你的改动再重试；特别提醒，编辑可能在 API 返回 503 之前就已经生效了。删除笔记也走同样的 expected_revision 检查，只是作为 query 参数传。"
+        }
+      ]
+    },
+    {
+      "h": "怎么确认代理查到了什么",
+      "blocks": [
+        {
+          "p": "一轮对话里两个工具可以同时用。想验证代理到底检索回了什么，官方的方法是：等这一轮结束，列出 session 的 items（示例带 order=asc&limit=100），然后按 call_id 把每个 function_call 和它的 function_call_output 对上，找 status 为 completed 的结果。这个示例里 output[0].text 就是 JSON 形式的结果。"
+        },
+        {
+          "p": "记忆搜索的结果（notes.search）按笔记 path 分组，matches 是一对一对的 [行号, 该行文字]，外加 match_count 和 returned_files。历史搜索的结果（history.search）则是一个 hits 数组，每条是消息片段，用 ref.session_id 看出自哪次会话、ref.item_id 定位原始消息；注意结果可能包含当前 session。"
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "记忆搜索结果是按笔记路径分组的匹配列表",
+            "subtitle": "示例：输出取自原文，琥珀色高亮命中行和计数",
+            "lang": "json",
+            "code": "{\n\"results\" : [\n{\n\"path\" : \"preferences.md\" ,\n\"matches\" : [[ 1 , \"Prefers aisle seats.\" ]],\n\"match_count\" : 1\n}\n],\n\"returned_files\" : 1\n}",
+            "highlight": [
+              5,
+              6,
+              9
+            ]
+          }
+        },
+        {
+          "p": "文档的完整示例最后给了一个「合体」效果：应用先在 memory store 里写了一条「prefers aisle seats」的笔记，再挂上存了预订码的历史 store，让代理用保存的偏好从靠窗和过道两个选项里选，并找出巴黎预订码。最终代理选了过道那一侧，还把预订码 ZX721 引用了出来。"
+        }
+      ]
+    },
+    {
+      "h": "管理 store：更新、删除和翻页",
+      "blocks": [
+        {
+          "p": "两种 store 都有对应的管理接口：列出项目里的 store、取单个、更新、删除。翻页规则要注意：memory_stores 和 history_stores 的列表在 has_more 为 true 时用 next 作为 page 参数翻页，即使 data 是空的也要继续翻；而列 memory notes 用的是 last_id 作为 after 参数。"
+        },
+        {
+          "p": "更新 store 时传 name、metadata 或两者；metadata 是整体替换，想保留的 key 都要写全。"
+        },
+        {
+          "p": "删除 history store 有一个要注意的点：删掉 store 之后，原来的 session 仍然能通过 session id 访问。要清理它们保存下来的工作，需要另外删除那些 session。"
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "价格与计费：memory / history 的存储和检索是否单独收费、怎么算，原文没有写。",
+            "配额与上限：笔记数量、store 数量、历史能存多久，原文没有写。",
+            "数据保留策略：历史消息保存多久、会不会自动过期，原文没有写。",
+            "跨项目共享：原文只提到 store_id 必须是同项目里的，跨项目复用没有说明。",
+            "正式版状态：整篇都要求 OpenAI-Beta: agents=v1，尚在 beta 测试。",
+            "与 compaction 的交互：上下文压缩时记忆和历史怎么处理，本页没有展开。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值在于：跨会话记住偏好和旧消息，能少问重复问题，也能让回答引用到之前的事实；对客服、旅行预订、个人助手这类多轮、跨会话场景最直接。代价是：要自己创建 store、管理 ID、处理分页和 revision 并发控制，而且目前都在 beta header 下。"
+        },
+        {
+          "list": [
+            "如果你要做「记住用户偏好/规则」的助手，先配 memory：用 path 给笔记分类，更新时带上 expected_revision。",
+            "如果你要引用用户说过的原话、查历史上下文，配 history，并复用同一个 history store_id，让多个会话可以一起搜索。",
+            "如果只想让某次会话临时记点东西，可以在创建 session 时省略 store_id，让 API 现场新建一个。",
+            "如果你暂时只用其中一个，直接省略另一个工具；覆盖 tools 时记得把要保留的全都写上。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Reuse memory and history across sessions | OpenAI API",
+      "publisher": "OpenAI",
+      "date": "2026-12-05",
+      "url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history"
+    },
+    "note": "本文接口、示例与结果 JSON 均出自 OpenAI 官方 Agents API 文档；hub、steps、note 旋钮等图为示意。"
+  },
+  "claims": [
+    {
+      "text": "官方示例里更新笔记前读到的 revision 是 1，把它作为 expected_revision 传回，可防止覆盖并发的修改。",
+      "value": "1",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "1",
+      "quote": "For the response above, set revision=1 ."
+    },
+    {
+      "text": "记忆搜索结果的 matches 用 [行号, 该行文字] 表示，示例中命中第 1 行「Prefers aisle seats.」。",
+      "value": "1",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "第 1 行",
+      "quote": "\"matches\" : [[ 1 , \"Prefers aisle seats.\" ]]"
+    },
+    {
+      "text": "示例里 match_count 为 1，表示这个笔记路径命中 1 条。",
+      "value": "1",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "1",
+      "quote": "\"match_count\" : 1"
+    },
+    {
+      "text": "示例里 returned_files 为 1，表示返回了 1 个文件。",
+      "value": "1",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "1",
+      "quote": "\"returned_files\" : 1"
+    },
+    {
+      "text": "检查检索结果时，官方示例用 limit=100 取回会话的 items。",
+      "value": "100",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "100",
+      "quote": "\"https://api.openai.com/v1/agents/sessions/ $session_id /items?order=asc&limit=100\""
+    },
+    {
+      "text": "如果更新笔记返回 409 或 503，官方建议先重读笔记、对比 content 和 revision 再重试。",
+      "value": "409 or 503",
+      "source_url": "https://developers.openai.com/api/docs/guides/agents-api/sessions/memory-and-history",
+      "as_written": "409 或 503",
+      "quote": "If the API returns 409 or 503 , read the note again and compare the stored content and revision with your intended change before retrying."
+    }
+  ],
+  "cover": {
+    "headline": "Agents API 记忆与历史",
+    "highlight": "让代理跨会话记住偏好和旧消息",
+    "glyph": {
+      "kind": "hub",
+      "center": {
+        "label": "Agent",
+        "tone": "base"
+      },
+      "nodes": [
+        {
+          "label": "记忆",
+          "tone": "hi"
+        },
+        {
+          "label": "历史",
+          "tone": "hi"
+        }
+      ]
+    }
+  },
+  "cover_object": "layers",
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "fd9991b634",
+    "tier": "official",
+    "via": "https://xiaohu.ai/article/openai-agents-api-memory-history/",
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-05T07:59:52.855Z"
+  }
+}
