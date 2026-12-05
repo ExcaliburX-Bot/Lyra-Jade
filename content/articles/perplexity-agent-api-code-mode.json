@@ -1,0 +1,420 @@
+{
+  "slug": "perplexity-agent-api-code-mode",
+  "date": "2026-12-03",
+  "category": "product",
+  "publisher": "Perplexity（Arav Srinivas）",
+  "title": "Perplexity Agent API 新增 Code Mode：模型写脚本并行调工具，原始数据不进上下文",
+  "summary": "做跨 6 家公司的财报研究，过去要让模型一轮一轮地调工具，原始 JSON、HTML 全塞进上下文；Perplexity 的 CEO 说，现在模型可以写一小段 JavaScript，把工具调用并行跑起来，只把需要的摘要或文件路径带回模型。",
+  "ai_summary": "Perplexity 给 Agent API 新增了 Code Mode。以前模型一次一个 JSON 调工具，每次都要完整往返，原始数据全塞进上下文；现在改为让模型写一小段 JavaScript，在嵌入的 QuickJS WebAssembly 运行时里并行跑工具，只把需要的带回上下文。作者举例：6 只股票的季度数据和财报电话会记录，一次并发发 12 次调用，原始 JSON 写盘，只回传路径或摘要。他说同样模型能提高准确度、降低成本，6 月试过的 Search as Code 是前身。对做批量检索、抓取、金融数据的 Agent 开发者更有用；帖子没给价格或准确率的量化对比。",
+  "brief": [
+    "代码跑在嵌入的 QuickJS WebAssembly 运行时里，直接处于智能体循环中，没有容器要启动。",
+    "web_search、fetch_url、people_search、finance_search、MCP 服务器、沙箱文件、shell 都走同一个 typed tools.* 接口。",
+    "早期版本是 6 月的 Search as Code（pplx_sdk），在 Linux 沙箱容器里跑 Python。",
+    "作者称，省掉冗余往返、原始数据不进上下文，用同样的模型也能改善准确度和成本。"
+  ],
+  "readMinutes": 6,
+  "sections": [
+    {
+      "h": "这是什么：给 Agent API 加一个“写代码调工具”的模式",
+      "blocks": [
+        {
+          "p": "12 月 3 日，Perplexity 的 CEO Arav Srinivas 在 X 上宣布，给 Perplexity Agent API 增加 Code Mode，对应参数名是 programmatic_tool_calling。这个 API 面向做智能体的开发者：让模型不仅能聊天，还能搜索网页、抓取页面、查金融数据、调用外部工具。"
+        },
+        {
+          "p": "Code Mode 改变的是模型调用工具的方式。以前是模型输出一个工具调用、等结果回来、再输出下一个，一次一个 JSON 回合；现在改成模型写一小段 JavaScript，由脚本并行调用工具、处理返回结果，只把需要的东西带回上下文。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话",
+            "text": "把“模型逐条指挥工具”换成“模型写一段胶水代码，代码去指挥工具”。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "旧方式为什么又慢又贵？",
+      "blocks": [
+        {
+          "p": "作者把传统的逐条工具调用比作慢而贵的 for 循环：每一次搜索、抓页、API 调用，都要让模型完整走一轮往返，而且原始数据（HTML、转录文本、JSON）会整段倒进上下文窗口。上下文窗口是模型的工作内存，容量有限，还按 token 计费。"
+        },
+        {
+          "p": "作者说，做一个比较宽的研究任务时，光收集输入就可能烧掉几十次前向（模型完整推理一次），工作内存也被原始文本塞满。也就是说，很多成本和上下文都花在搬运原料上，而不是花在思考和判断上。"
+        },
+        {
+          "callout": {
+            "kind": "intuition",
+            "title": "打个比方",
+            "text": "作者把 LLM 比作 CPU、上下文比作稀缺内存、磁盘比作存储、工具比作 I/O。逐条 JSON 调用就像同步阻塞 I/O：每个原始字节都被拷进内存。Code Mode 想做的是让确定性逻辑在内存之外跑，慢 I/O 异步化。"
+          }
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "逐条 JSON 调用 vs Code Mode：原始数据不再进上下文",
+            "subtitle": "琥珀色是 Code Mode 的差异点",
+            "left": {
+              "label": "逐条 JSON 调用",
+              "sub": "一次一个回合",
+              "items": [
+                {
+                  "label": "工具调用",
+                  "tag": "一次一个 JSON 回合",
+                  "state": "base"
+                },
+                {
+                  "label": "模型往返",
+                  "tag": "每次调用完整走一轮",
+                  "state": "base"
+                },
+                {
+                  "label": "原始数据",
+                  "tag": "HTML/JSON 进上下文",
+                  "state": "base"
+                },
+                {
+                  "label": "运行环境",
+                  "tag": "依赖逐次模型往返",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "Code Mode",
+              "sub": "脚本并行 + QuickJS",
+              "items": [
+                {
+                  "label": "工具调用",
+                  "tag": "脚本并行跑",
+                  "state": "hi"
+                },
+                {
+                  "label": "模型往返",
+                  "tag": "胶水逻辑在上下文之外",
+                  "state": "hi"
+                },
+                {
+                  "label": "原始数据",
+                  "tag": "写盘，只回传路径/摘要",
+                  "state": "hi"
+                },
+                {
+                  "label": "运行环境",
+                  "tag": "嵌入式 QuickJS，无容器",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "作者的说法：省掉冗余往返、原始数据不进上下文，用同样模型改善准确度和成本"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Code Mode 怎么跑：胶水逻辑移到上下文之外",
+      "blocks": [
+        {
+          "p": "Code Mode 把那些确定性的胶水工作放进代码，在模型上下文之外完成：并行扇出（把一个任务拆成多个请求同时发）、分支、去重、过滤、把原始文件写盘。这些步骤不需要模型逐项思考，代码直接执行。"
+        },
+        {
+          "p": "运行环境是嵌入的 QuickJS WebAssembly 运行时，直接嵌在智能体循环里。作者强调两点变化：没有容器要启动，也没有只面向搜索的独立库。再配合 exec_wait，慢速 I/O 可以异步进行——这是让智能体循环更像操作系统内核的关键。"
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "QuickJS 是什么",
+            "text": "QuickJS 是一个轻量 JavaScript 引擎；以 WebAssembly 形式嵌入后，可以在现有进程里直接跑脚本，省掉启动完整容器的开销。"
+          }
+        },
+        {
+          "fig": {
+            "type": "quote",
+            "title": "作者用操作系统类比解释这次改动",
+            "subtitle": "原文引语",
+            "text": "If you think of the LLM as the CPU, context as scarce RAM, disk as storage, and tools as I/O, one-by-one JSON tool calling is basically synchronous blocking I/O where every raw byte gets copied into RAM.",
+            "zh": "把 LLM 当 CPU、上下文当稀缺内存、磁盘当存储、工具当 I/O，那么逐条 JSON 调用基本就是同步阻塞 I/O——每个原始字节都被拷进内存。",
+            "who": "Arav Srinivas",
+            "role": "Perplexity CEO，帖子作者",
+            "source_url": "https://x.com/AravSrinivas/status/2128582554756501684"
+          }
+        }
+      ]
+    },
+    {
+      "h": "一个例子：6 只股票、12 次调用怎么分流",
+      "blocks": [
+        {
+          "p": "作者举了一个例子：如果一个智能体要拿 6 只股票的季度数据和财报电话会记录，它会一次并发发起 12 次调用，把原始 JSON 写到磁盘，只把文件路径或一份紧凑摘要带回模型。除非模型真的决定细看某个文件，否则原始材料不会进上下文。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "作者举例：一次脚本，6 只股票并发 12 次调用",
+            "subtitle": "单位：只股票 / 次并发调用 / 个接口；均为作者举例",
+            "items": [
+              {
+                "value": 6,
+                "unit": "只股票",
+                "label": "研究范围",
+                "note": "作者举的例子"
+              },
+              {
+                "value": 12,
+                "unit": "次并发调用",
+                "label": "一次脚本发出",
+                "note": "作者举的例子"
+              },
+              {
+                "value": 1,
+                "unit": "个 tools.* 接口",
+                "label": "统一工具入口",
+                "note": "原话 single typed tools.* interface"
+              }
+            ]
+          }
+        },
+        {
+          "fig": {
+            "type": "route",
+            "title": "原始数据写盘，只有摘要和路径回到上下文",
+            "subtitle": "示意：local 是磁盘/代码，cloud 是模型上下文",
+            "root": {
+              "label": "一次脚本",
+              "sub": "模型写的小段 JavaScript"
+            },
+            "branches": [
+              {
+                "tone": "local",
+                "label": "磁盘 / 代码",
+                "items": [
+                  "12 次调用的原始 JSON",
+                  "HTML、转录文本",
+                  "去重、过滤、分支"
+                ],
+                "note": "在上下文之外完成"
+              },
+              {
+                "tone": "cloud",
+                "label": "上下文窗口",
+                "items": [
+                  "文件路径",
+                  "紧凑摘要"
+                ],
+                "note": "模型决定细看时才读回原始文件"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "一个 tools.* 接口，统一所有工具",
+      "blocks": [
+        {
+          "p": "在 Agent API 里启用的任何工具，都通过同一个有类型的 tools.* 接口暴露。作者列出的包括 web_search（网页搜索）、fetch_url（抓取 URL）、people_search（人物搜索）、finance_search（金融搜索）、MCP 服务器、沙箱文件、shell。这让一段好模型生成的脚本，可以按任务把这些工具混着用。"
+        },
+        {
+          "fig": {
+            "type": "schematic",
+            "title": "一个 tools.* 接口，统一调用各类工具",
+            "subtitle": "示意：琥珀色是这次脚本的入口，其余是可调用的工具",
+            "items": [
+              {
+                "glyph": {
+                  "kind": "hub",
+                  "center": {
+                    "label": "tools.*",
+                    "tone": "hi"
+                  },
+                  "nodes": [
+                    {
+                      "label": "web_search",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "fetch_url",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "people_search",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "finance_search",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "MCP 服务器",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "沙箱文件",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "shell",
+                      "tone": "base"
+                    }
+                  ]
+                },
+                "title": "脚本经由一个类型化接口调用工具",
+                "sub": "工具按任务混用",
+                "rows": [
+                  {
+                    "k": "接口",
+                    "v": "`tools.*`"
+                  },
+                  {
+                    "k": "可混用",
+                    "v": "搜索、抓取、金融、MCP、shell 等"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "和 6 月版本的差别在哪",
+      "blocks": [
+        {
+          "p": "这次不是第一次尝试。作者说，6 月试过一个早期版本叫 Search as Code（pplx_sdk）：让智能体在一个 Linux 沙箱容器里跑 Python，来扇出检索请求。"
+        },
+        {
+          "p": "现在的变化是：语言换成 JavaScript，运行环境换成嵌入的 QuickJS WebAssembly，直接跑在智能体循环里。省掉了容器启动，也不再是只服务搜索的独立库，因此可以把搜索之外的工具一起编排。"
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "价格或计费变化：帖子说降低成本，但没有给每任务成本、token 消耗或账单对比。",
+            "准确度变化：说提高准确度，但没有 benchmark、测试集、对比模型或错误率数字。",
+            "哪些模型能稳定写出可用脚本、脚本失败时怎么重试：没写。",
+            "12 次并发这类规模是否受速率限制、QuickJS 沙箱的权限边界：没写。",
+            "Code Mode 是默认开启还是要显式传参数、什么时候全量可用：帖子只给了文档链接。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值在于：如果你的智能体要做批量检索、抓取页面、查金融数据或多工具编排，Code Mode 能减少模型往返、把原始数据挡在上下文外，理论上更快、更省，作者还说同样的模型准确度更高。"
+        },
+        {
+          "p": "代价是：它依赖模型能稳定写出短脚本；脚本出错时要调试，而这次没有公开可复现的量化对比来验证改善幅度。"
+        },
+        {
+          "list": [
+            "如果你在 Agent API 上做多步检索、批量抓取或金融数据汇总，值得试 Code Mode，重点看你的模型生成的脚本稳不稳定。",
+            "如果你只是偶尔调一两个工具，逐条 JSON 调用已经够用，迁移收益不大。",
+            "如果你在评估要不要换方案，建议用固定任务集自己测一遍延迟、成本和正确率，因为官方这次没给可比数字。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "We added Code Mode (programmatic_tool_calling) to the Perplexity Agent API",
+      "publisher": "Perplexity（@AravSrinivas）",
+      "date": "2026-12-03",
+      "url": "https://x.com/AravSrinivas/status/2128582554756501684"
+    },
+    "more": [],
+    "note": "文章只有一条 X 帖子作为材料；route 图是示意，任务规模来自作者举例，“6 只股票、12 次调用”是作者举的例子而非实测基准；“成本更低、准确度更高”是帖子作者的说法，帖子没有给出量化对比。"
+  },
+  "claims": [
+    {
+      "text": "作者举例说，一个智能体需要拿 6 只股票的季度数据和财报电话会记录。",
+      "value": "6",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "6 只股票",
+      "quote": "across 6 tickers"
+    },
+    {
+      "text": "同一个例子里，脚本一次并发发起 12 次调用。",
+      "value": "12",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "12 次调用",
+      "quote": "it fires 12 calls concurrently"
+    },
+    {
+      "text": "Perplexity 在 6 月试过更早的版本 Search as Code（pplx_sdk）。",
+      "value": "June",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "6 月",
+      "quote": "We tried an earlier version of this in June"
+    },
+    {
+      "text": "作者说，宽研究任务可能烧掉几十次模型前向。",
+      "value": "dozens",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "几十次",
+      "quote": "burning dozens of forward passes and filling working memory with raw text"
+    },
+    {
+      "text": "所有启用的工具通过一个类型化的 tools.* 接口暴露。",
+      "value": "single",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "一个",
+      "quote": "a single typed tools.* interface"
+    },
+    {
+      "text": "Arav Srinivas 在 2026 年 12 月 3 日发布这条消息。",
+      "value": "2026-12-03",
+      "source_url": "https://x.com/AravSrinivas/status/2128582554756501684",
+      "as_written": "12 月 3 日"
+    }
+  ],
+  "cover": {
+    "headline": "Code Mode：并行调工具",
+    "highlight": "原始数据不再塞满上下文",
+    "big": {
+      "value": "12",
+      "unit": "次并发调用",
+      "label": "作者举例：6 只股票"
+    },
+    "glyph": {
+      "kind": "hub",
+      "center": {
+        "label": "脚本",
+        "tone": "hi"
+      },
+      "nodes": [
+        {
+          "label": "搜索",
+          "tone": "base"
+        },
+        {
+          "label": "抓取",
+          "tone": "base"
+        },
+        {
+          "label": "金融",
+          "tone": "base"
+        },
+        {
+          "label": "MCP",
+          "tone": "base"
+        }
+      ]
+    }
+  },
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "010ab18268",
+    "tier": "official",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-05T19:02:04.021Z"
+  }
+}
