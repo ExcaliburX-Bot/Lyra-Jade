@@ -1,0 +1,782 @@
+{
+  "slug": "minimax-forge-v2-agent-rl",
+  "date": "2026-12-04",
+  "category": "product",
+  "publisher": "MiniMax",
+  "title": "MiniMax 公开 Forge V2.0：M4 背后的万卡 Agent RL 系统（3T 参数、1M 上下文）",
+  "summary": "想让 AI 自己学会用工具、跑长任务，得让万卡集群一边「生成数据」一边「学习」。MiniMax 这篇博客拆开了支撑 M4 的 Forge V2.0：怎么预测流量、怎么在训练和推理之间切换、怎么把多个专家模型合进一个模型。",
+  "ai_summary": "MiniMax 公开了支撑开源模型 M4 的强化学习训练系统 Forge V2.0，讲在 3T 参数、1M 上下文、万卡集群下让模型「自己生成轨迹、自己学」的稳定性、正确性与吞吐问题。核心是把被动响应改成预测式调度：AFlow 每 5 秒预测工具调用剩余耗时，调度器据此提前做 P/D 热切换（5–10 秒原地完成），官方称预测式调度把 Rollout 有效吞吐比固定配比提升 51%，Fast MegaEngine 把长尾轨迹耗时缩短约 60%；训推逐位一致的代价是端到端效率为对齐前的 95.64%。另有专家热切换（3T 权重切换 10 秒以下）和按故障分级的容错。对做 RL 基础设施的团队最有参考价值；原文没有价格和上线信息。",
+  "brief": [
+    "M4 的 RL 每天在万卡集群上并行跑几十组 Domain-Expert RL 与 MOPD 实验。",
+    "预测式调度把 P/D 热切换做到 5–10 秒原地完成，AFlow 每 5 秒预测一次工具调用剩余耗时。",
+    "3T 模型的权重切换耗时被压到 10 秒以下；专家权重差异压缩后只占完整权重的 1%–10%。",
+    "推理实例崩溃后约 7 秒原地恢复，算上识别崩溃全流程最长不超过一分钟。"
+  ],
+  "readMinutes": 10,
+  "sections": [
+    {
+      "h": "这是什么：MiniMax 用来练 M4 的 RL 系统",
+      "blocks": [
+        {
+          "p": "Forge 是 MiniMax 自研的强化学习（RL）训练系统。RL 和普通训练最大的不同：模型先自己「rollout」——在环境里跑任务、调用工具、生成一条条轨迹，再拿这些轨迹当教材训练自己。官方称 M4 在代码、长程 Agent、多模态上达到开源模型的 SOTA（state of the art，即同类开源模型里的当前最好水平），而 RL 是把训练算力转化成智能的关键引擎。"
+        },
+        {
+          "p": "Forge V1.0 先跑通了「黑盒、白盒 Agent 能不能训」；V2.0 要解决规模问题：3T 参数、1M 上下文、万卡集群（约一万张 GPU 组成的大规模集群）下的 RL Scaling。这篇博客不是产品介绍，而是一份工程说明书，讲他们怎么让万卡集群稳定地一边生成数据一边学习。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "M4 的 RL 要啃的四个硬指标",
+            "subtitle": "数据来自 MiniMax Forge V2.0 博客；tok/s 为 32 请求并发下的总吞吐",
+            "items": [
+              {
+                "value": 3,
+                "unit": "T",
+                "label": "模型参数规模",
+                "note": "RL 要支撑的模型大小"
+              },
+              {
+                "value": 1,
+                "unit": "M",
+                "label": "最长上下文",
+                "note": "长程 Agent 轨迹"
+              },
+              {
+                "value": 10000,
+                "unit": "卡",
+                "label": "集群规模",
+                "note": "每天并行几十组实验"
+              },
+              {
+                "value": 4550,
+                "unit": "tok/s",
+                "label": "Fast MegaEngine 并发吞吐",
+                "note": "32 请求并发"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "为什么「自己练自己」这么难：三个卡点",
+      "blocks": [
+        {
+          "p": "预训练里，数据和更新是两条线；RL 是个闭环——训练吃的正是自己 rollout 出来的轨迹，而 rollout 又受上一轮训练影响。所以「生成」这一步干得好不好，直接决定训练质量。"
+        },
+        {
+          "p": "MiniMax 把难点归纳成三个：稳定性（会不会训着训着崩）、正确性（训和推的数值规则是否一致）、吞吐（每张卡跑得快不快、练得快不快）。这三者决定一共能跑多少组实验、过多少数据、多少结论可信。M4 的 RL 每天在万卡集群上并行跑几十组 Domain-Expert RL 与 MOPD 实验：前者是各领域各自训专精模型，后者是把多个专家在线蒸馏、合进一个模型——先分后合。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "V1.0 回答「能不能训」，V2.0 回答「万卡规模怎么训」",
+            "subtitle": "琥珀色是 V2.0 新攻克的几件事",
+            "left": {
+              "label": "Forge V1.0",
+              "sub": "跑通端到端 RL",
+              "items": [
+                {
+                  "label": "黑盒/白盒 Agent 端到端 RL",
+                  "state": "base"
+                },
+                {
+                  "label": "初步系统性能优化",
+                  "state": "base"
+                },
+                {
+                  "label": "代码层隔离 Agent 逻辑",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "Forge V2.0",
+              "sub": "支撑 M4 研发",
+              "items": [
+                {
+                  "label": "3T / 1M / 万卡 RL Scaling",
+                  "state": "hi"
+                },
+                {
+                  "label": "预测式 Rollout 调度",
+                  "state": "hi"
+                },
+                {
+                  "label": "训推逐位一致",
+                  "state": "hi"
+                },
+                {
+                  "label": "专家热切换 + Checkpoint Service",
+                  "state": "hi"
+                },
+                {
+                  "label": "AFlow 独立框架",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "V2.0 在 V1.0 的「能不能训」之上，解决规模、稳定性和效率问题。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "怎么预测流量、消除长尾",
+      "blocks": [
+        {
+          "p": "传统做法是「请求来了再响应」——被动地在 P（prefill，预填充）和 D（decode，解码）之间切换同一批卡的角色。但 MiniMax 指出一个关键点：RL rollout 是封闭、全局受控的系统，总并发是自己设的，每个 session 跑到第几轮、在调什么工具、攒了多长上下文，系统全知道。未来一段时间的推理需求完全可以提前算出来。"
+        },
+        {
+          "p": "于是他们做了预测式调度：AFlow 维护一张全局 Session 表，实时预测每个工具调用还剩多久、结果多长，每 5 秒交给 Forge 的全局调度器；调度器再结合 prefill/decode 的实测 profile，算出最优 P/D 配比，收益超过阈值就真的切。这招能成立的前提是切换代价足够小——Forge 在 M4 上做到了 5–10 秒的原地 P/D 热切换。相比固定配比和滞后式切换，预测式调度把 Rollout 有效吞吐（轨迹完成数）分别提升 51% 和 13%。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "预测式调度：全局调度器当总指挥",
+            "subtitle": "示意：琥珀色是 Forge 全局调度器；各模块状态每 5 秒汇总一次",
+            "glyph": {
+              "kind": "hub",
+              "center": {
+                "label": "Forge 调度器",
+                "tone": "hi"
+              },
+              "nodes": [
+                {
+                  "label": "AFlow 状态预测",
+                  "tone": "base"
+                },
+                {
+                  "label": "Trainer",
+                  "tone": "base"
+                },
+                {
+                  "label": "Fast MegaEngine",
+                  "tone": "base"
+                },
+                {
+                  "label": "Expert 节点",
+                  "tone": "base"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "p": "预测式调度解决常规负载，但长程 Agent 任务里，少数慢轨迹会拖住整批：on-policy 模式下 iteration 末尾大量 GPU 空等；Partial Rollout 模式下，最慢的那条卡在窗口头部，挡住后面已完成的轨迹。"
+        },
+        {
+          "p": "于是引入 Semi-Async + Fast MegaEngine：训练阶段保留少量算力，让没跑完的长尾轨迹继续用工具和推理。Fast MegaEngine 是针对 M4 的低延迟推理引擎，融合了稀疏注意力、MoE 和 DSpark 投机解码（用一个小的 draft 模型猜主模型要说什么，猜中省时间）。DSpark 接受长度设为 5 时，单请求吞吐超过 835 tok/s；32 请求并发下总吞吐 4,550 tok/s。实际长程任务里，长尾轨迹推理耗时缩短约 60%，Rollout 端到端提速 1.2×–1.3×。"
+        }
+      ]
+    },
+    {
+      "h": "训和推怎么做到「同一条规则」",
+      "blocks": [
+        {
+          "p": "RL 训练吃的是自己 rollout 的轨迹，所以训和推两侧的数值行为必须高度一致，算法更新才立得住。Forge V2.0 的目标是让训推前向逐位一致（bit-wise alignment）成为常态配置。做法是保证批次不变性（GEMM 不跨 k 拆分、TP 归约走固定求和树）、逐模块对齐（两侧用同样的量化、同样或等价的 kernel）。"
+        },
+        {
+          "p": "难点在于「完全一致」通常要牺牲性能。他们的原则是优先优化 rollout 里耗时占比大的部分：MoE 让训练侧直接调用推理侧的 MegaMoE；推理里占比很小的模块（如 RMSNorm）反过来让推理复刻训练实现。最终代价如下——训练 87.50%、推理 97.25%、端到端 95.64%，整体只损失几个百分点，原文还注明「没有到达极限」。"
+        },
+        {
+          "fig": {
+            "type": "columns",
+            "title": "为「训推同一条规则」，整体效率只损失几个百分点",
+            "subtitle": "效率比 = 对齐后 ÷ 对齐前，越高越好",
+            "note": "原文注明「该效率还没有到达极限」。",
+            "items": [
+              {
+                "label": "训练",
+                "value": 87.5,
+                "display": "87.50%"
+              },
+              {
+                "label": "推理",
+                "value": 97.25,
+                "display": "97.25%"
+              },
+              {
+                "label": "端到端",
+                "value": 95.64,
+                "display": "95.64%"
+              }
+            ]
+          }
+        },
+        {
+          "p": "其余几项训推协同优化，各自解决一个具体瓶颈："
+        },
+        {
+          "list": [
+            "Tree-MSA：把同一轨迹的多个分支合并成前缀树再展平，消除长程多轮交互里的前缀重复计算。AutomationBench 上训练后段单步加速 1.77×。",
+            "Rollout-Driven EPLB：3T MoE 模型专家负载不均会拖累训推效率，他们直接用 rollout 阶段逐 token 的路由记录来做专家负载均衡。相比无 EPLB 基线，训练效率提升约 15%，推理 Decode 吞吐提升 18%，Prefill 小 EP 场景提升 6%。",
+            "DSpark 联合训练 + RAR：冻结的 draft 模型会随主模型策略漂移，接受长度从前 10 步均值 4.42 掉到最后 10 步的 4.23；加上 Rollout Anchor Replay（只在实际发生投机的位置采样训练），全程稳在 4.4–4.6。",
+            "Shared Vision Encoder：多模态 RL 里同一张图训推各算一遍是浪费。让 Vision Encoder 训推共用后，多模态 RL 端到端吞吐提升 5%–10%。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "全篇优化一张表：各解决了什么、赚了多少",
+            "subtitle": "数字均相对各自的基线",
+            "columns": [
+              "优化",
+              "解决什么",
+              "关键数字"
+            ],
+            "rows": [
+              [
+                "预测式调度",
+                "常规负载下 P/D 配比",
+                "+51%（vs 固定配比）/+13%（vs 滞后切换）"
+              ],
+              [
+                "Semi-Async + Fast MegaEngine",
+                "慢轨迹拖长尾",
+                "长尾耗时 −60%，Rollout 1.2×–1.3×"
+              ],
+              [
+                "训推逐位一致",
+                "生成/学习规则一致",
+                "端到端效率 95.64%"
+              ],
+              [
+                "Tree-MSA",
+                "长程多轮前缀重复",
+                "训练后段单步 1.77×"
+              ],
+              [
+                "Rollout-Driven EPLB",
+                "3T MoE 专家负载不均",
+                "训练 +15%、Decode +18%、Prefill +6%"
+              ],
+              [
+                "RAR",
+                "draft 模型策略漂移",
+                "EAL 稳在 4.4–4.6"
+              ],
+              [
+                "Shared Vision Encoder",
+                "多模态重复算图",
+                "端到端 +5%–10%"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "几十个专家怎么共用一个算力池",
+      "blocks": [
+        {
+          "p": "AFlow 是把 Agent 执行和环境管理从 Forge 里拆出来的独立框架，通过兼容 OpenAI / Anthropic API 的网关无侵入接入各种 Harness（如 Claude Code、Codex、OpenCode、MiniMax Code）。M4 研发期间，AFlow 日常运行 40+ 组 harness×任务组合和数百万个沙盒。"
+        },
+        {
+          "p": "MOPD 阶段，一个实验可能同时挂着 40 多个垂直领域专家模型给 student 轨迹打分。各领域请求量极不均匀，每个专家独占实例会大量空闲。解法是让多个专家共享实例做时分复用，前提是切换够快。Checkpoint Service 把权重预读到分布式存储池，切换时通过 RDMA 高速拉取。更进一步做「基于权重差异的热切换」：专家都从同源基座微调而来，权重差异小，压缩后只占完整权重的 1%–10%，最终把 3T 模型的权重切换耗时压到 10 秒以下。"
+        },
+        {
+          "p": "调度上，平时只在候选专家排队明显更多时才切换；一旦下一个训练 batch 只差某几个未打分样本就能发车，也会优先清空卡住队头的专家负载。"
+        },
+        {
+          "p": "算法侧，Expert RL 沿用 CISPO（按组内总 token 归一化、对重要性权重做单侧截断并停梯度的策略优化方法）；MOPD 复用同一套目标，只在 sampled token 上算信号，97% 以上的生成 token 能转化为有效梯度，省去额外的 Reward 环节。最终交付集合是 28 个专家，实际研发中滚动迭代的数量更多。"
+        },
+        {
+          "p": "长上下文专家（192K、512K）的合入用「多阶段扩长度训练」：先在 32K 短窗口训前缀，再按需扩到 64K 或 128K。在 DeepSWE v1.1、ProgramBench、AutomationBench 上，前缀阶段只用全长 10%–15% 的卡时就追平了 80% 以上的差距，扩长后不到 40% 算力即可追平或略超专家；全长起训要消耗 2.5 倍以上算力仍未追平。"
+        },
+        {
+          "p": "3T 规模还依赖 FP4 低精度训练。M4 从中期训练引入 QAT（量化感知训练），SFT 与 RL 全程保持和线上推理一致的低精度配置。两个坑：小学习率下单步更新小于 FP4 半格宽度，384 个路由专家的 4-bit 码字几乎不跳格——解法是加载高精度 SFT master weights 起步、同步时用随机舍入；将 AdamW 的 ε 从预训练/SFT 里极小的取值（原文举例 10⁻¹⁵）调高到残差噪声与有效梯度之间（原文举例 1×10⁻⁷）以滤除背景残差，Muon 动量从 0.95 下调到 0.80 消除早期过冲。"
+        }
+      ]
+    },
+    {
+      "h": "卡坏了怎么办",
+      "blocks": [
+        {
+          "p": "万卡集群上每天几十组实验，软硬件故障是常态。RL 容错比预训练复杂：Trainer 和 Rollout 对故障容忍度不同，长程轨迹已在沙箱里跑很久，整个重提交代价大。主线是「先让状态损失最小，再让恢复代价最低，最后让资源不空转」，落到四项工作："
+        },
+        {
+          "list": [
+            "每个 iter 异步快照：回退不超过一个 iter。写盘与 rollout 并行不占关键路径；持久化后内存交给 rollout 当 KV Cache 池。",
+            "HBM 常驻权重：推理实例崩溃后约 7 秒原地恢复；算上识别崩溃的时间，全流程最长不超过一分钟，恢复期间沙箱连接不断、长程轨迹不丢。",
+            "按故障类型分级：偶发故障原地重启；ECC、网卡这类硬件故障从备机池换节点，任务不用整体重启。",
+            "可抢占备机池：备机平时当低优先级 Rollout 节点，同时贡献 DRAM 和 SSD 扩充存储池；可随时被高优任务抢占，也能秒级顶替故障机。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "capacity",
+            "title": "推理实例崩了，约 7 秒原地恢复",
+            "subtitle": "单位：秒，越短越好",
+            "unit": "秒",
+            "max": 60,
+            "thresholds": [
+              {
+                "value": 7,
+                "label": "原地恢复"
+              },
+              {
+                "value": 60,
+                "label": "全流程上限"
+              }
+            ],
+            "items": [
+              {
+                "label": "HBM 常驻权重原地恢复",
+                "value": 7,
+                "display": "约 7 秒",
+                "tone": "good"
+              },
+              {
+                "label": "含识别崩溃的全流程",
+                "value": 60,
+                "display": "最长 1 分钟",
+                "tone": "warn"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "训练总成本、总卡时、电力消耗：全文没给。",
+            "预测式调度 51%/13%、EPLB 15%/18%/6% 等数字对应的具体基准任务、模型规模和完整对照条件：只给了相对提升，没有逐项展开。",
+            "M4 在公开榜单上的具体分数：只说达到开源模型 SOTA 水平，没有列分数。",
+            "Forge 或 AFlow 是否开源、什么时候开源：没有提。",
+            "消费级价格、模型上线时间：这是训练系统博客，没有产品信息。",
+            "FP4 各赛道的具体学习率等超参：只举了例子，没有逐一列出。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值：这是一份相当完整的万卡级 Agent RL 工程实录，覆盖调度、训推一致、专家复用、容错、低精度训练全链路，细节密度高。代价：信息密度大、术语多，读起来需要一定的大模型训练背景。"
+        },
+        {
+          "list": [
+            "如果你在做大模型 RL 基础设施或训练平台：值得精读，预测式调度、Checkpoint Service、训推逐位一致、按故障分级容错都是可直接借鉴的设计。",
+            "如果你是 RL 算法研究员：CISPO、MOPD 的 Staged Horizon Expansion、FP4 的随机舍入和优化器超参调整值得对照自己的实验。",
+            "如果你只关心 M4 用起来怎么样：这篇几乎没有产品层信息，建议去看 M4 的模型发布和评测。",
+            "如果你在中小规模做 RL：很多设计依赖万卡规模和自研引擎，不能直接照搬；但「先让损失最小、再让恢复代价最低」的容错思路是通用的。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Forge V2.0：支撑MiniMax M4的万卡Agent RL系统与算法 - MiniMax Research",
+      "publisher": "MiniMax",
+      "date": "2026-12-04",
+      "url": "https://www.minimax.cn/blog/forge-v2"
+    },
+    "note": "所有数字均来自 MiniMax 官方博客；示意图均为结构示意，任务名与模块关系做了简化；「4,550 tok/s」等吞吐是官方在特定并发条件下的报告值。"
+  },
+  "claims": [
+    {
+      "text": "Forge V2.0 要攻克的模型参数规模是 3T",
+      "value": "3T",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "3T",
+      "quote": "我们进一步攻克了 3T 参数、1M 上下文、万卡集群规模下的 RL Scaling 难题"
+    },
+    {
+      "text": "Forge V2.0 要攻克的最长上下文是 1M",
+      "value": "1M",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "1M",
+      "quote": "我们进一步攻克了 3T 参数、1M 上下文、万卡集群规模下的 RL Scaling 难题"
+    },
+    {
+      "text": "RL 训练的集群规模是万卡",
+      "value": "万卡",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "万卡",
+      "quote": "我们进一步攻克了 3T 参数、1M 上下文、万卡集群规模下的 RL Scaling 难题"
+    },
+    {
+      "text": "M4 的 RL 每天在万卡集群上并行跑几十组 Domain-Expert RL 与 MOPD 实验",
+      "value": "几十组",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "几十组",
+      "quote": "M4 的 RL 每天在万卡集群上常态化的并行跑着几十组 Domain-Expert RL 与 MOPD 实验"
+    },
+    {
+      "text": "AFlow 每 5 秒把状态预测交给 Forge",
+      "value": "每5s",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "每 5 秒",
+      "quote": "把预测结果以固定的时间间隔交给 Forge （事实上是每5s）"
+    },
+    {
+      "text": "P/D 热切换做到 5–10 秒原地完成",
+      "value": "5–10s",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "5–10 秒",
+      "quote": "Forge 在 M4 上实现了 5–10s 的原地 P/D 热切换"
+    },
+    {
+      "text": "预测式调度比固定配比提升 Rollout 有效吞吐 51%",
+      "value": "51%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "51%",
+      "quote": "相比固定配比与滞后式的切换，预测式调度将 Rollout 阶段有效吞吐（Trajectory 完成数）分别提升了51%和13%"
+    },
+    {
+      "text": "预测式调度比滞后式切换提升 Rollout 有效吞吐 13%",
+      "value": "13%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "13%",
+      "quote": "相比固定配比与滞后式的切换，预测式调度将 Rollout 阶段有效吞吐（Trajectory 完成数）分别提升了51%和13%"
+    },
+    {
+      "text": "DSpark 接受长度设为 5 时，单请求吞吐超过 835 tok/s",
+      "value": "835 tok/s",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "835 tok/s",
+      "quote": "在 DSpark 接受长度为 5 时,单请求吞吐超过 835 tok/s"
+    },
+    {
+      "text": "DSpark 接受长度为 5",
+      "value": "5",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "5",
+      "quote": "在 DSpark 接受长度为 5 时"
+    },
+    {
+      "text": "32 请求并发下 Fast MegaEngine 总吞吐达 4,550 tok/s",
+      "value": "4,550 tok/s",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "4,550 tok/s",
+      "quote": "32 请求并发下总吞吐达 4,550 tok/s"
+    },
+    {
+      "text": "Fast MegaEngine 测试并发数为 32 请求",
+      "value": "32",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "32",
+      "quote": "32 请求并发下总吞吐达 4,550 tok/s"
+    },
+    {
+      "text": "长尾轨迹推理耗时缩短约 60%",
+      "value": "60%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "约 60%",
+      "quote": "这套方案将长尾轨迹的推理耗时缩短了约 60%"
+    },
+    {
+      "text": "Rollout 端到端提速 1.2×–1.3×",
+      "value": "1.2×–1.3×",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "1.2×–1.3×",
+      "quote": "Rollout 端到端提速 1.2×–1.3×"
+    },
+    {
+      "text": "一个 MOPD 实验可能同时挂着 40 多个垂直领域专家模型",
+      "value": "40 多个",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "40 多个",
+      "quote": "M4 的一个 MOPD 实验可能同时挂着 40 多个垂直领域的专家模型"
+    },
+    {
+      "text": "专家权重差异压缩后占完整权重的 1%–10%",
+      "value": "1～10%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "1%–10%",
+      "quote": "不同专家的权重差异压缩后的空间仅占完整权重的 1～10%"
+    },
+    {
+      "text": "3T 模型权重切换耗时压到 10 秒以下",
+      "value": "10 秒以下",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "10 秒以下",
+      "quote": "最终将 3T 模型的权重切换耗时压到了 10 秒以下"
+    },
+    {
+      "text": "训推对齐后训练效率比为 87.50%",
+      "value": "87.50%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "87.50%",
+      "quote": "训练 87.50%"
+    },
+    {
+      "text": "训推对齐后推理效率比为 97.25%",
+      "value": "97.25%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "97.25%",
+      "quote": "推理 97.25%"
+    },
+    {
+      "text": "训推对齐后端到端效率比为 95.64%",
+      "value": "95.64%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "95.64%",
+      "quote": "端到端 95.64%"
+    },
+    {
+      "text": "Tree-MSA 在 AutomationBench 训练后段单步加速 1.77×",
+      "value": "1.77×",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "1.77×",
+      "quote": "训练后段单步加速比达到了 1.77×"
+    },
+    {
+      "text": "Rollout-Driven EPLB 让训练效率提升约 15%",
+      "value": "~15%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "约 15%",
+      "quote": "训练效率提升 ~15%"
+    },
+    {
+      "text": "Rollout-Driven EPLB 让推理 Decode 吞吐提升 18%",
+      "value": "18%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "18%",
+      "quote": "推理 Decode 吞吐提升 18%"
+    },
+    {
+      "text": "Rollout-Driven EPLB 在 Prefill 小 EP 场景提升 6%",
+      "value": "6%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "6%",
+      "quote": "在推理 Prefill 的小 EP 场景也取得了 6% 的吞吐收益"
+    },
+    {
+      "text": "冻结 draft 的 EAL 从前 10 步均值 4.42 掉到最后 10 步的 4.23",
+      "value": "4.42",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "4.42",
+      "quote": "冻结 draft 的 EAL 从前 10 步均值 4.42 掉到了最后 10 步的 4.23"
+    },
+    {
+      "text": "冻结 draft 的 EAL 掉到最后 10 步的 4.23",
+      "value": "4.23",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "4.23",
+      "quote": "冻结 draft 的 EAL 从前 10 步均值 4.42 掉到了最后 10 步的 4.23"
+    },
+    {
+      "text": "加上 RAR 后 EAL 全程稳在 4.4–4.6",
+      "value": "4.4–4.6",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "4.4–4.6",
+      "quote": "加上 RAR 后全程稳在 4.4–4.6"
+    },
+    {
+      "text": "Shared Vision Encoder 让多模态 RL 端到端吞吐提升 5%–10%",
+      "value": "5% - 10%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "5%–10%",
+      "quote": "多模态 RL 场景下的端到端吞吐提升了 5% - 10%"
+    },
+    {
+      "text": "推理实例崩溃后约 7 秒原地恢复",
+      "value": "约 7 秒",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "约 7 秒",
+      "quote": "推理实例约 7 秒原地恢复"
+    },
+    {
+      "text": "含识别崩溃的全流程最长不超过一分钟",
+      "value": "一分钟",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "一分钟",
+      "quote": "全流程最大不会超过一分钟"
+    },
+    {
+      "text": "AFlow 日常运行 40+ 组 harness×任务组合",
+      "value": "40+",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "40+",
+      "quote": "AFlow 日常运行着40+的harness*任务组合和数百万沙盒"
+    },
+    {
+      "text": "AFlow 日常运行数百万个沙盒",
+      "value": "数百万",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "数百万",
+      "quote": "AFlow 日常运行着40+的harness*任务组合和数百万沙盒"
+    },
+    {
+      "text": "MOPD 最终交付集合是 28 个专家",
+      "value": "28 个",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "28 个",
+      "quote": "报告中列出的 28 个专家是最终交付集合"
+    },
+    {
+      "text": "DeepSWE v1.1 上各 effort 档位以约 80% 总输出长度取得更高通过率",
+      "value": "80%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "约 80%",
+      "quote": "在 DeepSWE v1.1 上各 effort 档位都以约 80% 的总输出长度取得了更高通过率"
+    },
+    {
+      "text": "MOPD 中 97% 以上的生成 token 能转化为有效梯度",
+      "value": "97%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "97% 以上",
+      "quote": "97% 以上的生成 token 都能转化为有效梯度"
+    },
+    {
+      "text": "长上下文专家可达 192K 甚至 512K",
+      "value": "192K",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "192K",
+      "quote": "针对 192K 甚至 512K 长上下文专家的合入"
+    },
+    {
+      "text": "长上下文专家可达 512K",
+      "value": "512K",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "512K",
+      "quote": "针对 192K 甚至 512K 长上下文专家的合入"
+    },
+    {
+      "text": "扩长度训练先在 32K 短窗口训前缀",
+      "value": "32K",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "32K",
+      "quote": "实践中我们先在 32K 等短窗口训练前缀"
+    },
+    {
+      "text": "再按需扩至 64K 或 128K",
+      "value": "64K",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "64K",
+      "quote": "再按需扩至 64K 或 128K"
+    },
+    {
+      "text": "扩长度训练可扩至 128K",
+      "value": "128K",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "128K",
+      "quote": "再按需扩至 64K 或 128K"
+    },
+    {
+      "text": "前缀阶段只用全长 10%–15% 卡时就追平 80% 以上差距",
+      "value": "10%–15%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "10%–15%",
+      "quote": "前缀阶段只用全长 10%–15% 卡时就追平了 80% 以上 差距"
+    },
+    {
+      "text": "前缀阶段追平 80% 以上的差距",
+      "value": "80% 以上",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "80% 以上",
+      "quote": "前缀阶段只用全长 10%–15% 卡时就追平了 80% 以上 差距"
+    },
+    {
+      "text": "扩长后不到 40% 算力即可追平或略超专家",
+      "value": "40%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "不到 40%",
+      "quote": "扩长后用不到 40% 算力即可追平或略超专家"
+    },
+    {
+      "text": "全长起训要消耗 2.5 倍以上算力仍未追平",
+      "value": "2.5 倍以上",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "2.5 倍以上",
+      "quote": "远优于消耗 2.5 倍以上 算力（偏保守估计）仍未追平的全长起训"
+    },
+    {
+      "text": "同步给 rollout 时 384 个路由专家的 4-bit 码字几乎不跳格",
+      "value": "384",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "384",
+      "quote": "同步给 rollout 时 384 个路由专家的 4-bit 码字几乎不跳格"
+    },
+    {
+      "text": "路由专家用 4-bit 码字",
+      "value": "4-bit",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "4-bit",
+      "quote": "同步给 rollout 时 384 个路由专家的 4-bit 码字几乎不跳格"
+    },
+    {
+      "text": "其余二十万个未采样词表行带极微弱 softmax 残差",
+      "value": "二十万个",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "二十万个",
+      "quote": "其余二十万个未采样词表行均带有极微弱的 softmax 残差"
+    },
+    {
+      "text": "预训练/SFT 里 AdamW 的 ε 举例为极小的 10⁻¹⁵",
+      "value": "10^{-15}",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "10⁻¹⁵",
+      "quote": "沿用预训练/SFT 极小的 ε \\varepsilon ε （如 10 − 15 10^{-15} 1 0 − 15 ）"
+    },
+    {
+      "text": "将 AdamW 的 ε 调高到残差噪声与有效梯度之间，原文举例 1×10⁻⁷",
+      "value": "1×10-7",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "1×10⁻⁷",
+      "quote": "将 AdamW 的 ε \\varepsilon ε 调高至残差噪声与有效梯度之间（如 1 × 10 − 7 1\\times 10^{-7} 1 × 1 0 − 7 ）"
+    },
+    {
+      "text": "Muon 默认动量 β = 0.95",
+      "value": "0.95",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "0.95",
+      "quote": "默认动量 β = 0.95"
+    },
+    {
+      "text": "Muon 动量下调至 β = 0.80",
+      "value": "0.80",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "0.80",
+      "quote": "将动量下调至 β = 0.80"
+    },
+    {
+      "text": "单步梯度已占 74% 方差能量",
+      "value": "74%",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "74%",
+      "quote": "单步梯度已占 74% 方差能量"
+    },
+    {
+      "text": "稳态专家与学生 logprob gap 从 -0.060 收敛",
+      "value": "-0.060",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "-0.060",
+      "quote": "稳态专家与学生的 logprob gap 从 − 0.060 -0.060 − 0.060 进一步收敛至 − 0.048 -0.048 − 0.048 "
+    },
+    {
+      "text": "稳态专家与学生 logprob gap 收敛至 -0.048",
+      "value": "-0.048",
+      "source_url": "https://www.minimax.cn/blog/forge-v2",
+      "as_written": "-0.048",
+      "quote": "稳态专家与学生的 logprob gap 从 − 0.060 -0.060 − 0.060 进一步收敛至 − 0.048 -0.048 − 0.048 "
+    }
+  ],
+  "cover": {
+    "headline": "Forge V2.0 万卡 RL",
+    "highlight": "3T 模型也能自己练自己",
+    "big": {
+      "value": "3",
+      "unit": "T",
+      "label": "参数规模"
+    }
+  },
+  "status": "published",
+  "verified": true,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "23c38db652",
+    "tier": "official",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-05T08:15:07.293Z"
+  }
+}
