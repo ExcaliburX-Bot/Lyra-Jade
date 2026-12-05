@@ -1,0 +1,654 @@
+{
+  "slug": "cosmos-step-distillation-streaming",
+  "date": "2026-12-04",
+  "category": "product",
+  "publisher": "NVIDIA",
+  "topics": [
+    "nvidia"
+  ],
+  "readMinutes": 8,
+  "title": "NVIDIA Cosmos：把 50 步世界模型压到 4 步，还能流式模拟",
+  "summary": "想让世界模型更快响应，还能边生成边接收新的控制信号？NVIDIA 这次公开了 Cosmos 的蒸馏配方：文本生图把 50 步教师压到 4 步学生，并把一次性出整段视频的双向模型改造成能按块流式输出的模拟器，连踩过的坑也一并写了出来。",
+  "ai_summary": "NVIDIA Cosmos 团队公开了一套世界模型蒸馏配方，把需要很多步采样的 Cosmos 3 压成四步生成：文本生图评测里，四步学生已接近 50 步教师，教师带引导用 100 次评估，学生不带引导只用 4 次，评估次数少了 25 倍。他们又把只能一次性出整段视频的双向模型，改成按 0.4 秒小块推进、可在块间接收相机位姿和动作的流式模拟器，并验证能稳定跑满一小时。博客还公开了踩坑记录：前向模拟发糊、一个时间步嵌入的推理 bug 造成棋盘格、历史并非越多越好。限制是没测输出多样性，LiDAR 输出仍偏噪。适合做实时交互模拟、自动驾驶与机器人数据合成的团队。",
+  "brief": [
+    "文本生图：4 步学生接近 50 步教师，模型评估次数从 100 次降到 4 次，评估次数少 25 倍。",
+    "流式模拟按 0.4 秒一块推进，相机 30 Hz 与 LiDAR 10 Hz 两条流在时间上对齐。",
+    "推理时只留「锚点块 + 最新块」共 2 块历史，团队用它跑满 1 小时没出现持续退化。",
+    "一个时间步嵌入的推理 bug 曾造成棋盘格，改对后不用重训就基本消失。"
+  ],
+  "sections": [
+    {
+      "h": "这是什么",
+      "blocks": [
+        {
+          "p": "这是 NVIDIA Cosmos Lab 在 2026 年 12 月 4 日发布的一篇技术博客，讲的是怎么把 Cosmos 3 这类世界模型做得更快、更能交互。世界模型可以理解成一种能生成视频、预测「场景下一步会怎么变」的模型；Cosmos 3 基于 flow matching（一种靠逐步去噪来生成的思路），画质好，但采样步数多、响应慢。这篇博客公开了两件成果：一是把图像和视频生成压到 4 步的蒸馏配方，二是把「一次性出整段视频」的双向模型，改造成「一块一块出、块之间还能接新指令」的流式模拟器。"
+        },
+        {
+          "p": "博客把训练里的失败和诊断方法也一并写了出来，包括为什么前向模拟会糊、一个让画面出现棋盘格的推理 bug、以及历史缓存为什么不是越多越好。12 月 17 日上午 9 点（PT）还有一场直播专门讲步骤蒸馏。"
+        }
+      ]
+    },
+    {
+      "h": "四步生成怎么做到：50 步教师压到 4 步学生",
+      "blocks": [
+        {
+          "p": "为什么值得做？flow matching 类模型每生成一张图或一段视频都要反复去噪很多步，步数越多，模型要跑的评估次数越多，延迟越高。NVIDIA 的做法是用蒸馏把 Cosmos 3 在文本生图上压到 4 步，并尽量接近原来的 50 步质量。"
+        },
+        {
+          "p": "方法建立在 DMD（分布匹配蒸馏）之上。核心是冻结一个教师模型，再训练两个网络：一个学生负责几步出图，一个「假分数」网络跟着学生的输出分布走。把学生刚生成的样本加噪，让教师和假分数分别预测干净图，两者的差就是学生的更新方向。学生用的是随机（SDE）采样，而不是确定性的 ODE 路径，训练和推理都这样。"
+        },
+        {
+          "p": "结果：在他们的文本生图评测里，4 步学生已经很接近 50 步教师。带分类器引导（CFG，一种用来提升画质的技巧）时，50 步教师实际要跑 100 次模型评估；学生不带 CFG，只要 4 次，模型评估次数少了 25 倍。注意这是 NVIDIA 自家评测口径，且一边带 CFG、一边不带。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "四步学生已经对上 50 步教师",
+            "subtitle": "文本生图评测：教师带 CFG，学生不带 CFG",
+            "note": "25 倍 = 100 次 ÷ 4 次",
+            "items": [
+              {
+                "value": 4,
+                "unit": "步",
+                "label": "学生采样步数",
+                "note": "不带 CFG"
+              },
+              {
+                "value": 50,
+                "unit": "步",
+                "label": "教师采样步数",
+                "note": "带 CFG"
+              },
+              {
+                "value": 100,
+                "unit": "次",
+                "label": "教师模型评估",
+                "note": "带 CFG 时"
+              },
+              {
+                "value": 25,
+                "unit": "倍",
+                "label": "评估次数减少",
+                "note": "100 次 → 4 次"
+              }
+            ]
+          }
+        },
+        {
+          "p": "训练里一个关键改动是「去噪从哪开始」。他们先试前向模拟：把真实样本加噪到 4 步时间表的某个中间位置，再跑剩下几步。这样起点带着真实信息，但推理时其实是从纯噪声开始，结果画面糊。于是改成 DMD2 的后向模拟：每次都从纯噪声开始，而且 rollout 长度在 1、2、3、4 次评估之间轮换。在第 2,000 次迭代的对比里，改后模型的路面、水面、毛发纹理更锐利；不过后一次实验还同时调了学习率和损失归一化，更锐利不能只归因于改了模拟调度。"
+        }
+      ]
+    },
+    {
+      "h": "别只看损失：两个诊断指标和一个噪声陷阱",
+      "blocks": [
+        {
+          "p": "DMD 训练时学生的输出分布一直在变，假分数网络追的是一个「移动靶」。假分数损失下降，不代表学生出图真的变好。所以作者加了两个诊断量：重构差距（假分数预测离学生样本有多远）和更新余弦（DMD 更新方向，和学生指向教师预测的方向之间夹角的余弦）。前者错了会直接污染更新；后者能看出：当教师预测已经离学生样本很近时，假分数的一点小误差就可能把更新方向带偏。"
+        },
+        {
+          "fig": {
+            "type": "quote",
+            "title": "作者给读者的实操规则",
+            "subtitle": "来自 NVIDIA Cosmos Lab 博客",
+            "text": "read aggregate diagnostics only next to their noise-bin counts, and treat them as a description of the training signal, not a promise about sample quality.",
+            "zh": "看汇总诊断指标时，一定要连噪声分档的样本数一起看；它描述的是训练信号好不好，不等于出图质量。",
+            "who": "Qianli Ma",
+            "role": "NVIDIA Cosmos Lab（本文作者）",
+            "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/"
+          }
+        },
+        {
+          "p": "这两个指标并不总是一起动。在一次消融里，作者调低了 sample_score_noise() 里的 shift 参数（它控制假分数训练和诊断用的噪声分布，和学生自己的 rollout 时间表是两回事）。重构差距整体下降，看起来假分数追得更紧了；但更新余弦反而跌了。原因是低噪声样本变多了：低噪声输入本身已经接近干净图，重构容易，平均下来把差距拉低；但每个噪声档里，更新方向其实更歪了。"
+        }
+      ]
+    },
+    {
+      "h": "一致性初始化：双向配方不需要，流式配方需要",
+      "blocks": [
+        {
+          "p": "很多蒸馏方法会先做热身，让学生更容易进入少步状态。作者试了一致性模型（CM）：让学生从教师去噪轨迹上的任何一点，都预测同一个干净图，直觉上这比「让一个多步模型假装自己是少步模型」更适合作为 DMD 的起点。他们更早的 rCM 工作就把一致性蒸馏和 DMD 拼在一起：这次文本生图实验里，单用一致性蒸馏就能找回四步损失的大部分质量，DMD 阶段再补齐剩下的。"
+        },
+        {
+          "p": "在图生视频和文本生图的对比里，一致性初始化在大多数对齐的检查点上让画质更好；热身越长，DMD 早期的画质越好。但这个领先很快被追平：到 DMD 第 3,000 次迭代，分数又接近了。3,000 次迭代里，每 1 次学生更新对应 4 次假分数更新，折合约 600 次学生更新。既然直接 DMD 自己也能很快进入状态，而 CM 要多加一个训练阶段，最终发布的检查点直接从教师权重初始化，没用 CM。"
+        },
+        {
+          "p": "这里埋了个伏笔：一致性初始化在双向配方里只是「有用但不必要」；到了后面的流式配方，它会变成必需的一步。"
+        }
+      ]
+    },
+    {
+      "h": "流式改造三步：TF → TF-dCM → SF-DMD",
+      "blocks": [
+        {
+          "p": "双向模型是离线生成器：整段视频一次生成，每帧能看到过去和未来，整段去噪完才出结果，中途接不了新指令。交互式模拟器要求流式：一小块一小块生成，块之间接收相机位姿、动作等新控制。NVIDIA 用三步把一个双向基础世界模型改造成流式模型。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "双向模型是离线生成器，流式模型才能交互",
+            "subtitle": "琥珀色是流式新增的能力",
+            "left": {
+              "label": "双向生成",
+              "sub": "离线，一次性出整段",
+              "items": [
+                {
+                  "label": "整段一次生成",
+                  "state": "base"
+                },
+                {
+                  "label": "每帧可看过去和未来",
+                  "state": "base"
+                },
+                {
+                  "label": "整段去噪完才出结果",
+                  "state": "base"
+                },
+                {
+                  "label": "不能中途接新指令",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "流式生成",
+              "sub": "交互，一块一块出",
+              "items": [
+                {
+                  "label": "一小块一小块生成",
+                  "state": "hi"
+                },
+                {
+                  "label": "只看过去、不看未来",
+                  "state": "hi"
+                },
+                {
+                  "label": "每块完成即可用",
+                  "state": "hi"
+                },
+                {
+                  "label": "块之间接相机位姿/动作",
+                  "state": "hi"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "p": "第一步 TF（教师强制）：生成时不能看未来块，所以跨块加因果注意力掩码，用真实录像当历史训练去噪；做完这步模型因果了，但仍要很多步。第二步 TF-dCM（教师强制 + 离散时间一致性模型）：用一致性蒸馏把每个块压成几步，降低流式延迟。第三步 SF-DMD（自强制 DMD）：长时间生成时，历史是模型自己的输出而不是录像，所以训练时让学生自己 rollout 并算损失，补上这个差距，同时进一步打磨少步质量。"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "把一个双向世界模型改成流式，分三步",
+            "subtitle": "示意：顺序从 TF 到 TF-dCM 再到 SF-DMD",
+            "steps": [
+              {
+                "name": "TF 教师强制",
+                "tool": "因果注意力",
+                "desc": "不能看未来块，用真实录像当历史训练去噪；模型变因果，但仍要多步"
+              },
+              {
+                "name": "TF-dCM",
+                "tool": "一致性蒸馏",
+                "desc": "把每个块压成几步去噪，降低流式延迟"
+              },
+              {
+                "name": "SF-DMD 自强制",
+                "tool": "DMD",
+                "desc": "让学生用自己的输出当历史训练，补上长时生成的历史差距"
+              }
+            ]
+          }
+        },
+        {
+          "p": "为什么双向配方能省掉一致性阶段，流式配方不能省？因为因果学生起步更难：既要适应新的注意力模式，又要在自强制开始前就能稳定少步生成。他们引用的 Causal-rCM 初始化研究发现，从教师强制或 diffusion-forcing 起步的 SF-DMD 分数不差，但纹理偏光滑、细节缺失，一致性初始化更能保住细节；Causal Forcing++ 则发现，采样步数越少、块越小，少步初始化越重要。所以保留了 TF-dCM 作为 SF-DMD 之前的热身。"
+        }
+      ]
+    },
+    {
+      "h": "块大小怎么选：延迟、吞吐、质量的权衡",
+      "blocks": [
+        {
+          "p": "块大小同时影响三件事：块延迟（出一块要多久）、吞吐（每秒生成多少 RGB 帧）和画质。块越小出得越快，但吞吐往往吃亏——每块固定要付的开销被摊到更少的帧上。块内帧是联合去噪的，改块大小也会影响画质和时间一致性。"
+        },
+        {
+          "p": "他们在 Cosmos3-Nano-Sim-Bimanual（动作条件流式视频生成）上做实验，用相机位姿当控制。每个隐帧对应 4 个 RGB 帧，所以块大小 1、2、4 个隐帧分别一次出 4、8、16 个 RGB 帧。最初想训练阶段用 4 隐帧、自强制时切到 1，结果样本很差。"
+        },
+        {
+          "p": "于是对比四种调度：三种全程固定 1、2、4 隐帧；第四种是课程式——前 2,000 次 TF 迭代用 4 隐帧，后 2,000 次 TF 迭代和两个蒸馏阶段都用 2 隐帧。用 Sana-WM-Bench 的初始图和简单/复杂相机轨迹生成视频，再用 PAI-Bench-G 指标打分。结果是：1 隐帧返回最快，4 隐帧吞吐最高，三种固定块大小画质差不多，课程式在这个检查点上分数最高。作者的解释是：大块起步让从双向到因果的过渡更顺，中途缩小给后续阶段时间适应。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "块越小返回越快，吞吐越低；画质差不多",
+            "subtitle": "相机位姿作为控制；1 隐帧 = 4 RGB 帧；高亮行质量分数最高",
+            "columns": [
+              "块大小",
+              "单块延迟",
+              "吞吐",
+              "画质"
+            ],
+            "rows": [
+              [
+                "1 隐帧（4 RGB 帧）",
+                "最快返回",
+                "较低",
+                "接近"
+              ],
+              [
+                "2 隐帧（8 RGB 帧）",
+                "中等",
+                "中等",
+                "接近"
+              ],
+              [
+                "4 隐帧（16 RGB 帧）",
+                "最慢返回",
+                "最高",
+                "接近"
+              ],
+              [
+                "课程式：先 4 后 2",
+                "—",
+                "—",
+                "本次检查点最高"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "h": "流式落地：一个 bug 与一小时稳定性测试",
+      "blocks": [
+        {
+          "p": "作为落地案例，他们把双向多视角模型 Cosmos3-Nano-Transfer-Auto 改造成自动驾驶流式模拟用的 Cosmos3-Nano-Sim-Auto，途中遇到一个很隐蔽的 bug：自回归推理时出现规则的棋盘格，而且一致性蒸馏后更明显、训练久一点又变轻，所以一开始怀疑是训练质量问题。真正的问题出在「第二块」——那是模型第一次用自己的输出当历史。"
+        },
+        {
+          "p": "流式里每块完成后角色变了：刚还是去噪目标，马上变成下一块的历史，要先编码进 KV 缓存（存历史计算结果的缓存）。这个编码必须和训练时模型看干净历史的方式一致。bug 是推理代码给干净历史多加了一个时间步嵌入：把已完成块当成 t=0 的去噪目标，加上了 E(0)。训练时干净历史根本不该有时间步嵌入；t=0 表示没有噪声，但 E(0) 仍是学出来的非零向量，这个训练中不存在的成分被后续块一路带下去。改掉之后棋盘格基本消失，而且没换检查点、没改采样设置。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "先修推理路径，再评价训练配方",
+            "text": "推理 bug 的症状会随着训练变好，很容易被误判成训练不足。先用固定检查点和种子对比推理实现，把推理路径做对，再判断训练配方的好坏。"
+          }
+        },
+        {
+          "p": "Sim-Auto 还要同时生成相机视频和 LiDAR（激光雷达）点云。两条流采样率不同：相机 30 Hz，LiDAR 10 Hz，编码器对时间的压缩也不同。做法是按「物理时间」分组，让每个块覆盖同一段物理时长。在 Cosmos3-Nano-Sim-Auto 里，一个标准块推进 0.4 秒：每路相机 12 个 RGB 帧（3 个隐帧），LiDAR 4 次扫描。这样左侧有车经过时，左相机和 LiDAR 会在同一时刻出现。"
+        },
+        {
+          "fig": {
+            "type": "schematic",
+            "title": "一个标准块：两条传感器流对齐在同一段 0.4 秒",
+            "subtitle": "示意：琥珀色框出的是一个块；数字来自 Sim-Auto 的设计",
+            "items": [
+              {
+                "glyph": {
+                  "kind": "tracks",
+                  "lanes": [
+                    "相机 30 Hz",
+                    "LiDAR 10 Hz"
+                  ],
+                  "select": [
+                    0.1,
+                    0.5
+                  ]
+                },
+                "title": "按物理时间分组",
+                "sub": "相机与 LiDAR 采样率不同，用同一段时长对齐",
+                "rows": [
+                  {
+                    "k": "块时长",
+                    "v": "0.4 秒"
+                  },
+                  {
+                    "k": "每路相机",
+                    "v": "12 个 RGB 帧（3 个隐帧）"
+                  },
+                  {
+                    "k": "LiDAR",
+                    "v": "4 次扫描"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "长时稳定是另一个问题：每块都建在自己生成的历史上，误差会累积。两个旋钮控制模型看多少自己的输出：训练时的 rollout 长度，和推理时的 KV 缓存大小。作者用跨视角 Sampson 误差（CSE，衡量不同相机视角下匹配点的几何一致性，越低越好）跟踪。训练上先用短 rollout 自强制让学生适应自己的输出，再接 34 块（约 13 秒）的长序列，跨视角一致性逐段变好。为了省显存，用「重放式反向传播」：生成 rollout 时不开梯度，之后挑部分去噪评估重放并开梯度。"
+        },
+        {
+          "p": "推理时缓存多少历史？作者在分钟级 rollout 上试不同 KV 缓存大小，始终保留第一块当视觉锚点（类似流式语言模型里的 attention sink 技巧）。结果历史越多，跨视角一致性反而越差：旧块带着累积的伪影，又会喂回新预测。表现最好的是只留「锚点 + 最新一块」共 2 块。也就是说训练看 34 块长序列，推理只留 2 块历史。"
+        },
+        {
+          "p": "压力测试：把同一套控制和字幕循环跑一小时。画质、时间一致性、跨视角一致性都没有持续退化，场景结构和控制跟随能保持，只出现一些物体外观和物理合理性错误。外部控制持续供给道路几何和车流运动，生成历史维持视觉连续。这是一小时的内部测试，不是第三方评测。"
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "块延迟和吞吐的具体数值没写：图 6 只有趋势，正文没有给出秒数和帧率的绝对数。",
+            "25 倍计算没有绝对基准：没写是在什么 GPU、什么分辨率、什么 batch 下测的。",
+            "输出多样性没测：作者承认 DMD 的反向 KL 目标是「追少数模式」的，少步视频学生可能丢多样性。",
+            "LiDAR 输出更噪、时间一致性和物体细节更弱，但没有给出和 RGB 同口径的量化对比。",
+            "检查点的许可、体积、下载大小，以及配方的完整超参数，博客里没给，要去看技术报告和 Cosmos Framework。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "先看价值。这套东西对两类人最直接：一是想用 Cosmos 做实时或流式世界模型的人，四步检查和流式三阶段能直接少走弯路；二是做自动驾驶、机器人仿真数据合成的人，相机和 LiDAR 时间对齐、长时稳定这些经验能直接用。博客把试错记录写得很细，适合对照着看。"
+        },
+        {
+          "p": "再看代价。这是 NVIDIA 生态内的配方，围绕 Cosmos Framework 和 Cosmos 检查点展开，深度复现需要他们的 GPU 环境和框架；具体延迟数字、绝对基准、多样性这些都还没公开，拿来做生产前要自己补测。"
+        },
+        {
+          "list": [
+            "如果你在做实时交互世界模型或机器人仿真：先看流式三阶段和块大小权衡两节，clone Cosmos Framework 用 bimanual 示例跑通。",
+            "如果你在训自己的少步蒸馏模型：诊断指标、前向/后向模拟、一致性初始化的取舍可以直接参考。",
+            "如果你只想快速试玩生成：四步文本生图和图生视频检查点已开放推理，可以直接试。",
+            "如果你关心绝对性能数字或多样性：这篇给不了，等 12 月 17 日的直播和技术报告。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Distill Frontier World Models for Few-Step Generation and Streaming Simulation with NVIDIA Cosmos",
+      "publisher": "NVIDIA Cosmos Lab",
+      "date": "2026-12-04",
+      "url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/"
+    },
+    "more": [],
+    "note": "所有数字均来自 NVIDIA Cosmos Lab 博客原文；柱状、流程、分块图均为示意；「25 倍」「一小时稳定」为 NVIDIA 自测口径，非第三方评测。"
+  },
+  "claims": [
+    {
+      "text": "文本生图评测里，四步学生接近 50 步教师。",
+      "value": "four-step",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4 步",
+      "quote": "the four-step student closely matches the 50-step teacher"
+    },
+    {
+      "text": "50 步教师是这次对比的基准。",
+      "value": "50-step",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "50 步",
+      "quote": "the four-step student closely matches the 50-step teacher"
+    },
+    {
+      "text": "带 CFG 时，50 步教师要用 100 次模型评估。",
+      "value": "100",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "100 次",
+      "quote": "the 50-step teacher uses 100 model evaluations"
+    },
+    {
+      "text": "学生不带 CFG，只用 4 次模型评估。",
+      "value": "four",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4 次",
+      "quote": "the student uses four without CFG, a 25x reduction"
+    },
+    {
+      "text": "学生不带 CFG 时，模型评估次数少 25 倍。",
+      "value": "25x",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "25 倍",
+      "quote": "the student uses four without CFG, a 25x reduction"
+    },
+    {
+      "text": "直播时间是 12 月 17 日上午 9 点（PT）。",
+      "value": "December 17 at 9AM PT",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "12 月 17 日上午 9 点（PT）",
+      "quote": "watch the Cosmos Labs livestream on December 17 at 9AM PT"
+    },
+    {
+      "text": "后向模拟的 rollout 长度在 1、2、3、4 次评估间轮换。",
+      "value": "one, two, three, and four",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "1、2、3、4 次",
+      "quote": "we also cycle the rollout length through one, two, three, and four model evaluations"
+    },
+    {
+      "text": "改后的四步 SDE 样本在第 2,000 次迭代时纹理更锐利。",
+      "value": "2,000",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "第 2,000 次迭代",
+      "quote": "Four-step SDE samples without CFG at iteration 2,000"
+    },
+    {
+      "text": "图生视频对比里，一致性初始化用了 3,000 步热身。",
+      "value": "3k-step",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "3,000 步",
+      "quote": "teacher-weight versus 3k-step CM initialization"
+    },
+    {
+      "text": "到 DMD 第 3,000 次迭代，一致性初始化的领先被追平。",
+      "value": "3k",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "第 3,000 次迭代",
+      "quote": "the scores are close again by DMD iteration 3k"
+    },
+    {
+      "text": "3,000 次迭代折合约 600 次学生更新。",
+      "value": "600",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "约 600 次",
+      "quote": "3k iterations amount to about 600 student updates"
+    },
+    {
+      "text": "每 1 次学生更新对应 4 次假分数更新。",
+      "value": "four",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4 次",
+      "quote": "with four fake-score updates per student update"
+    },
+    {
+      "text": "图 5 展示了 1,000、3,000、8,000 次迭代的样本。",
+      "value": "1k, 3k, and 8k",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "1,000、3,000、8,000 次",
+      "quote": "Samples from DMD iterations 1k, 3k, and 8k"
+    },
+    {
+      "text": "图 5 展示了第 2.5 秒和第 4.0 秒的帧。",
+      "value": "2.5 and 4.0",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "2.5 秒和 4.0 秒",
+      "quote": "rows show frames at 2.5 and 4.0 seconds"
+    },
+    {
+      "text": "每个隐帧对应 4 个 RGB 帧。",
+      "value": "four RGB frames",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4 个 RGB 帧",
+      "quote": "Each latent frame corresponds to four RGB frames"
+    },
+    {
+      "text": "块大小 1、2、4 个隐帧分别一次出 4、8、16 个 RGB 帧。",
+      "value": "four, eight, and sixteen",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4、8、16 个 RGB 帧",
+      "quote": "chunk sizes of one, two, and four latent frames return four, eight, and sixteen RGB frames at a time"
+    },
+    {
+      "text": "课程式调度前 2,000 次 TF 迭代用 4 隐帧、后 2,000 次用 2 隐帧。",
+      "value": "2,000",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "2,000 次",
+      "quote": "four latent frames per chunk for the first 2,000 TF iterations, then two for the remaining 2,000 TF iterations"
+    },
+    {
+      "text": "每种调度用 4,000 次 TF、3,000 次 TF-dCM、1,000 次 SF-DMD 迭代。",
+      "value": "4k TF, 3k TF-dCM, and 1k SF-DMD",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4,000 次 TF、3,000 次 TF-dCM、1,000 次 SF-DMD",
+      "quote": "Each schedule uses 4k TF, 3k TF-dCM, and 1k SF-DMD iterations."
+    },
+    {
+      "text": "相机采样率是 30 Hz。",
+      "value": "30 Hz",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "30 Hz",
+      "quote": "Cameras run at 30 Hz and LiDAR at 10 Hz"
+    },
+    {
+      "text": "LiDAR 采样率是 10 Hz。",
+      "value": "10 Hz",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "10 Hz",
+      "quote": "Cameras run at 30 Hz and LiDAR at 10 Hz"
+    },
+    {
+      "text": "Sim-Auto 的标准块推进 0.4 秒。",
+      "value": "0.4 seconds",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "0.4 秒",
+      "quote": "a regular chunk advances both sensor streams by 0.4 seconds"
+    },
+    {
+      "text": "每个 0.4 秒块里，每路相机有 12 个 RGB 帧。",
+      "value": "12 RGB frames",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "12 个 RGB 帧",
+      "quote": "A regular 0.4-second chunk: 12 RGB frames (three latent frames) per camera and four LiDAR sweeps."
+    },
+    {
+      "text": "每个 0.4 秒块里，每路相机有 3 个隐帧。",
+      "value": "three latent frames",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "3 个隐帧",
+      "quote": "A regular 0.4-second chunk: 12 RGB frames (three latent frames) per camera and four LiDAR sweeps."
+    },
+    {
+      "text": "每个 0.4 秒块里，LiDAR 有 4 次扫描。",
+      "value": "four LiDAR sweeps",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "4 次扫描",
+      "quote": "A regular 0.4-second chunk: 12 RGB frames (three latent frames) per camera and four LiDAR sweeps."
+    },
+    {
+      "text": "自强制长序列训练用 34 块。",
+      "value": "34 chunks",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "34 块",
+      "quote": "longer sequences of 34 chunks, about 13 seconds of video"
+    },
+    {
+      "text": "34 块约等于 13 秒视频。",
+      "value": "13 seconds",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "约 13 秒",
+      "quote": "longer sequences of 34 chunks, about 13 seconds of video"
+    },
+    {
+      "text": "短 rollout 每路相机是 93 帧。",
+      "value": "93-frame",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "93 帧",
+      "quote": "Cross-view consistency after short (93-frame) and long (397-frame) self-forcing rollouts"
+    },
+    {
+      "text": "长 rollout 每路相机是 397 帧。",
+      "value": "397-frame",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "397 帧",
+      "quote": "Cross-view consistency after short (93-frame) and long (397-frame) self-forcing rollouts"
+    },
+    {
+      "text": "推理只保留 2 块历史（锚点 + 最新块）。",
+      "value": "two chunks",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "2 块",
+      "quote": "inference retains only two chunks of history"
+    },
+    {
+      "text": "团队做了一小时的长时 rollout 压力测试。",
+      "value": "hour-long",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "一小时",
+      "quote": "we ran an hour-long rollout by repeatedly cycling through the same controls and captions"
+    },
+    {
+      "text": "把一个双向模型改成流式要三步。",
+      "value": "three",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "三步",
+      "quote": "Turning one into an interactive streaming model involves three changes."
+    },
+    {
+      "text": "作者跟踪两个诊断量。",
+      "value": "two",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "两个",
+      "quote": "We track two diagnostics:"
+    },
+    {
+      "text": "作者对比了四种训练调度。",
+      "value": "four",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "四种",
+      "quote": "We compared four training schedules on the same dataset."
+    },
+    {
+      "text": "其中三种用固定块大小。",
+      "value": "Three",
+      "source_url": "https://research.nvidia.com/labs/cosmos-lab/blog/cosmos-simulation-distillation/",
+      "as_written": "三种",
+      "quote": "Three used a fixed chunk size of one, two, or four latent frames"
+    }
+  ],
+  "cover": {
+    "headline": "NVIDIA Cosmos 四步蒸馏",
+    "highlight": "50 步压到 4 步，还能流式模拟",
+    "big": {
+      "value": "25",
+      "unit": "倍",
+      "label": "评估次数减少"
+    },
+    "glyph": {
+      "kind": "funnel",
+      "stages": [
+        {
+          "label": "教师 50 步",
+          "value": 50,
+          "display": "50 步",
+          "tone": "ref"
+        },
+        {
+          "label": "学生 4 步",
+          "value": 4,
+          "display": "4 步",
+          "tone": "hi"
+        }
+      ]
+    }
+  },
+  "cover_object": "film",
+  "status": "published",
+  "verified": true,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "100b591410",
+    "tier": "primary",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-05T02:08:07.481Z"
+  }
+}
