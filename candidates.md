@@ -1,20 +1,12 @@
-# 候选清单（2026-12-05 22:44 UTC）
+# 候选清单（2026-12-06 03:38 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 6.1 | [Joint statement from OpenAI and Anthropic on recent advances in cryptography](https://openai.com/index/joint-statement-recent-advances-cryptography) | OpenAI | official | 1 |
 | 4.9 | [Introducing Mistral Crash Dynamics.](https://mistral.ai/news/mistral-crash-dynamics/) | Mistral | official | 0 |
-| 4.9 | [Good news for builders, the teams at OpenAI and SpaceX have worked hard to reach a new agreement that brings OpenAI models, including Astra, to @Build (formerly Cursor).](https://x.com/OpenAI/status/2128275305320399293) | @OpenAI | official | 0 |
-| 4.7 | [Intuit and OpenAI build NightFalcon to secure complex workflows](https://openai.com/business/customer-stories/intuit) | OpenAI | official | 0 |
 | 4.7 | [How we measure alignment](https://openai.com/index/how-we-measure-alignment) | OpenAI | official | 0 |
-| 4.7 | [Pillsbury is rethinking access to its collective legal knowledge](https://openai.com/business/customer-stories/pillsbury) | OpenAI | official | 0 |
-| 4.6 | [Google 放出 Gemini Decisions API 上手指南：0 输出 token，一次并行做完 1,000 道多模态判断](https://ai.studio/learn/getting-started-with-gemini-decisions-api) | ai.studio | official | 0 |
-| 4.6 | [a16z 每周图表：美国人刷 X 的时间暴涨近四成，其他社交 App 都在原地踏步](https://www.a16z.news/p/charts-of-the-week-situation-monitoring) | a16z.news | official | 0 |
-| 4.6 | [NVIDIA’s Rory Kelleher: In Healthcare, AI Agents Head to the Bedside and the Bench](https://blogs.nvidia.com/blog/gtc-washington-dc-2026-rory-kelleher-healthcare/) | NVIDIA | official | 0 |
-| 4.4 | [Computer caught an autonomous AI agent trying to steal cloud credentials from Perplexity](https://x.com/perplexity_ai/status/2128207233553186972) | @perplexity_ai | official | 0 |
-| 4.4 | [Making Open-Source Models Reliable Research Assistants for Mathematicians](https://hy.tencent.ai/research/hymath) | Tencent Hy | official | 0 |
-| 4.2 | [The demand for frontier intelligence](https://openai.com/index/the-demand-for-frontier-intelligence) | OpenAI | official | 0 |
 | 4.2 | [Bringing dots to more people in ChatGPT](https://openai.com/index/bringing-dots-to-more-people-in-chatgpt) | OpenAI | official | 0 |
+| 4.1 | [MiniMax Research: Finance Last Exam — Can Frontier AI Survive an MD’s Final Sign-Off?](https://www.minimax.io/blog/finance-last-exam) | MiniMax | official | 0 |
 | 4.1 | [Container Repos](https://huggingface.co/docs/hub/containers) | Hugging Face | official | 0 |
 | 4.1 | [慢性病健康 App 留存反超 TikTok？UniqueHuman 公开 5 条打法：30 天留存 36%，88% 用户主动交出健康数据](https://x.com/PraneetaPujari/status/2128184128067829804) | @PraneetaPujari | official | 0 |
 | 4.1 | [Qwen4-35B-A3B](https://www.qwencloud.com/models/qwen4-35b-a3b) | Qwen | official | 1 |
@@ -42,5 +34,13 @@
 | 3.3 | [‘What Matters Is Doing It’: US Department of Energy’s Darío Gil and NVIDIA’s Ian Buck on Genesis Mission’s First Year](https://blogs.nvidia.com/blog/doe-genesis-mission-gtc-dc-26/) | NVIDIA | official | 0 |
 | 3.3 | [NVIDIA Strengthens US Quantum Leadership With Groq 3 LPX Breakthrough in Quantum Error Correction](https://blogs.nvidia.com/blog/us-quantum-groq-3-lpx-error-correction/) | NVIDIA | official | 0 |
 | 3.1 | [Welcome Qwen 4: Cutting-edge intelligence on-device](https://huggingface.co/blog/qwen4) | Hugging Face | primary | 0 |
+| 3.1 | [VisionPsy2: Pushing the Sub-1B Frontier for On-Device VLMs](https://huggingface.co/blog/qvac/visionpsy2-blog) | Hugging Face | primary | 0 |
+| 3.1 | [Wellbeing and AI use: A study of 2,000 Claude users](https://www.anthropic.com/research/wellbeing-ai-use) | Anthropic | primary | 0 |
+| 3.1 | [Four papers on lattices: a Lean 4 formalization](https://github.com/anthropics/formal-math/tree/main/lattices) | Anthropic | primary | 0 |
+| 2.6 | [EVA-Bench Goes Multilingual: What English Scores Don't Tell You](https://huggingface.co/blog/ServiceNow-AI/eva-bench-goes-multilingual) | Hugging Face | primary | 0 |
+| 2.6 | [Voice Code Bench joins the Open ASR Leaderboard](https://huggingface.co/blog/voice-code-bench) | Hugging Face | primary | 0 |
+| 2.6 | [Harness Engineering Through Configuration: What VAKRA Taught CUGA](https://huggingface.co/blog/ibm-research/cuga-lessons-from-vakra) | Hugging Face | primary | 0 |
+| 2.4 | [Code-driven AI illustrations are more useful than images from image models](https://simonwillison.net/2026/Nov/28/code-driven-ai-illustrations/) | Hacker News | discovery | 0 |
+| 2.1 | [教程：让 Grokbots 每周自主学新技能 附 4 段可直接复制的提示词和技能模板](https://x.com/HeyYoGB/status/2128795963494203500) | @HeyYoGB | discovery | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
