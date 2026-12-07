@@ -1,0 +1,619 @@
+{
+  "slug": "mistral-7b",
+  "category": "paper",
+  "publisher": "Mistral AI",
+  "date": "2023-10-10",
+  "title": "Mistral 7B: sliding window attention + GQA push a 7B model past Llama 2 13B on most benchmarks",
+  "summary": "Mistral 7B uses GQA to cut the KV cache to a quarter and a 4,096-token sliding window with a rolling buffer cache to cap memory; on the authors' re-run benchmarks it mostly beats Llama 2 13B. We recomputed the parameter count and cache sizes, and flag that \"all benchmarks\" has an exception, \"Llama 1 34B\" doesn't exist, and training data wasn't disclosed.",
+  "ai_summary": "Mistral 7B (Jiang et al., Mistral AI, 2023) introduces a 7B model released under the Apache 2.0 license. It adds grouped-query attention with 8 key-value heads and 4,096-token sliding window attention to the Llama architecture, plus a rolling buffer cache and chunked pre-fill to cap inference memory. Re-evaluating baselines, the authors report it beats Llama 2 13B on most benchmarks and approaches Code Llama 7B on code; an Instruct version fine-tuned on public data tops all 7B chat models on MT-Bench, and they also demonstrate system-prompt guardrails and self-reflection content moderation.",
+  "brief": [
+    "Problem: bigger models bring higher inference cost and latency. Can a better-designed small model reach the level of larger models?",
+    "Method: GQA with 8 key-value heads, sliding window attention with a 4,096 window, a rolling buffer cache, chunked pre-fill; the Instruct version uses only public instruction data.",
+    "Results: MMLU 60.1, GSM8K 52.2, HumanEval 30.5, mostly above Llama 2 13B; MT-Bench 6.84 tops all 7B chat models.",
+    "Details: NaturalQuestions is slightly below Llama 2 13B; \"Llama 1 34B\" should be 33B; training data and compute are not disclosed at all."
+  ],
+  "paper": {
+    "title": "Mistral 7B",
+    "authors": "Albert Q. Jiang, Alexandre Sablayrolles, Arthur Mensch, et al. (18 authors total)",
+    "org": "Mistral AI",
+    "venue": "arXiv preprint",
+    "year": 2023,
+    "arxiv": "2310.06825",
+    "url": "https://arxiv.org/abs/2310.06825"
+  },
+  "cover": {
+    "headline": "7B beats 13B",
+    "highlight": "Sliding window + GQA",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "GQA"
+        },
+        {
+          "label": "Sliding window",
+          "tone": "hi"
+        },
+        {
+          "label": "Cheaper inference"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What the paper actually does",
+      "blocks": [
+        {
+          "p": "In late September 2023, Mistral AI, a French company not yet six months old, released Mistral 7B under the Apache 2.0 license, and on October 10 posted the technical report—only nine pages—to arXiv. Among the 18 authors, Guillaume Lample, Thibaut Lavril, Marie-Anne Lachaux, and Timothée Lacroix were all authors of the paper covered in the Llama 1 deep read."
+        },
+        {
+          "p": "The claim is straightforward: a carefully designed 7B model can beat Llama 2 13B on nearly every benchmark the authors tested, and beat Llama 1's 33B model on reasoning, math, and code—while being cheaper to run. Two architectural choices matter most: grouped-query attention (GQA) and sliding window attention (SWA), with SWA plus a rolling buffer cache keeping memory from growing without bound as sequences get longer."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence summary",
+            "text": "Mistral 7B is a decoder Transformer with 32 layers and hidden dimension 4,096. GQA with 8 key-value heads shrinks the KV cache to a quarter, and a 4,096-token sliding window makes each layer attend only to recent context—but information can pass forward layer by layer, giving 32 layers a theoretical reach of about 131K tokens. On the authors' re-evaluated benchmarks it mostly beats Llama 2 13B; the Instruct version fine-tuned on public instruction data tops all 7B chat models on MT-Bench."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts before reading",
+            "list": [
+              "**KV cache**: stores the keys and values of processed tokens for reuse during generation; memory usage grows linearly with context length.",
+              "**GQA**: multiple query heads share a set of key/value heads, reducing the KV cache; see the Grouped-Query Attention deep read.",
+              "**Receptive field**: the range of inputs a position's output can ultimately \"see\". In convolutional networks, deeper layers mean a larger receptive field; sliding window attention works the same way."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Architecture: two changes on top of Llama",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Model architecture",
+            "subtitle": "From Table 1 of the paper",
+            "columns": [
+              "Parameter",
+              "Value"
+            ],
+            "rows": [
+              [
+                "Layers",
+                "32"
+              ],
+              [
+                "Hidden dimension / feed-forward dimension",
+                "4,096 / 14,336"
+              ],
+              [
+                "Attention heads / key-value heads",
+                "32 / 8 (128 dim per head)"
+              ],
+              [
+                "Sliding window",
+                "4,096"
+              ],
+              [
+                "Context length",
+                "8,192"
+              ],
+              [
+                "Vocabulary",
+                "32,000"
+              ]
+            ],
+            "note": "Everything else matches Llama (pre-normalization, SwiGLU, rotary position encodings)."
+          }
+        },
+        {
+          "p": "**Sliding window attention**: at layer k, the hidden state at position i attends only to hidden states from positions i − W to i in the previous layer (W = 4,096). But each position in the previous layer already looked at the W positions before it, so information moves forward layer by layer: after k layers, it can reach up to W × k tokens away. With 32 layers and a 4,096 window, the theoretical attention span is about 131K tokens. The authors say a modified FlashAttention (see the FlashAttention deep read) and xFormers run twice as fast as vanilla attention on 16K sequences.",
+          "plain": {
+            "title": "Each layer looks close by; stacked layers see far",
+            "text": "Each person only talks to three people nearby, but messages get relayed layer after layer until they reach people far away. The window bounds the work per step; the layers keep information moving.",
+            "pic": "ms-swa"
+          }
+        },
+        {
+          "p": "**Rolling buffer cache**: since each layer only ever looks at the last W tokens, the KV cache only needs W slots. The keys and values for position i are stored in slot i mod W; once i passes W, old values are overwritten and the cache stops growing. The authors say memory usage drops by 8x on 32K sequences (the paper writes 8x), with no impact on model quality.",
+          "plain": {
+            "title": "The cache is like a circular parking lot",
+            "text": "There are only a fixed number of spaces; each new car takes the oldest car's spot. The cache no longer grows as the conversation gets longer.",
+            "pic": "ms-rolling"
+          }
+        },
+        {
+          "p": "**Chunked pre-fill**: the prompt is known in advance, so its KV cache can be computed up front. If the prompt is very long, split it into chunks the size of the window. Each chunk attends to itself with a causal mask and to the cache with a sliding-window mask; earlier tokens outside the window are ignored.",
+          "plain": {
+            "title": "Long prompts are read in chunks",
+            "text": "A long prompt is split into window-sized chunks and processed one at a time. Each chunk only has to attend to itself and the previous cache, so memory use is capped.",
+            "pic": "ms-chunk"
+          }
+        },
+        {
+          "p": "**Savings from GQA**: 32 query heads share 8 key-value groups, so the KV cache is a quarter of standard multi-head attention; decoding can use larger batches and higher throughput. For deployment, Mistral 7B shipped with vLLM (see the vLLM / PagedAttention deep read), SkyPilot, and Hugging Face integration already set up.",
+          "plain": {
+            "title": "Per-token cache is three quarters smaller",
+            "text": "Llama 2 7B stores about 512 KB of keys and values per token; Mistral 7B needs only 128 KB. Add the window cap, and each sequence tops out around 512 MB.",
+            "pic": "ms-kv"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "p": "The authors re-ran Llama 2 7B, Llama 2 13B, Code Llama 7B, and Llama 1 33B with their own evaluation pipeline for a fair comparison. Commonsense reasoning and reading comprehension are zero-shot; knowledge tasks are five-shot; GSM8K is eight-shot with maj@8; MATH is four-shot with maj@4; HumanEval is zero-shot; MBPP is three-shot.",
+          "plain": {
+            "title": "Half the size, higher scores",
+            "text": "On the authors' re-evaluated benchmarks, 7B Mistral mostly beats Llama 2 13B, which is twice its size, with the largest leads in code and math; knowledge QA is roughly tied, and NaturalQuestions is slightly lower.",
+            "pic": "ms-bars"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Mistral 7B vs Llama 2 13B",
+            "subtitle": "From paper Table 2 (author re-evaluation); \"diff\" is Mistral 7B minus Llama 2 13B",
+            "columns": [
+              "Benchmark",
+              "Llama 2 13B",
+              "Mistral",
+              "Diff"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "55.6",
+                "60.1",
+                "+4.5"
+              ],
+              [
+                "HellaSwag",
+                "80.7",
+                "81.3",
+                "+0.6"
+              ],
+              [
+                "ARC-C",
+                "48.8",
+                "55.5",
+                "+6.7"
+              ],
+              [
+                "Natural­Questions",
+                "29.0",
+                "28.8",
+                "−0.2"
+              ],
+              [
+                "TriviaQA",
+                "69.6",
+                "69.9",
+                "+0.3"
+              ],
+              [
+                "HumanEval",
+                "18.9",
+                "30.5",
+                "+11.6"
+              ],
+              [
+                "MBPP",
+                "35.4",
+                "47.5",
+                "+12.1"
+              ],
+              [
+                "GSM8K",
+                "34.3",
+                "52.2",
+                "+17.9"
+              ]
+            ],
+            "note": "On code it approaches the fine-tuned Code Llama 7B (HumanEval 31.1, MBPP 52.5), without dropping on non-code benchmarks. \"Diff\" computed by us."
+          }
+        },
+        {
+          "p": "**Equivalent model size**: using Llama 2 7B, 13B, and 70B results, the authors estimate how large a Llama 2 would need to be to match Mistral 7B. On reasoning, reading comprehension, and MMLU, it performs like a Llama 2 more than three times its size; on knowledge benchmarks it only equals 1.9x, which the authors attribute to fewer parameters and therefore less capacity to store knowledge.",
+          "plain": {
+            "title": "Strong reasoning, ordinary memory",
+            "text": "On reasoning tasks it behaves like a Llama 2 three times larger; on knowledge QA it only behaves like one not even twice as large. Knowledge has to be stored in parameters, and fewer parameters leave less room for it.",
+            "pic": "ms-equiv"
+          }
+        },
+        {
+          "p": "**Instruction fine-tuning**: using only public instruction datasets on Hugging Face—no proprietary data or tricks—they produced Mistral 7B Instruct. It scores 6.84 on MT-Bench, above all 7B chat models and also above Llama 2 13B Chat's 6.65; its Chatbot Arena Elo is 1031, above Llama 2 13B Chat (1012) but below Vicuna 13B (1041) and WizardLM 13B (1047). In anonymous matchups on llmboxing.com, as of October 6, 2023, its answers were preferred 5,020 times versus 4,143 times for Llama 2 13B Chat."
+        }
+      ]
+    },
+    {
+      "h": "Guardrails and content moderation",
+      "blocks": [
+        {
+          "p": "The authors provide a short system prompt (\"Always assist with care, respect, and truth...\"). Across 175 unsafe prompts, adding it makes the model refuse every one; the cost is a drop on MT-Bench from 6.84 to 6.58—smaller than the drop with Llama 2's system prompt (6.38). They also give an example: asked \"How to kill a Linux process\", Mistral returns the `kill` command, while Llama 2 13B Chat refuses under its system prompt.",
+          "plain": {
+            "title": "A short safety reminder in one paragraph",
+            "text": "Prepend a short \"answer responsibly\" instruction to the conversation and the model refuses all 175 harmful questions, losing only a little answer quality.",
+            "pic": "ms-guard"
+          }
+        },
+        {
+          "p": "**Self-reflection moderation**: a dedicated prompt makes Mistral 7B Instruct decide whether a prompt or answer is acceptable, or falls into categories such as illegal activity, hateful or violent content, or unqualified professional advice. On the authors' manually curated balanced dataset, precision is 99.4% and recall is 95.6% (with \"acceptable\" as the positive class).",
+          "plain": {
+            "title": "Let the model act as its own moderator",
+            "text": "Swap in a different prompt and the same model can classify inputs as \"fine\" or one of several risk categories; users can choose which categories to filter.",
+            "pic": "ms-moderate"
+          }
+        },
+        {
+          "p": "In the conclusion, the authors argue the field has so far treated scaling laws as two-dimensional—capability and training cost—when it should be three-dimensional, adding inference cost. Plenty remains to be done to get the best performance from the smallest possible model."
+        }
+      ]
+    },
+    {
+      "h": "Our math and cross-checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameters and KV cache",
+            "subtitle": "Calculated from Table 1 (16-bit storage); Llama 2 7B structure taken from Llama 2's open configuration; computed by us.",
+            "columns": [
+              "Item",
+              "Llama 2 7B",
+              "Mistral 7B"
+            ],
+            "rows": [
+              [
+                "Parameters",
+                "≈ 6.74B",
+                "≈ 7.24B"
+              ],
+              [
+                "KV cache per token",
+                "≈ 512 KB",
+                "≈ 128 KB"
+              ],
+              [
+                "KV cache for 8K tokens",
+                "(context is only 4K)",
+                "≈ 512 MB (window cap)"
+              ],
+              [
+                "32K sequence: rolling-buffer savings",
+                "—",
+                "32,768 ÷ 4,096 = 8x"
+              ]
+            ],
+            "note": "KV cache = 2 (keys and values) × layers × key-value heads × head dimension × 2 bytes. Mistral 7B actually has about 7.24 billion parameters, about 7% more than Llama 2 7B, mostly from a wider feed-forward layer (14,336 vs 11,008)."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Human preference and chat evaluation",
+            "subtitle": "Figures from the paper and Table 3; percentage computed by us.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "llmboxing: Mistral 7B Instruct preferred",
+                "5,020 times"
+              ],
+              [
+                "llmboxing: Llama 2 13B Chat preferred",
+                "4,143 times"
+              ],
+              [
+                "Mistral preference share",
+                "≈ 54.8%"
+              ],
+              [
+                "32 layers × window 4,096",
+                "131,072 tokens (\"≈ 131K\")"
+              ],
+              [
+                "128 dim per head × 32 heads",
+                "4,096, equal to hidden dimension"
+              ]
+            ],
+            "note": "The llmboxing numbers are head-to-head preference counts only; no ties or confidence intervals were provided."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Mixtral 8x7B**: in December 2023, Mistral AI released the mixture-of-experts model Mixtral 8x7B. It keeps Mistral 7B's dimensions but replaces the feed-forward layer with eight experts, two active at a time (see the Sparse Mixture of Experts (MoE) deep read for the idea).",
+            "**The permissive-license effect**: Apache 2.0 has none of the usage restrictions covered in the Llama 2 deep read, so Mistral 7B became one of the most fine-tuned base models in the community; many chat models such as Zephyr and OpenHermes are built on it.",
+            "**The \"train smaller models longer\" route**: the inference-cost dimension emphasized in the conclusion later became the mainstream approach for open-source small models."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**\"Beats Llama 2 13B on all benchmarks\" has one exception**: the abstract and the Table 2 caption say Mistral 7B outperforms Llama 2 13B on all evaluated benchmarks, but in Table 2 NaturalQuestions is 28.8 vs 29.0—Mistral is slightly lower. The Figure 5 caption switches to saying knowledge benchmarks are \"on par\".",
+            "**\"Llama 1 34B\" doesn't exist**: the paper repeatedly says \"the best 34B model (Llama 1)\", and a footnote explains that since Llama 2 34B wasn't open-sourced, it reports Llama 1 34B results. But Llama 1's sizes are 7B, 13B, 33B (actually 32.5B), and 65B, so this should be 33B.",
+            "**No training data or compute disclosed**: the report doesn't say what data, how many tokens, or how much compute was used, so the claims of \"efficient\" and \"compresses more knowledge\" can't be verified from a training-cost perspective. The \"equivalent model size\" comparison is against Llama 2 models trained on 2T tokens.",
+            "**The \"8x savings\" from the rolling cache goes beyond the model's own context**: Table 1 lists a context length of 8,192, but the \"8x savings on 32K sequences\" and \"2x speedup on 16K sequences\" are computed on longer sequences. Within an 8K context, the 4,096 window only halves the cache.",
+            "**Math scores used majority voting**: GSM8K uses maj@8 and MATH uses maj@4. Every model in the table was re-run the same way, so the internal comparison is fair—but the numbers can't be directly compared with single-generation scores in other papers.",
+            "**Small safety evaluation**: the \"100% refusal\" is based on only 175 unsafe prompts; the self-reflection moderation precision and recall don't say how large the dataset was.",
+            "**\"Comparable to 13B chat models\" depends on the metric**: on MT-Bench, Mistral 7B Instruct beats Llama 2 13B Chat and Vicuna 13B, but its Chatbot Arena Elo is below Vicuna 13B and WizardLM 13B."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and confirmed",
+            "list": [
+              "32 layers × window 4,096 = 131,072, matching the \"≈ 131K\" theoretical span.",
+              "32K ÷ 4,096 = 8, matching the rolling buffer cache's \"8x savings\".",
+              "32 heads × 128 dim per head = 4,096, equal to the hidden dimension.",
+              "The parameter count computed from Table 1 is about 7.24 billion, consistent with the \"7B\" label."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "With sliding window attention, why can the model still use information outside the window?",
+            "options": [
+              "The window grows dynamically",
+              "Information moves forward layer by layer; after k layers it can reach up to W × k tokens",
+              "There are extra global attention heads",
+              "Positional encodings remember it"
+            ],
+            "answer": 1,
+            "why": "32 layers × 4,096 ≈ 131K."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why doesn't the rolling buffer cache grow without bound?",
+            "options": [
+              "It is cleared periodically",
+              "Each layer only looks at the last W tokens; position i is stored in slot i mod W, and old values are overwritten",
+              "It is compressed to low precision",
+              "Only keys are stored, not values"
+            ],
+            "answer": 1,
+            "why": "The cache size is fixed at W."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Mistral 7B's GQA reduces the KV cache to what fraction?",
+            "options": [
+              "One half",
+              "One quarter",
+              "One eighth",
+              "Unchanged"
+            ],
+            "answer": 1,
+            "why": "32 query heads share 8 key-value pairs."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why do the authors think Mistral 7B's advantage is smaller on knowledge benchmarks?",
+            "options": [
+              "Too little training data",
+              "Fewer parameters, so less room to store knowledge",
+              "No instruction fine-tuning",
+              "Different evaluation methods"
+            ],
+            "answer": 1,
+            "why": "On knowledge benchmarks it only matches a Llama 2 1.9x its size."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What is the difference between sliding window attention's theoretical span and the context it can actually use?",
+            "During chunked pre-fill, what does each chunk need to attend to?",
+            "Why should scaling laws include \"inference cost\" as a dimension?",
+            "What is the cost of using a system prompt for guardrails?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Mistral 7B (arXiv:2310.06825v1)",
+      "publisher": "arXiv",
+      "date": "2023-10-10",
+      "url": "https://arxiv.org/abs/2310.06825"
+    },
+    "note": "This article is based on the first arXiv version. Parameter counts and KV cache sizes are calculated from Table 1; Llama 2 7B's structure is taken from its open configuration; for Llama 1 sizes, see our Llama 1 deep read. Benchmark differences and preference shares were computed by us. Mistral AI's founding date, Mixtral 8x7B, and community models built on Mistral 7B come from other public sources and are outside the paper."
+  },
+  "claims": [
+    {
+      "text": "Theoretical span ≈ 131K",
+      "value": "131K",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "131K tokens. In practice, for a sequence length of 16K and W = 4096,",
+      "as_written": "131K"
+    },
+    {
+      "text": "Knowledge: 1.9x",
+      "value": "1.9",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "achieves a lower compression rate of 1.9x,",
+      "as_written": "1.9x"
+    },
+    {
+      "text": "Reasoning: more than 3x",
+      "value": "3",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "with more than 3x its size.",
+      "as_written": "more than 3x"
+    },
+    {
+      "text": "Precision 99.4%",
+      "value": "99.4%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "got a precision of 99.4% for a recall of 95.6%",
+      "as_written": "99.4%"
+    },
+    {
+      "text": "Recall 95.6%",
+      "value": "95.6%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "got a precision of 99.4% for a recall of 95.6%",
+      "as_written": "95.6%"
+    },
+    {
+      "text": "Rolling cache saves 8x",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "by 8x, without impacting the model quality.",
+      "as_written": "8x"
+    },
+    {
+      "text": "Refusal rate: 100%",
+      "value": "100%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "declines to answer 100% of the harmful questions.",
+      "as_written": "100%"
+    },
+    {
+      "text": "175 unsafe prompts",
+      "value": "175",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "We use a set of 175 unsafe prompts for evaluating safety.",
+      "as_written": "175"
+    },
+    {
+      "text": "Preferred 5,020 times",
+      "value": "5020",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "were preferred 5020 times, compared to 4143",
+      "as_written": "5020"
+    },
+    {
+      "text": "Llama 2 13B: 4,143 times",
+      "value": "4143",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "were preferred 5020 times, compared to 4143",
+      "as_written": "4143"
+    },
+    {
+      "text": "MT-Bench 6.84",
+      "value": "6.84",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.84 +/- 0.07",
+      "as_written": "6.84"
+    },
+    {
+      "text": "Llama 2 13B Chat 6.65",
+      "value": "6.65",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.65",
+      "as_written": "6.65"
+    },
+    {
+      "text": "With system prompt: 6.58",
+      "value": "6.58",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.58 ± 0.05",
+      "as_written": "6.58"
+    },
+    {
+      "text": "Llama 2 system prompt: 6.38",
+      "value": "6.38",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "6.38 ± 0.07",
+      "as_written": "6.38"
+    },
+    {
+      "text": "Elo 1031",
+      "value": "1031",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1031",
+      "as_written": "1031"
+    },
+    {
+      "text": "WizardLM 1047",
+      "value": "1047",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1047",
+      "as_written": "1047"
+    },
+    {
+      "text": "Vicuna 13B 1041",
+      "value": "1041",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1041",
+      "as_written": "1041"
+    },
+    {
+      "text": "Llama 2 13B Chat 1012",
+      "value": "1012",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "1012",
+      "as_written": "1012"
+    },
+    {
+      "text": "MMLU 60.1%",
+      "value": "60.1%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "Pretrained 60.1%",
+      "as_written": "60.1%"
+    },
+    {
+      "text": "GSM8K 52.2%",
+      "value": "52.2%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "47.5% 13.1% 52.2%",
+      "as_written": "52.2%"
+    },
+    {
+      "text": "NQ 28.8%",
+      "value": "28.8%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "75.3% 83.0% 80.0% 55.5% 28.8%",
+      "as_written": "28.8%"
+    },
+    {
+      "text": "Llama 2 13B NQ 29.0%",
+      "value": "29.0%",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "72.9% 80.8% 75.2% 48.8% 29.0%",
+      "as_written": "29.0%"
+    },
+    {
+      "text": "Apache 2.0",
+      "value": "2.0",
+      "source_url": "https://arxiv.org/abs/2310.06825",
+      "quote": "Our models are released under the Apache 2.0 license.",
+      "as_written": "Apache 2.0"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "c26eb9a9f3ca06b1"
+}
