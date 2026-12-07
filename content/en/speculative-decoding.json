@@ -1,0 +1,620 @@
+{
+  "slug": "speculative-decoding",
+  "category": "paper",
+  "publisher": "Google Research",
+  "date": "2022-11-30",
+  "title": "Close Read: “Speculative Decoding” — a small model drafts, a large model verifies in one pass, and the output distribution stays identical",
+  "summary": "Speculative decoding lets a small draft model guess a few tokens first, while the large model checks them in parallel; a “speculative sampling” rule decides which guesses to keep and guarantees the output distribution is exactly the same as the large model’s. On T5-XXL it measures 2–3× faster. We hand-checked the toy example and all six rows of Table 1, and also dug into details such as gaps between theory and measurement and the relaxed version’s speedup exceeding the formula’s ceiling.",
+  "ai_summary": "“Fast Inference from Transformers via Speculative Decoding” (Leviathan, Kalman, Matias, ICML 2023) generalizes speculative execution in processors to stochastic sampling: a small draft model first autoregressively generates γ candidate tokens, the large model computes the distribution for each position in parallel, accepts each candidate with probability min(1, p/q), and on the first rejection resamples from norm(max(0, p−q)). This guarantees the output distribution is identical to the large model’s without changing or retraining the model. The paper derives the acceptance rate α, the expected tokens produced per round, and the speedup formula, and on T5-XXL with T5-small as the draft model it measures a 2–3× speedup.",
+  "brief": [
+    "The problem: large models generate tokens one by one through many serial runs, and because each run computes only one token, the GPU mostly waits on memory while compute sits idle.",
+    "The method: a small draft model guesses γ tokens, the large model checks them in parallel; speculative sampling decides what to accept and how to correct, leaving the final distribution identical to sampling from the large model.",
+    "The result: T5-XXL with T5-small translates English-to-German 3.4× faster at temperature 0 and 2.6× faster at temperature 1, with no model changes and no retraining.",
+    "The details: in the appendix, T5-large’s cost coefficient is 0.11, which conflicts with the main text’s “always below 0.05”; the relaxed version’s speedup numbers also exceed the formula’s upper bound."
+  ],
+  "paper": {
+    "title": "Fast Inference from Transformers via Speculative Decoding",
+    "authors": "Yaniv Leviathan, Matan Kalman, Yossi Matias",
+    "org": "Google Research",
+    "venue": "ICML 2023",
+    "year": 2022,
+    "arxiv": "2211.17192",
+    "url": "https://arxiv.org/abs/2211.17192"
+  },
+  "cover": {
+    "headline": "2–3× faster",
+    "highlight": "Output distribution unchanged",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Small model drafts γ tokens"
+        },
+        {
+          "label": "Large model verifies in one pass",
+          "tone": "hi"
+        },
+        {
+          "label": "Distribution unchanged"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The conclusion first: what this paper actually does",
+      "blocks": [
+        {
+          "p": "In late November 2022, Yaniv Leviathan, Matan Kalman, and Yossi Matias of Google Research posted this paper; it was accepted at ICML in 2023. The paper notes that after its initial release, Chen et al. at DeepMind independently implemented the same method and measured a 2×–2.5× speedup on Chinchilla 70B."
+        },
+        {
+          "p": "Large models are slow at token-by-token generation: generating K tokens requires running the large model serially K times. With only one token computed per run, the GPU’s arithmetic units are mostly idle, and most of the time goes to reading weights from memory. The authors’ idea is borrowed from speculative execution in processors, such as branch prediction: first let a much smaller model guess several tokens in a row, then let the large model check those positions in parallel and keep the guesses that are correct."
+        },
+        {
+          "p": "The hard part is random sampling: at each step the large model produces a probability distribution, not a single answer. The authors designed an acceptance rule called speculative sampling that ensures the final distribution for each token is exactly the same as sampling from the large model, not an approximation. It therefore needs no model changes and no retraining, and the outputs are identical.",
+          "plain": {
+            "title": "An intern drafts, the editor-in-chief reviews once",
+            "text": "The intern, the small model, quickly drafts the next few words; the editor-in-chief, the large model, reads them in one pass, crosses out the first one it is not satisfied with, and supplies its own correction. The correct words before that are pure gain.",
+            "pic": "sd-draft"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "Speculative decoding: the draft model M_q first autoregressively guesses γ tokens; the target model M_p computes the distributions for those γ+1 positions in parallel. For each guess, if q(x) ≤ p(x) it is accepted; otherwise it is accepted with probability p(x)/q(x). On the first rejection, one token is resampled from the adjusted distribution norm(max(0, p − q)) and the round ends. Each round produces at least 1 token and at most γ+1, and the output distribution is exactly the same as the large model’s. On the 11B T5-XXL with a 77M T5-small as draft model, it is 2–3× faster than the standard T5X implementation."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts you need for this paper",
+            "list": [
+              "**Autoregressive decoding**: to generate each token, the model runs again with all previous tokens as input, so generation can only proceed one token at a time.",
+              "**Memory-bandwidth bound**: at batch size 1, each forward pass computes only one token, so the GPU spends most of its time waiting for weights to be loaded; computing several positions at once costs almost no additional time.",
+              "**Temperature and sampling**: temperature 0 means taking the most probable token at each step (argmax); temperature 1 means sampling according to the model’s probabilities. Top-k, nucleus sampling, and similar methods can be viewed as first modifying the distribution and then sampling from it."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Core: why speculative sampling doesn’t change the distribution",
+      "blocks": [
+        {
+          "p": "Let the target model give distribution p(x) and the draft model q(x). The rule has only two parts: sample a token x from q; if q(x) ≤ p(x), accept it, otherwise accept it with probability p(x)/q(x); if rejected, instead sample from the adjusted distribution p′(x) = norm(max(0, p(x) − q(x)))."
+        },
+        {
+          "formula": {
+            "expr": "P(x) = min(p, q) + (1 − β) · p′ = p",
+            "parts": [
+              {
+                "sym": "P(x)",
+                "desc": "Probability of finally generating token x under speculative sampling"
+              },
+              {
+                "sym": "min(p, q)",
+                "desc": "Probability that x is sampled from q and accepted, i.e. min(p(x), q(x))"
+              },
+              {
+                "sym": "β",
+                "desc": "Acceptance rate, equal to Σ min(p(x), q(x))"
+              },
+              {
+                "sym": "(1−β)·p′",
+                "desc": "Probability that x is sampled from the adjusted distribution after rejection, exactly filling the gap p(x) − min(p(x), q(x))"
+              }
+            ],
+            "note": "This proof appears in Appendix A.1. It holds for any p and q: a worse draft model only makes generation slower; it never changes the result."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Hand-computed: a three-token toy example",
+            "subtitle": "Illustrative example: let the target model p = (0.5, 0.3, 0.2) and the draft model q = (0.7, 0.2, 0.1), computed using the rule above.",
+            "columns": [
+              "Token",
+              "q samples it",
+              "Acceptance probability",
+              "Topped up after rejection",
+              "Final probability"
+            ],
+            "rows": [
+              [
+                "A",
+                "0.7",
+                "0.5 ÷ 0.7 ≈ 0.71",
+                "0",
+                "0.5"
+              ],
+              [
+                "B",
+                "0.2",
+                "1",
+                "0.2 × 0.5 = 0.1",
+                "0.3"
+              ],
+              [
+                "C",
+                "0.1",
+                "1",
+                "0.2 × 0.5 = 0.1",
+                "0.2"
+              ]
+            ],
+            "note": "Acceptance rate β = 0.5 + 0.2 + 0.1 = 0.8; total rejection probability is 0.2, and the adjusted distribution max(0, p − q) = (0, 0.1, 0.1), normalized to (0, 0.5, 0.5). The last column is exactly p."
+          },
+          "plain": {
+            "title": "Excess is returned, shortfall is topped up",
+            "text": "The small model is overconfident about A (0.7 versus the target model’s 0.5), so the excess is returned proportionally. B and C were underestimated, so the returned mass is distributed to them according to the differences. The final share for every token is exactly what the target model wants.",
+            "pic": "sd-accept"
+          }
+        },
+        {
+          "p": "Compared with classical rejection sampling, this rule has a higher acceptance rate: rejection sampling uses a global constant M = max p/q to lower the acceptance probability, whereas speculative sampling does not start over after a rejection but samples directly from the adjusted distribution, guaranteeing at least one token per round."
+        }
+      ]
+    },
+    {
+      "h": "How many tokens per round, and how much faster",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "E[tokens] = (1 − α^{γ+1}) / (1 − α)",
+            "parts": [
+              {
+                "sym": "α",
+                "desc": "Average acceptance rate E(β), a measure of how closely the draft model matches the target"
+              },
+              {
+                "sym": "γ",
+                "desc": "Number of tokens the draft model guesses per round"
+              }
+            ],
+            "note": "This assumes the acceptance rates at different positions are independent and identically distributed. Higher α and larger γ mean more tokens per target-model run; the upper bound is γ+1 and the lower bound is 1, so even in the worst case the target model is not run more often than in standard decoding."
+          },
+          "plain": {
+            "title": "Better guesses, more tokens per round",
+            "text": "At an acceptance rate of 0.9 with 10 guesses per round, each target-model run yields almost 7 tokens on average; at acceptance rate 0.5, no matter how many guesses you make, you get only about 2.",
+            "pic": "sd-geom"
+          }
+        },
+        {
+          "p": "The acceptance rate has a clean formula: α = E[Σ min(p(x), q(x))], i.e. the area of overlap between the two distributions. The authors define 1 − Σ min(p, q) as a symmetric divergence, equal to 0 when the two distributions are identical and 1 when they have no overlap."
+        },
+        {
+          "formula": {
+            "expr": "Speedup = (1 − α^{γ+1}) / [(1 − α)(γc + 1)]",
+            "parts": [
+              {
+                "sym": "c",
+                "desc": "Ratio between the time for one draft-model run and one target-model run"
+              },
+              {
+                "sym": "γc + 1",
+                "desc": "Cost of one round: γ draft-model runs plus one parallel target-model run"
+              }
+            ],
+            "note": "This assumes the target model can compute γ+1 positions in parallel without being slower than computing one position, i.e. there is spare compute. Whenever α > c, you can always find a γ that makes it faster."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Hand-checked: speed and extra computation",
+            "subtitle": "From paper Table 1 (c = 0); we recomputed each row with the paper’s formula, and every row matches.",
+            "columns": [
+              "α",
+              "γ",
+              "Extra operations",
+              "Speed"
+            ],
+            "rows": [
+              [
+                "0.6",
+                "2",
+                "1.53×",
+                "1.96×"
+              ],
+              [
+                "0.7",
+                "3",
+                "1.58×",
+                "2.53×"
+              ],
+              [
+                "0.8",
+                "2",
+                "1.23×",
+                "2.44×"
+              ],
+              [
+                "0.8",
+                "5",
+                "1.63×",
+                "3.69×"
+              ],
+              [
+                "0.9",
+                "2",
+                "1.11×",
+                "2.71×"
+              ],
+              [
+                "0.9",
+                "10",
+                "1.60×",
+                "6.86×"
+              ]
+            ],
+            "note": "Operations multiplier = (1 − α)(γ+1) / (1 − α^{γ+1}). Rejected guesses are wasted, so total computation increases; what you save is time, not computation."
+          },
+          "plain": {
+            "title": "Trading idle compute for time",
+            "text": "Like hiring more people to work in parallel: total labor hours go up, but the job finishes sooner. The precondition is that those people were idle to begin with.",
+            "pic": "sd-tradeoff"
+          }
+        },
+        {
+          "p": "Why does parallel checking cost almost no extra time? Because during token-by-token decoding, the bottleneck is reading all the weights and the KV cache from memory on each step, not arithmetic. One round of speculative decoding reads the weights once but checks γ+1 positions, so total memory reads actually shrink by the number of tokens produced per round.",
+          "plain": {
+            "title": "Read once, check several",
+            "text": "A librarian finds it expensive to carry a large reference book out of storage, but once it is out, looking up several more pages costs almost nothing. Speculative decoding carries the book out once and checks several pages.",
+            "pic": "sd-memory"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiments: 2–3× faster on T5-XXL",
+      "blocks": [
+        {
+          "p": "The authors used a single TPU-v4 with batch size 1 and ran 11B T5-XXL on English-to-German translation (WMT EnDe) and summarization (CNN/DM), using the off-the-shelf T5-small (77M), T5-base (250M), and T5-large (800M) as draft models, compared with the standard implementation in the T5X codebase."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Measured T5-XXL speedups (selected)",
+            "subtitle": "From paper Table 2",
+            "columns": [
+              "Task",
+              "Draft model",
+              "Temperature",
+              "γ",
+              "α",
+              "Speedup"
+            ],
+            "rows": [
+              [
+                "English-to-German",
+                "T5-small",
+                "0",
+                "7",
+                "0.75",
+                "3.4×"
+              ],
+              [
+                "English-to-German",
+                "T5-large",
+                "0",
+                "7",
+                "0.82",
+                "1.7×"
+              ],
+              [
+                "English-to-German",
+                "T5-small",
+                "1",
+                "7",
+                "0.62",
+                "2.6×"
+              ],
+              [
+                "Summarization",
+                "T5-small",
+                "0",
+                "5",
+                "0.65",
+                "3.1×"
+              ],
+              [
+                "Summarization",
+                "T5-small",
+                "1",
+                "5",
+                "0.53",
+                "2.3×"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            },
+            "note": "T5-large is the most similar to the target model (highest α) but is itself slower, so it yields the least speedup; T5-small balances acceptance rate and cost best. Acceptance rate and speedup are also higher at temperature 0."
+          }
+        },
+        {
+          "p": "The authors also measured acceptance rates across more combinations: draft models around two orders of magnitude smaller than the target model usually have α between 0.5 and 0.9. Even unigram and bigram language models, which do not require a neural network, achieve non-zero acceptance rates: on English-to-German, a bigram model gets α ≈ 0.2, and because it costs almost no time (c ≈ 0), it still yields a 1.25× speedup at γ = 3. The 137B LaMDA with a 100M draft model also has α = 0.57–0.61.",
+          "plain": {
+            "title": "A lookup table can guess one in five",
+            "text": "A bigram model that only remembers which word commonly follows which can still get the large model to accept about one token in five. The more the draft model resembles the large model, the more tokens are accepted.",
+            "pic": "sd-alpha"
+          }
+        },
+        {
+          "p": "The paper also proposes several “near-zero-cost” draft sources: n-gram models, copying already-seen passages directly from the context (useful for summarization, code rewriting, and similar tasks where the output repeats large parts of the input), and non-autoregressive models. In addition, the appendix discusses a “relaxed” variant: multiply q by a factor l before comparing. This can increase the acceptance rate, but at the cost that any token’s sampling probability can be scaled up by at most a factor of 1/l, so the distribution is no longer strictly preserved.",
+          "plain": {
+            "title": "The big model’s idle time is filled in",
+            "text": "With standard decoding, the large model produces one token per pass. With speculative decoding, after a few fast draft-model calls, one pass of the large model can accept several tokens, reducing total time.",
+            "pic": "sd-trace"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**Requires spare compute**: the speedup comes from computing γ+1 positions in parallel. If the hardware is already saturated, for example in high-batch serving, the extra computation turns directly into increased latency.",
+            "**Total computation increases**: rejected guesses are wasted, and the waste is larger when α is low.",
+            "**The i.i.d. assumption**: the formulas assume acceptance rates are the same and independent across positions. In practice they are not, so theoretical predictions deviate from measurements (see the details below).",
+            "**Only T5 was implemented**: full timing experiments were run only on T5-XXL; GPT-style models and LaMDA were tested only for acceptance rate.",
+            "**Beam search is still unsolved**: the appendix gives an idea, but there is no analysis or experiments."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Since then",
+      "blocks": [
+        {
+          "list": [
+            "**It became standard in inference frameworks**: speculative decoding was later implemented in vLLM, TensorRT-LLM, llama.cpp, and other mainstream inference frameworks. Hugging Face Transformers calls it “assisted generation”.",
+            "**No separate draft model required**: Medusa adds several prediction heads to the large model to guess the next few tokens at once; EAGLE trains a small draft head using the large model’s own features; and “self-speculative” methods skip some layers and use the shortened model as the draft.",
+            "**The paper’s proposals got built**: copying spans from the context (“prompt lookup decoding”), training a dedicated draft model via distillation (see the “Knowledge Distillation” close read), and dynamically adjusting γ by position all later became implemented.",
+            "**It stacks with other speedups**: because it does not change the model, it can be combined with quantization, grouped-query attention (see the “GQA: Grouped-Query Attention” close read), and other methods that save memory bandwidth."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**“c is always below 0.05” conflicts with the appendix**: Section 3.3 says the time ratio c between the draft and target models was always below 0.05 in the experiments. In the estimates listed in Appendix Table 4, T5-base is 0.04, but T5-large is 0.11. That statement, however, is limited to draft models “around two orders of magnitude smaller,” while T5-large is only a little more than one order of magnitude smaller than T5-XXL.",
+            "**Theory and measurement are not always “roughly consistent”**: the appendix says theoretical predictions “mostly match the measured values.” According to Table 4, for English-to-German with T5-large, theory predicts 2.5× but measured 1.7×; at temperature 1, theory predicts 2.0× but measured 1.4×. Conversely, for summarization with T5-small, theory predicts 2.4× but measured 3.1×, about 30% higher than theory.",
+            "**Two rounding choices in Table 4 lean upward**: recomputing with Theorem 3.8, the theoretical value for English-to-German with T5-large at temperature 1 is 1.93, but the table writes 2.0; for summarization with T5-large at temperature 1, it is 1.54, but the table writes 1.6. The other ten rows match.",
+            "**The relaxed version’s speedup exceeds the formula’s ceiling**: Appendix A.5 says that with c = 0.015 and relaxation coefficients 1, 0.5, 0.3, 0.1, the speedups are 2.5, 3.1, 3.6, and 5×. We recomputed using Theorem 3.8 and optimized over all γ; the corresponding acceptance rates 0.62, 0.71, 0.76, 0.84 yield at most about 2.33, 2.94, 3.45, and 4.79×, all slightly lower than what the paper reports. The paper does not say which γ it used. The temperature-0 example in the same section (γ = 8) matches exactly.",
+            "**“Sharper distributions always have higher α” has counterexamples**: Section 4.2 says that for all models, a sharper adjusted distribution (temperature 0 is sharper than temperature 1) gives higher α. But in Table 3, for GPT-style 97M with 6M, temperature 0 gives 0.88 and temperature 1 gives 0.89; LaMDA with 2B gives 0.71 at both temperatures, and unigram/bigram models with GPT-style models are also equal.",
+            "**A missing subscript in the algorithm**: in Algorithm 1, the condition for determining the number of accepted guesses is written r_i > p_i(x) / q_i(x), but by definition it should be the probability of the i-th guessed token x_i, i.e. p_i(x_i) / q_i(x_i)."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and confirmed",
+            "list": [
+              "All six rows of speed and operations multipliers in Table 1, recomputed one by one with the paper’s formula, match.",
+              "Bigram model α ≈ 0.2, c ≈ 0, γ = 3: (1 − 0.2^4) / 0.8 ≈ 1.248, matching the reported “1.25×”.",
+              "Temperature-0 relaxed experiment: with α values of 0.75, 0.8, and 0.87, c = 0.015, and γ = 8, the formula gives 3.30, 3.87, and 4.91, matching the paper’s 3.3, 3.9, and 4.9.",
+              "Corollary 3.9: when γ = 1, speedup is (1 − α²) / [(1 − α)(1 + c)] = (1 + α) / (1 + c), which is greater than 1 whenever α > c; the derivation is correct.",
+              "The 38-token sentence in Figure 1 required only 9 runs of the target model, about 4.2 tokens per run on average."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Will speculative decoding change the large model’s output distribution?",
+            "options": [
+              "Yes, with small approximation error",
+              "No, speculative sampling guarantees the final distribution is exactly the same as the large model’s",
+              "No, only at temperature 0",
+              "Depends on how good the draft model is"
+            ],
+            "answer": 1,
+            "why": "A poor draft model only affects speed, not the output."
+          }
+        },
+        {
+          "quiz": {
+            "q": "After sampling x from q, under what condition is it always accepted?",
+            "options": [
+              "q(x) > p(x)",
+              "q(x) ≤ p(x)",
+              "x is the highest-probability token",
+              "Decided at random"
+            ],
+            "answer": 1,
+            "why": "When q(x) > p(x), it is accepted with probability p(x)/q(x)."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does having the large model check γ+1 positions in parallel add almost no time?",
+            "options": [
+              "Because the large model is compressed",
+              "Because token-by-token decoding is memory-bandwidth-bound, so reading the weights once lets you compute several positions",
+              "Because attention is skipped",
+              "Because lower precision is used"
+            ],
+            "answer": 1,
+            "why": "The precondition is spare compute."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In the paper's experiments, why did T5-small deliver more speedup than T5-large?",
+            "options": [
+              "T5-small has a higher acceptance rate",
+              "T5-large has a higher acceptance rate but is itself slower, making its cost coefficient c too large",
+              "T5-large is incompatible",
+              "T5-small uses a different tokenizer"
+            ],
+            "answer": 1,
+            "why": "Speedup depends on the balance between α and c."
+          }
+        },
+        {
+          "p": "After finishing this article, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What role does the adjusted distribution norm(max(0, p − q)) play?",
+            "How is the acceptance rate α computed from p and q?",
+            "How is the expected tokens-per-round formula derived, and what assumptions does it rely on?",
+            "Under what hardware conditions does speculative decoding not help?",
+            "Why does it save time but not computation?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Fast Inference from Transformers via Speculative Decoding (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2023-05-18",
+      "url": "https://arxiv.org/abs/2211.17192"
+    },
+    "note": "This article is based on arXiv v2 (the ICML 2023 version). The toy example and Tables 1 and 4 were recomputed, and the optimal-γ search for the relaxed version was run, all using the paper's formulas. Chen et al.'s concurrent work is discussed in the paper's related work section; later developments such as vLLM, TensorRT-LLM, llama.cpp, Medusa, and EAGLE come from other public sources and do not appear in the paper."
+  },
+  "claims": [
+    {
+      "text": "The paper achieves a 2–3× speedup on T5-XXL.",
+      "value": "3",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "demonstrate it on T5-XXL and show a 2X-3X",
+      "as_written": "2X-3X"
+    },
+    {
+      "text": "The 38-token sentence in Figure 1 required only 9 runs of the target model.",
+      "value": "38",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "model alone. For example, the sentence in Figure 1, consisting of 38 tokens, was generated by our method with",
+      "as_written": "38 tokens"
+    },
+    {
+      "text": "In the experiments, c was always below 0.05.",
+      "value": "0.05",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "magnitude smaller than Mp , c was always less than 0.05",
+      "as_written": "less than 0.05"
+    },
+    {
+      "text": "The bigram model yields a 1.25× speedup.",
+      "value": "1.25",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "inference speed improvement factor of 1.25X with γ = 3.",
+      "as_written": "1.25X"
+    },
+    {
+      "text": "English-to-German shows a 3.4× speedup at temperature 0.",
+      "value": "3.4",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "(temp=0). We observe speedups of 2.6X (temp=1) and 3.4X",
+      "as_written": "3.4X"
+    },
+    {
+      "text": "Summarization shows a 3.1× speedup at temperature 0.",
+      "value": "3.1",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "of 2.3X (temp=1) and 3.1X (temp=0) for the summarization",
+      "as_written": "3.1X (temp=0)"
+    },
+    {
+      "text": "Chen et al. obtained a 2–2.5× speedup on Chinchilla 70B.",
+      "value": "2X-2.5X",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "showed similar 2X-2.5X improvements on Chinchilla 70B.",
+      "as_written": "2X-2.5X"
+    },
+    {
+      "text": "The relaxed version reports speedups of 2.5, 3.1, 3.6, and 5×.",
+      "value": "2.5",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "and 10X of the ground truth) we get improvement factors of 2.5X, 3.1X, 3.6X, and 5X respectively.",
+      "as_written": "2.5X, 3.1X, 3.6X, and 5X"
+    },
+    {
+      "text": "At temperature 0, the relaxed version reports speedups of 3.3, 3.3, 3.9, and 4.9×.",
+      "value": "4.9X",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "3.3X, 3.3X, 3.9X, and 4.9X respectively7 .",
+      "as_written": "3.3X, 3.3X, 3.9X, and 4.9X"
+    },
+    {
+      "text": "c = 0.015.",
+      "value": "0.015",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "Table 5 shows α values for different values of l when Mp is T5-XXL (11B) and Mq is T5-small (77M). With c = 0.015,",
+      "as_written": "c = 0.015"
+    },
+    {
+      "text": "Theoretical predictions mostly match the measurements.",
+      "value": "mostly match",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "predictions mostly match the measured runtimes. The larger differences are due to: (1) optimization differences between our",
+      "as_written": "mostly match"
+    },
+    {
+      "text": "Dynamic γ can improve speedup by up to about 60% further.",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "can be up to ∼60% higher than the improvement factor with",
+      "as_written": "∼60% higher"
+    },
+    {
+      "text": "A relaxation coefficient of 0.1 yields a 5× speedup.",
+      "value": "5",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "and 10X of the ground truth) we get improvement factors of 2.5X, 3.1X, 3.6X, and 5X respectively.",
+      "as_written": "5X"
+    },
+    {
+      "text": "English-to-German shows a 2.6× speedup at temperature 1.",
+      "value": "2.6",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "(temp=0). We observe speedups of 2.6X (temp=1) and 3.4X",
+      "as_written": "2.6X (temp=1)"
+    },
+    {
+      "text": "English-to-German with T5-large at temperature 0 measured 1.7×.",
+      "value": "1.7",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "1.7X",
+      "as_written": "1.7X"
+    },
+    {
+      "text": "English-to-German with T5-large at temperature 1 measured 1.4×.",
+      "value": "1.4",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "1.4X",
+      "as_written": "1.4X"
+    },
+    {
+      "text": "The theoretical value in Table 4 is 2.0.",
+      "value": "2.0",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "2.0",
+      "as_written": "2.0"
+    },
+    {
+      "text": "The theoretical value in Table 4 is 2.4.",
+      "value": "2.4",
+      "source_url": "https://arxiv.org/abs/2211.17192",
+      "quote": "2.4",
+      "as_written": "2.4"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "23106cf416de9298"
+}

@@ -1,0 +1,1014 @@
+{
+  "slug": "llama-3-herd-of-models",
+  "category": "paper",
+  "publisher": "Meta",
+  "date": "2024-07-23",
+  "title": "Deep read: Llama 3's 405B dense model, 15.6T tokens, and open weights put it on par with GPT-4 on most benchmarks",
+  "summary": "Meta trained Llama 3's 405B model on 15.6T tokens across 16,000 H100 GPUs over roughly 54 days — a $50M single run — then post-trained it with six rounds of SFT + DPO; on most benchmarks it matches GPT-4. We re-derived the parameter count, FLOPs and failure table, found one percentage error, and noticed several places where the human evals and scaling-law numbers don't line up with the paper.",
+  "ai_summary": "The Llama 3 Herd of Models (Meta, 2024) presents three open-weight models at 8B, 70B and 405B. The architecture keeps a dense Transformer but swaps in a 128K vocabulary, GQA and a larger RoPE base frequency; the 405B model used 3.8 × 10²⁵ FLOPs, 15.6T tokens, and a six-stage extension to 128K context. The report details data cleaning, scaling laws, 4D parallelism and failure handling, plus six post-training rounds of reward models, rejection sampling, SFT and DPO, along with safety, FP8 inference and compositional multimodal experiments.",
+  "brief": [
+    "The problem: open models still trail closed frontier models such as GPT-4, and engineering details for much larger training runs are rarely made public.",
+    "Method: about 15T tokens with more careful cleaning and data mixing; a 405B dense model on 16,000 H100s with 4D parallelism; six rounds of reward model, rejection sampling, SFT and DPO; capability-specific data preparation.",
+    "Result: on most benchmarks the 405B model matches GPT-4 (MMLU 87.3, GSM8K 96.8), roughly ties GPT-4 (0125) in human evaluation, and FP8 inference fits on one machine.",
+    "Details: the 'failed GPU' share in the failure table should be around 35%, not 30.1%; the model trails GPT-4o in all seven human eval categories; rounded scaling-law parameters do not match the extrapolation."
+  ],
+  "paper": {
+    "title": "The Llama 3 Herd of Models",
+    "authors": "Llama Team, AI @ Meta (contributor list in the paper appendix)",
+    "org": "Meta",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2407.21783",
+    "url": "https://arxiv.org/abs/2407.21783"
+  },
+  "cover": {
+    "headline": "405B · 15.6T token",
+    "highlight": "Six rounds of SFT + DPO",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "15T tokens"
+        },
+        {
+          "label": "405B dense",
+          "tone": "hi"
+        },
+        {
+          "label": "Open weights"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "On July 23, 2024, Meta released Llama 3.1 and published this 92-page report under the byline 'Llama Team, AI @ Meta,' with several hundred contributors listed in the appendix. Every result in the report comes from Llama 3.1, which the paper simply calls Llama 3. The largest model is a dense Transformer with 405B parameters and a 128K context; Meta released pre-trained and post-trained weights for it along with the 8B and 70B models, plus Llama Guard 3 for input and output safety classification."
+        },
+        {
+          "p": "The authors attribute the success to three levers: **data** (about 15T multilingual tokens, far more than Llama 2, with more careful cleaning), **scale** (the flagship model used 3.8 × 10²⁵ FLOPs, roughly 50× the largest Llama 2 model), and **managing complexity** (sticking with a standard dense Transformer instead of mixture-of-experts, and using SFT, rejection sampling and DPO instead of the harder-to-tune PPO).",
+          "plain": {
+            "title": "Compute jumped by another few dozen times",
+            "text": "From Llama 1 to Llama 3, training compute for the flagship model grew roughly 70×. The architecture barely changed; what changed was data and scale.",
+            "pic": "l3-scale"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "Llama 3's architecture is nearly unchanged from our Llama 2 deep read. The changes: a 128K-token tokenizer, GQA, attention masking between documents, and a larger RoPE base frequency. The 405B model trained on 15.6T tokens across at most 16,384 H100s, then extended context to 128K in six stages. Post-training ran six rounds of 'reward model -> rejection sampling -> supervised fine-tuning -> DPO,' with data prepared separately for code, multilingual, math reasoning, long context, and tool use. On most benchmarks the 405B model is on par with GPT-4, and in human evals it trades wins with GPT-4 (0125)."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to understand first",
+            "list": [
+              "**Dense vs. mixture-of-experts**: a dense model uses every parameter for every token; a mixture-of-experts model (see our sparse MoE deep read) activates only part of the model at a time, saving compute but making training harder to stabilize.",
+              "**DPO**: optimizes the policy directly from preference pairs without a separate reinforcement-learning loop. See our DPO deep read.",
+              "**MFU (model FLOPs utilization)**: the fraction of hardware peak FLOPs that become actual useful floating-point work, used to measure training efficiency."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Pre-training data: about 15T tokens",
+      "blocks": [
+        {
+          "p": "The data cutoff is the end of 2023. Web data went through PII and adult-content filtering, a custom HTML parser that preserves math and code structure—alt text is kept too, because many formulas live there—while markdown markers were removed because experiments found them harmful. Deduplication happened at the URL, document and line levels, followed by heuristic filtering and model-based quality classification: Llama 2 labeled web pages, and a small DistilRoberta classifier was trained to score them at scale. Code and math pages get dedicated extraction pipelines; multilingual data is first classified into 176 languages with fastText, then deduplicated and filtered per language."
+        },
+        {
+          "p": "The final mix is roughly 50% general knowledge, 25% math and reasoning, 17% code, and 8% multilingual data. The mix was set with two tools: a 'knowledge classifier' that down-samples categories the web over-represents (such as arts and entertainment), and scaling-law experiments on small models to predict how larger models would respond to different mixes."
+        },
+        {
+          "p": "**Annealing**: at the very end of training, switching to a small amount of high-quality code and math data with the learning rate annealed to zero improves benchmarks. For the 8B model, GSM8K and MATH validation scores rose 24.0% and 6.4%, but the 405B barely moved. The authors also treat annealing as a cheap way to test small datasets: take a half-trained 8B model, anneal it on 40B tokens where 30% is new data, and see whether quality improves."
+        }
+      ]
+    },
+    {
+      "h": "Model and scaling laws",
+      "blocks": [
+        {
+          "p": "The architecture differs from Llama 2 only in small ways: all sizes use GQA with 8 key-value heads; attention is disabled between different documents in the same sequence (minor for ordinary pre-training, important for long-context continued pre-training); and the RoPE base frequency is raised to 500,000 to support longer contexts."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Hyperparameters for the three models",
+            "subtitle": "From Table 3 of the paper",
+            "columns": [
+              "",
+              "8B",
+              "70B",
+              "405B"
+            ],
+            "rows": [
+              [
+                "Layers",
+                "32",
+                "80",
+                "126"
+              ],
+              [
+                "Hidden dimension",
+                "4,096",
+                "8,192",
+                "16,384"
+              ],
+              [
+                "Feed-forward dimension",
+                "14,336",
+                "28,672",
+                "53,248"
+              ],
+              [
+                "Attention heads / key-value heads",
+                "32 / 8",
+                "64 / 8",
+                "128 / 8"
+              ],
+              [
+                "Peak learning rate",
+                "3 × 10⁻⁴",
+                "1.5 × 10⁻⁴",
+                "8 × 10⁻⁵"
+              ]
+            ],
+            "note": "All three use SwiGLU, a 128K vocabulary, and RoPE (θ = 500,000)."
+          }
+        },
+        {
+          "p": "**Tokenizer**: the vocabulary grew from 32,000 to 128,000 tokens—100K from OpenAI's tiktoken plus 28K non-English tokens. On English samples, the average number of characters per token rose from 3.17 to 3.94, so the same training compute can read more text.",
+          "plain": {
+            "title": "One token packs more text",
+            "text": "With a larger vocabulary, the same English sentence is cut into fewer tokens: the average token goes from a little over three characters to nearly four, equivalent to reading about 25% more text for the same compute.",
+            "pic": "l3-tokenizer"
+          }
+        },
+        {
+          "p": "**Scaling laws**: the authors ran a series of models from 40M to 16B parameters across 6 × 10¹⁸ to 10²² FLOPs. For each compute budget, they plotted training tokens against validation loss, fitted a parabola to find the minimum, then fitted N* = A·C^α to the optimal token counts. Extrapolating to 3.8 × 10²⁵ FLOPs gave a recommendation of 16.55T tokens for a 402B-parameter model; the final choice was 405B. They note that at larger compute budgets the curve's bottom is flatter, so modest deviations in the parameter-to-data ratio matter less.",
+          "plain": {
+            "title": "Finding the lowest point on each curve",
+            "text": "At fixed compute, a model that is too small can't absorb the data, and one that is too large can't see enough tokens; in between is a sweet spot. Connect the sweet spots across budgets to extrapolate how large the flagship model should be. As compute grows, the bowl gets flatter.",
+            "pic": "l3-isoflop"
+          }
+        },
+        {
+          "p": "They also used a two-step method to predict downstream benchmarks: first fit the negative log-likelihood of the correct answer against training compute as a straight line, then use the scaling-law models and the Llama 2 family to map negative log-likelihood to accuracy via an S-curve. On ARC Challenge, an extrapolation across four orders of magnitude only slightly underpredicted the 405B's final score."
+        }
+      ]
+    },
+    {
+      "h": "Infrastructure: 16,000 H100s",
+      "blocks": [
+        {
+          "p": "The 405B model trained on Meta's production cluster using at most 16,384 H100 GPUs (700W, 80GB HBM3 each), with eight GPUs per server connected by NVLink. The network is Ethernet-based RoCE: 16 GPUs per rack, 192 racks per full-bandwidth pod of 3,072 GPUs, and eight pods form a 24,000-GPU cluster with a 1:7 inter-pod bandwidth oversubscription ratio. The storage system has 240PB, sustaining 2TB/s and peaking at 7TB/s, mainly to absorb bursts of checkpoint writes."
+        },
+        {
+          "p": "**4D parallelism**: tensor parallelism (TP), context parallelism (CP), pipeline parallelism (PP), and data parallelism (DP, via FSDP; see the ZeRO deep read) are nested from inside to outside. Tensor parallelism, which needs the most bandwidth and lowest latency, sits within a server; data parallelism sits outermost and can cross pods. The authors improved the pipeline schedule so the number of micro-batches per batch is flexible, and removed one layer from the first and last pipeline stages to balance memory and compute. In the long-context phase, context parallelism uses all-gather to collect keys and values; because GQA makes the KV cache much smaller than the queries, this communication is cheap.",
+          "plain": {
+            "title": "The further in you go, the faster the interconnect",
+            "text": "The finest split—cutting up a single matrix—stays within the same machine's eight GPUs; the coarsest split—giving each copy different data—can span clusters. The layout follows network demand from inside out.",
+            "pic": "l3-4d"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parallelism configuration for the three training stages",
+            "subtitle": "From Table 4 of the paper",
+            "columns": [
+              "GPUs",
+              "TP × CP × PP × DP",
+              "Sequence length",
+              "TFLOPs per GPU / MFU"
+            ],
+            "rows": [
+              [
+                "8,192",
+                "8 × 1 × 16 × 64",
+                "8,192",
+                "430 / 43%"
+              ],
+              [
+                "16,384",
+                "8 × 1 × 16 × 128",
+                "8,192",
+                "400 / 41%"
+              ],
+              [
+                "16,384",
+                "8 × 16 × 16 × 8",
+                "131,072",
+                "380 / 38%"
+              ]
+            ],
+            "note": "Each stage uses about 16 million tokens per global batch. When the GPU count doubles, the per-data-parallel-group batch is halved to keep the global batch size fixed, which slightly lowers MFU."
+          }
+        },
+        {
+          "p": "**Reliability**: over a 54-day snapshot, training hit 466 interruptions—47 for planned maintenance and 419 unexpected. About 78% of unexpected interruptions were attributed to confirmed or suspected hardware issues, with GPU-related problems the largest share. Even so, effective training time stayed above 90%; only three interruptions needed significant manual intervention, and automation handled the rest. The authors also note two interesting effects: during midday heat, GPUs throttle and throughput varies by 1% to 2% within the day; when tens of thousands of GPUs wait for checkpointing or communication at once, datacenter power consumption can swing by tens of megawatts, approaching the grid's limit.",
+          "plain": {
+            "title": "Several failures a day on average",
+            "text": "With more than ten thousand GPUs training together, the cluster had over 400 unexpected interruptions in fifty-plus days—seven or eight a day on average—and most were GPU problems themselves. Automation recovered fast enough to keep training above 90% of the time.",
+            "pic": "l3-failures"
+          }
+        }
+      ]
+    },
+    {
+      "h": "The pre-training recipe",
+      "blocks": [
+        {
+          "p": "The 405B pre-training has three phases. **Initial pre-training**: AdamW with a peak learning rate of 8 × 10⁻⁵, 8,000 warmup steps, cosine decay to 8 × 10⁻⁷, and about 1.2 million total steps. The batch size started at 4M tokens (sequence length 4,096), increased to 8M (sequence length 8,192), and after 2.87T tokens rose to 16M. Along the way they adjusted the data mix: more non-English and math data, later inclusion of newer web data, and less of sources later found to be lower quality. The authors say training was stable with almost no loss spikes. **Long-context pre-training**: context was expanded from 8K to 128K in six stages using about 800B tokens. They moved to the next stage only after short-context performance fully recovered and the model passed a needle-in-a-haystack test perfectly. **Annealing**: at the end, the learning rate was linearly reduced to zero, the highest-quality data was upsampled, and checkpoints from the annealing period were averaged to form the final pre-trained model.",
+          "plain": {
+            "title": "Short first, then long, then a final pass",
+            "text": "Train the model well on short 8K text first; then stretch the context to 128K in steps; finally slow the learning rate, finish on the best data, and average several checkpoints.",
+            "pic": "l3-recipe"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Post-training: six rounds of SFT + DPO",
+      "blocks": [
+        {
+          "p": "Each post-training round starts by training a reward model on the pre-trained model—same objective as Llama 2, but with the margin term removed because it matters less after data volume grows. For some samples, annotators also wrote a third response; the ranking is rewritten > chosen > rejected. Using the latest model, they then sampled 10 to 30 responses per human-written prompt, had the reward model pick the best, and used those along with synthetic data for supervised fine-tuning (learning rate 10⁻⁵, 8,500-9,000 steps). Finally they ran DPO on the most recent preference batches (learning rate 10⁻⁵, β = 0.1). At each stage, models trained on different data or hyperparameters were averaged. This loop ran six times.",
+          "plain": {
+            "title": "Six rounds of the same loop",
+            "text": "Train a scorer; have the model write several candidate answers and pick the best; teach the model again on those good answers; then fine-tune on preference pairs. Each round uses a better model to collect the next round of data.",
+            "pic": "l3-posttrain"
+          }
+        },
+        {
+          "p": "**Why not PPO**: the authors tried online RL methods such as PPO and found that, for large models, DPO is cheaper and works better, especially on instruction-following benchmarks like IFEval. They made two modifications to DPO: mask conversation-format special tokens in the loss—otherwise both chosen and rejected responses contain them and they cancel out, leading to repeated or abruptly truncated endings—and add a negative log-likelihood term on the chosen response with a coefficient of 0.2 to stabilize training."
+        },
+        {
+          "p": "**Data**: 82% of preference data is general English; the rest is code, multilingual, reasoning and tool use. Compared with Llama 2, both prompts and responses are longer. Most SFT data is model-generated, so cleaning matters: rules removed excessive emojis, exclamation marks and 'sorry'; Llama 3 8B was used for topic classification; a reward model and Llama scoring were used to select high-quality samples, which were then sorted by difficulty and semantically deduplicated. The rejection-sampling stage used PagedAttention (see the vLLM / PagedAttention deep read), more than doubling throughput."
+        },
+        {
+          "list": [
+            "**Code**: a 'code expert' was branched off partway through pre-training and continued on 1T tokens of mostly code, used for annotation collection and rejection sampling. They generated over 2.7 million synthetic code samples: the model wrote problems and solutions, static analysis and unit tests checked them, and error messages were fed back for revisions. About 20% of solutions were initially wrong and passed only after self-correction. The authors found that training 405B on 405B-generated data did not help.",
+            "**Multilingual**: another expert was branched off and continued pre-training on data that was 90% multilingual.",
+            "**Math reasoning**: the model generated step-by-step traces. Wrong steps were filtered by final-answer checks and a step-level reward model (see the Let's Verify Step by Step deep read). The model alternated between natural-language reasoning and Python code.",
+            "**Long context**: the model generated long-document QA, summarization and code-repository reasoning data. Mixing just 0.1% long-context samples into the SFT data was enough to preserve both short- and long-context ability.",
+            "**Tool use**: the model was trained to call Brave search, a Python interpreter and Wolfram Alpha, and to call new functions defined in context in a zero-shot way. Multi-step tool-use data resembles the alternating reasoning and action pattern in our ReAct deep read.",
+            "**Factuality**: passages from pre-training data were turned into questions, and the model's answers were scored against the source text. For questions where the model kept answering very specifically but incorrectly, they trained it to refuse."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "405B versus closed models (post-trained versions)",
+            "subtitle": "From Table 2 of the paper; GPT-4 is the 0125 version",
+            "columns": [
+              "Benchmark",
+              "Llama 3 405B",
+              "GPT-4o",
+              "Claude 3.5 Sonnet"
+            ],
+            "rows": [
+              [
+                "MMLU (5-shot)",
+                "87.3",
+                "89.1",
+                "89.9"
+              ],
+              [
+                "HumanEval",
+                "89.0",
+                "90.2",
+                "92.0"
+              ],
+              [
+                "GSM8K",
+                "96.8",
+                "96.1",
+                "96.4"
+              ],
+              [
+                "MATH",
+                "73.8",
+                "76.6",
+                "71.1"
+              ],
+              [
+                "GPQA",
+                "51.1",
+                "53.6",
+                "59.4"
+              ],
+              [
+                "IFEval",
+                "88.6",
+                "85.6",
+                "88.0"
+              ]
+            ],
+            "note": "In the same table, GPT-4 (0125) scores 85.1 on MMLU, 86.6 on HumanEval, 64.5 on MATH and 41.4 on GPQA; 405B beats all four. The 8B and 70B models lead most open models of comparable size."
+          }
+        },
+        {
+          "p": "**Human evaluation**: roughly 7,000 prompts covering six single-turn capabilities—English, reasoning, code, Hindi, Spanish, and Portuguese—plus three multi-turn capabilities, with about 60% hard prompts. The modeling team did not see these prompts. The result: 405B roughly ties GPT-4 (0125), with better multi-turn reasoning and code but weaker multilingual performance. Against Claude 3.5 Sonnet, it is better at English single-turn and multi-turn but trails on code and reasoning. The authors also note that human evaluations are highly sensitive to tone, structure, and length."
+        },
+        {
+          "p": "**Contamination analysis**: the authors used 8-gram overlap to check whether benchmark items appear in the pre-training data. Some benchmarks are clearly affected: about 85% of HellaSwag items were flagged as contaminated, with an estimated boost of roughly 14 to 15 points. NaturalQuestions had 52% flagged, but contamination had almost no effect there."
+        },
+        {
+          "p": "**Safety**: the goal was to reduce both violation rates and false refusal rates, so the authors built many “boundary prompts”—prompts that look sensitive but are harmless. They found that smaller models need a higher share of safety data to match the safety level of larger models. Uplift studies on cyberattacks and chemical and biological weapons found no significant capability gain from using 405B. At the system level, Llama Guard 3 (fine-tuned from the 8B model) reduces violations by 65% on average. Meta also open-sourced Prompt Guard for detecting prompt injection and Code Shield for filtering unsafe code. Verbatim memorization of training data was low: 405B averaged 1.13% on the 50-gram test and 3.91% on the 1000-gram test."
+        }
+      ]
+    },
+    {
+      "h": "Inference: FP8 and pipeline parallelism",
+      "blocks": [
+        {
+          "p": "Storing the weights of 405B in BF16 takes about 810 GB, more than one 8-GPU H100 server can hold, so inference spans two machines: tensor parallelism within a machine, pipeline parallelism across machines, with micro-batches to improve throughput. The other route is FP8: quantize only the weights and activations of the feed-forward layers, which account for roughly half of inference compute, while leaving attention untouched and keeping the first and last layers unquantized. Per-row scaling factors are used, and dynamic scaling factors are capped at 1200 to avoid numerical underflow from high-perplexity tokens such as dates.",
+          "plain": {
+            "title": "Compress only the largest part",
+            "text": "The feed-forward layers hold more than 80% of the weights. Compressing them from 16 bits to 8 bits lets the model fit on one machine, while attention and the first and last layers stay unchanged to protect quality.",
+            "pic": "l3-fp8"
+          }
+        },
+        {
+          "p": "The authors point out that standard benchmarks often miss the problems FP8 can cause: without a cap on scaling factors, the model occasionally outputs gibberish, yet benchmark scores remain high. So they instead used a reward model to score 100,000 answers and compared the score distributions of BF16 and FP8. In the end, FP8 improved prefill-stage throughput by up to 50%, and the throughput-latency tradeoff during decoding was also clearly better."
+        }
+      ]
+    },
+    {
+      "h": "Multimodal experiments",
+      "blocks": [
+        {
+          "p": "The report also describes unreleased image, video, and speech capabilities built in a “compositional” way: the language model itself is not changed, while separate encoders and adapters are trained. The image encoder is a 630M-parameter ViT-H/14 (see the ViT deep read), which reaches 850M after adding layers; multi-layer features are extracted to preserve detail. The adapter consists of cross-attention layers inserted every four layers, and the 405B version has about 100B cross-attention parameters. Video adds temporal aggregation and video cross-attention layers on top of the image adapter. For speech, the encoded output is converted directly into token representations the language model can read. The authors say these models were competitive with the best models of the time on image, video, and speech recognition."
+        }
+      ]
+    },
+    {
+      "h": "Checks and recalculations",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter counts can be recovered from the architecture",
+            "subtitle": "Computed from Table 3: per layer, attention = 2d² + 2d × 1,024 (8 key-value heads); feed-forward = 3 × d × feed-forward dimension; plus two embedding matrices. Calculations by this site.",
+            "columns": [
+              "Model",
+              "Params per layer",
+              "Our estimate",
+              "Nominal"
+            ],
+            "rows": [
+              [
+                "8B",
+                "About 218M",
+                "About 8.03B",
+                "8B"
+              ],
+              [
+                "70B",
+                "About 856M",
+                "About 70.5B",
+                "70B"
+              ],
+              [
+                "405B",
+                "About 3.19B",
+                "About 405.8B",
+                "405B"
+              ]
+            ],
+            "note": "Each 405B layer has about 3.19B parameters, 82% of which are in the feed-forward layers. Cross-attention layers are inserted every four layers, and 126 layers give about 31 of them. If each cross-attention layer also carries a feed-forward layer of the same size, the total reaches about 100B, matching the paper's “about 100B” figure."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "FLOPs and training time",
+            "subtitle": "Estimated as 6 × parameters × tokens; H100 BF16 peak is taken as 989 TFLOPS; calculations by this site.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "6 × 405B × 15.6T",
+                "3.79 × 10²⁵ FLOPs, matching the paper's 3.8 × 10²⁵"
+              ],
+              [
+                "Llama 2 70B (6 × 70B × 2T)",
+                "8.4 × 10²³ FLOPs; 405B is about 45× that"
+              ],
+              [
+                "At 400 TFLOPs per GPU and 16,384 GPUs",
+                "About 67 days; about 75 days at 90% effective training time"
+              ],
+              [
+                "MFU: 430, 400, 380 ÷ 989",
+                "About 43%, 40%, 38%"
+              ],
+              [
+                "Total steps estimated from the batch-size schedule",
+                "About 1.15 million steps, consistent with the cosine schedule's 1.2 million steps"
+              ]
+            ],
+            "note": "The paper says its compute was “almost 50× more than the largest version of Llama 2.” Using the 2T-token figure from the Llama 2 paper gives 45×; using this report's 1.8T gives about 50× (see below)."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Recalculating the unexpected-interruption table (Table 5)",
+            "subtitle": "Counts from Table 5; percentages calculated by this site.",
+            "columns": [
+              "Category",
+              "Count",
+              "Our percentage",
+              "Paper's percentage"
+            ],
+            "rows": [
+              [
+                "Failed GPUs",
+                "148",
+                "35.3%",
+                "30.1%"
+              ],
+              [
+                "GPU HBM3 memory",
+                "72",
+                "17.2%",
+                "17.2%"
+              ],
+              [
+                "Software bugs",
+                "54",
+                "12.9%",
+                "12.9%"
+              ],
+              [
+                "Switches and cables",
+                "35",
+                "8.4%",
+                "8.4%"
+              ],
+              [
+                "All GPU-related",
+                "268",
+                "64.0%",
+                "58.7%"
+              ],
+              [
+                "Total, 18 rows",
+                "419",
+                "100%",
+                "94.9%"
+              ]
+            ],
+            "note": "The counts add up to exactly 419, and the other rows' percentages all check out. Only the “Failed GPU” row is wrong: 30.1% corresponds to 126 incidents, not 148. The main text's claim that “GPU problems accounted for 58.7%” was computed from this mistaken share; by count, GPU problems should be more than 60%."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What followed",
+      "blocks": [
+        {
+          "list": [
+            "**Llama 3.2 and 3.3**: in September 2024, the report's vision adapter shipped as the Llama 3.2 11B and 90B vision models, alongside 1B and 3B text models that can run on-device. In December, Llama 3.3 70B used newer post-training to bring the 70B model close to part of the 405B model's performance.",
+            "**Llama 4 turns to mixture-of-experts**: the Llama 4 models released in April 2025 (Scout and Maverick) switched to a mixture-of-experts architecture and are natively multimodal, a different tradeoff from this report's choice of a dense model “for stability” and its “compositional multimodality.”",
+            "**Engineering influence**: the report's detailed disclosure of large-scale training failures, 4D parallelism, and FP8 inference is widely cited as reference material for training 10,000-GPU-class clusters."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth a second look",
+      "blocks": [
+        {
+          "list": [
+            "**A percentage in the interruption table is wrong**: Table 5 lists 148 “Failed GPU” incidents, which should be about 35% of 419 unexpected interruptions, but the table says 30.1%. The 18 rows' percentages also add up to only about 95%. The main text's claim that “GPU problems accounted for 58.7%” repeats this error; by count, GPU problems should be more than 60% (see the table above).",
+            "**The GPT-4o human evaluation was not “win some, lose some”**: the main text says the result against GPT-4o had “wins and losses,” but in the seven categories of the middle group in Figure 17, Llama 3 405B's win rate is lower than its loss rate in every category. The largest gap is multi-turn code, at 18.2% versus 38.2%. Also, the caption says ties were excluded, but for many categories the win rate plus loss rate is less than half—for example, English against GPT-4 is 24.1% plus 23.6%—meaning ties account for about half.",
+            "**The rounded scaling-law parameters do not match the extrapolation**: the main text gives (α, A) = (0.53, 0.29), while the Figure 3 legend gives 0.537 and 0.299. Extrapolating to 3.8 × 10²⁵ FLOPs with the main-text values yields only about 10.5T tokens; using the legend values gives about 16.3T, close to the 16.55T stated in the text. A 0.007 difference in the exponent changes the result by 50%. Separately, using 6 × parameters × tokens, 402B × 16.55T is about 3.99 × 10²⁵ FLOPs, roughly 5% over budget.",
+            "**Llama 2's training volume is written as 1.8T**: the introduction says Llama 2 used 1.8T tokens, but Table 1 of the Llama 2 paper says 2.0T. The “almost 50×” claim depends on that 1.8T figure.",
+            "**Two suspicious token counts**: the main text says annealing was done on “the last 40M tokens,” which at a batch size of 16M is only two or three steps—a thousandfold difference from the 40B-token annealing experiment described in the same section, so this is likely a typo. “8M sequences of 8,192 tokens” should also mean 8M tokens.",
+            "**The “best-in-class small model” claim has exceptions**: in Table 2, Gemma 2 9B scores 72.3 on MMLU (5-shot) and 87.6 on ARC Challenge, both higher than Llama 3 8B's 69.4 and 83.4.",
+            "**The most-used benchmarks have no contamination estimate**: in Table 15, the 8-gram overlap for MMLU, MMLU-Pro, HumanEval, and MBPP is too high to estimate the boost from contamination. The authors say other detection methods are needed, so those entries are left blank.",
+            "**Minor typos**: the vision section lists the video adapter's parameter count as “Llama 3 7B and 70B” even though there is no 7B model, and writes GQA as “generalized query attention.”"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and confirmed",
+            "list": [
+              "The data mix 50% + 25% + 17% + 8% adds up to exactly 100%. In the post-training data, the category shares for preference data (Table 6) and SFT data (Table 7) also sum to 100%.",
+              "In Table 7, each category's “context tokens + final response tokens” equals its “tokens per example.” For long context, 37,395.2 + 740.5 ≈ 38,135.6.",
+              "In all three rows of Table 4, TP × CP × PP × DP equals the GPU count, and each batch contains about 16 million tokens.",
+              "Network: 16 GPUs × 192 racks = 3,072 GPUs per pod; 8 pods is about 24,000 GPUs.",
+              "Unexpected interruptions 419 + planned interruptions 47 = 466.",
+              "Image encoder: 224 ÷ 14 = 16, giving exactly 16 × 16 = 256 patches."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Why did Llama 3 choose a dense model instead of a mixture-of-experts model?",
+            "options": [
+              "Dense models use less compute",
+              "To maximize training stability and keep complexity under control",
+              "Mixture-of-experts models do not support multilinguality",
+              "The hardware does not support it"
+            ],
+            "answer": 1,
+            "why": "The authors list it as part of “managing complexity.”"
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why did Llama 3 post-training use DPO instead of PPO?",
+            "options": [
+              "PPO works better but is too expensive",
+              "DPO is cheaper and works better for large models, especially on instruction following",
+              "DPO does not require preference data",
+              "PPO does not support long context"
+            ],
+            "answer": 1,
+            "why": "They also added format-token masking and an NLL regularization term to DPO."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why was long context left until the end of pre-training?",
+            "options": [
+              "Long-text data is scarce",
+              "Self-attention compute grows quadratically with sequence length",
+              "To avoid overfitting",
+              "Short text matters more"
+            ],
+            "answer": 1,
+            "why": "Context was extended from 8K to 128K in six stages."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why did the authors not rely only on standard benchmarks to evaluate FP8 quantization?",
+            "options": [
+              "Benchmarks are too expensive",
+              "Without a cap on scaling factors, the model occasionally emits gibberish, but benchmark scores stay high",
+              "FP8 cannot run benchmarks",
+              "Benchmarks are contaminated"
+            ],
+            "answer": 1,
+            "why": "They instead used a reward model to compare score distributions across 100,000 answers."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "How does the scaling-law “two-step method” predict benchmark accuracy from compute?",
+            "Why does 4D parallelism go from TP to CP to PP to DP, inside to outside?",
+            "Why did training 405B on 405B-generated data not help?",
+            "What role do boundary prompts play in safety training?",
+            "What does compositional multimodality gain, and what does it give up?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "The Llama 3 Herd of Models (arXiv:2407.21783v3)",
+      "publisher": "arXiv",
+      "date": "2024-07-23",
+      "url": "https://arxiv.org/abs/2407.21783"
+    },
+    "note": "This article is based on the third arXiv version (November 23, 2024). The H100 BF16 peak is taken as Nvidia's published 989 TFLOPS. Parameter-count estimates, FLOPs and training-time calculations, interruption-table percentages, scaling-law extrapolations, and the Gemma 2 comparison were computed by this site. Later developments such as Llama 3.2, Llama 3.3, and Llama 4 come from other public sources and are outside the paper. Disclosure: the paper uses Anthropic's Claude 3.5 Sonnet as one of its main comparison models, and this article was written with Anthropic's Claude."
+  },
+  "claims": [
+    {
+      "text": "The 405B model was trained on 15.6T tokens.",
+      "value": "15.6T",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we pre-trained a flagship model with 405B trainable parameters on 15.6T text tokens.",
+      "as_written": "15.6T"
+    },
+    {
+      "text": "3.8e25 FLOPs, about 50×.",
+      "value": "50",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "almost 50× more than the largest version of Llama 2",
+      "as_written": "almost 50×"
+    },
+    {
+      "text": "Llama 2 was trained on 1.8T tokens.",
+      "value": "1.8T",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "compared to 1.8T tokens for Llama 2.",
+      "as_written": "1.8T"
+    },
+    {
+      "text": "General knowledge is 50% of the mix.",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "roughly 50% of tokens corresponding to general knowledge",
+      "as_written": "50%"
+    },
+    {
+      "text": "Math/reasoning 25%, code 17%, multilingual 8%.",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "25% of mathematical and reasoning tokens, 17% code tokens, and 8% multilingual tokens.",
+      "as_written": "25%"
+    },
+    {
+      "text": "Code is 17% of the mix.",
+      "value": "17%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "25% of mathematical and reasoning tokens, 17% code tokens, and 8% multilingual tokens.",
+      "as_written": "17%"
+    },
+    {
+      "text": "Multilingual data is 8% of the mix.",
+      "value": "8%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "25% of mathematical and reasoning tokens, 17% code tokens, and 8% multilingual tokens.",
+      "as_written": "8%"
+    },
+    {
+      "text": "Annealing improved GSM8K by 24.0% and MATH by 6.4%.",
+      "value": "24.0%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "by 24.0% and 6.4%, respectively.",
+      "as_written": "24.0%"
+    },
+    {
+      "text": "MATH improved by 6.4%.",
+      "value": "6.4%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "by 24.0% and 6.4%, respectively.",
+      "as_written": "6.4%"
+    },
+    {
+      "text": "In the annealing experiment, new data was 30% of the mix.",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we assign",
+      "as_written": "30% weight"
+    },
+    {
+      "text": "Characters per token grew from 3.17 to 3.94.",
+      "value": "3.94",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "3.94 characters per token.",
+      "as_written": "3.94"
+    },
+    {
+      "text": "100K tokens came from OpenAI's tiktoken.",
+      "value": "100K",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Our token vocabulary combines 100K tokens from the tiktoken",
+      "as_written": "100K"
+    },
+    {
+      "text": "28K non-English tokens were added.",
+      "value": "28K",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "tokenizer with 28K additional tokens to better support non-English languages.",
+      "as_written": "28K"
+    },
+    {
+      "text": "Scaling-law parameters.",
+      "value": "0.53",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "We find that (α, A) = (0.53, 0.29)",
+      "as_written": "(0.53, 0.29)"
+    },
+    {
+      "text": "Figure 3 legend: 0.537.",
+      "value": "0.537",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Fitted Line, = 0.537, A = 0.299",
+      "as_written": "0.537"
+    },
+    {
+      "text": "Scaling laws suggest 402B parameters and 16.55T tokens.",
+      "value": "16.55T",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "parameter model on 16.55T tokens.",
+      "as_written": "16.55T"
+    },
+    {
+      "text": "Training used up to 16K H100 GPUs.",
+      "value": "16K",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Llama 3 405B is trained on up to 16K H100 GPUs",
+      "as_written": "16K H100"
+    },
+    {
+      "text": "466 total interruptions.",
+      "value": "466",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we experienced a total of 466 job interruptions",
+      "as_written": "466"
+    },
+    {
+      "text": "419 unexpected interruptions.",
+      "value": "419",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "The remaining 419 were unexpected interruptions,",
+      "as_written": "419"
+    },
+    {
+      "text": "About 78% of unexpected interruptions were hardware-related.",
+      "value": "78%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Approximately 78% of the unexpected interruptions are attributed to confirmed",
+      "as_written": "78%"
+    },
+    {
+      "text": "Each H100 had 80GB HBM3.",
+      "value": "80GB",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "each running at 700W TDP with 80GB HBM3",
+      "as_written": "80GB HBM3"
+    },
+    {
+      "text": "The paper's failed-GPU percentage is 30.1%.",
+      "value": "30.1%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "30.1%",
+      "as_written": "30.1%"
+    },
+    {
+      "text": "The paper's “GPU problems” share is 58.7%.",
+      "value": "58.7%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "for 58.7% of all unexpected issues.",
+      "as_written": "58.7%"
+    },
+    {
+      "text": "Effective training time stayed above 90%.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "than 90% effective training time",
+      "as_written": "90%"
+    },
+    {
+      "text": "Throughput varied by 1-2% within a day.",
+      "value": "1-2%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we noted a diurnal 1-2% throughput variation",
+      "as_written": "1-2%"
+    },
+    {
+      "text": "Long-context pre-training used about 800B tokens.",
+      "value": "800B",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "approximately 800B training tokens.",
+      "as_written": "800B"
+    },
+    {
+      "text": "Initial pre-training ran about 1.2 million steps.",
+      "value": "1,200,000",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "over 1,200,000 steps",
+      "as_written": "1,200,000 steps"
+    },
+    {
+      "text": "Batch size increased after 2.87T tokens.",
+      "value": "2.87T",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "after pre-training on 2.87T tokens.",
+      "as_written": "2.87T"
+    },
+    {
+      "text": "Annealing was reported as using the last 40M tokens.",
+      "value": "40M",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "During pre-training on the final 40M tokens",
+      "as_written": "40M"
+    },
+    {
+      "text": "The annealing experiment used 40B tokens.",
+      "value": "40B",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "linearly to 0 on 40B tokens.",
+      "as_written": "40B"
+    },
+    {
+      "text": "Llama Guard 3 reduced violations by 65% on average.",
+      "value": "65%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "(-65% violations on average",
+      "as_written": "-65%"
+    },
+    {
+      "text": "Verbatim memorization on 50-gram tests: 1.13%.",
+      "value": "1.13%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "We find low memorization rates of training data (1.13% and",
+      "as_written": "1.13%"
+    },
+    {
+      "text": "Verbatim memorization on 1000-gram tests: 3.91%.",
+      "value": "3.91%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "3.91%",
+      "as_written": "3.91%"
+    },
+    {
+      "text": "Human evaluation used about 7,000 prompts.",
+      "value": "7, 000",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "about 7, 000 prompts",
+      "as_written": "about 7, 000"
+    },
+    {
+      "text": "About 60% of the prompts were hard.",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "and 60% hard prompts.",
+      "as_written": "60%"
+    },
+    {
+      "text": "More than 2.7 million synthetic code samples were generated.",
+      "value": "2.7M",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "In total, we generate over 2.7M",
+      "as_written": "over 2.7M"
+    },
+    {
+      "text": "About 20% of code solutions passed only after self-correction.",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Notably, we observed that about 20% of solutions",
+      "as_written": "about 20%"
+    },
+    {
+      "text": "More than 85% of the code expert's data was code.",
+      "value": "85%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "a 1T token mix of mostly (>85%) code data.",
+      "as_written": ">85%"
+    },
+    {
+      "text": "The multilingual expert's data was 90% multilingual.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "a data mix that consists of 90% multilingual",
+      "as_written": "90%"
+    },
+    {
+      "text": "Only 0.1% long-context samples were needed in SFT data.",
+      "value": "0.1%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "mixing 0.1% of synthetically generated long-context data",
+      "as_written": "0.1%"
+    },
+    {
+      "text": "The 405B cross-attention adapter has about 100B parameters.",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "the cross-attention layers have ≈100B parameters.",
+      "as_written": "≈100B"
+    },
+    {
+      "text": "The image encoder starts as a 630M-parameter ViT-H/14.",
+      "value": "630M",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "which has 630M parameters",
+      "as_written": "630M"
+    },
+    {
+      "text": "After adding layers, the image encoder reaches 850M parameters.",
+      "value": "850M",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "eventually has a total 850M parameters",
+      "as_written": "850M"
+    },
+    {
+      "text": "FP8 improved prefill throughput by up to 50%.",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "to 50% during the pre-fill stage",
+      "as_written": "up to 50%"
+    },
+    {
+      "text": "Dynamic scaling factors were capped at 1200.",
+      "value": "1200",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we upper bound the dynamic scaling factors to 1200.",
+      "as_written": "1200"
+    },
+    {
+      "text": "They compared 100,000 answers for FP8 evaluation.",
+      "value": "100, 000",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "100, 000 responses",
+      "as_written": "100, 000"
+    },
+    {
+      "text": "82% of preference data was general English.",
+      "value": "81.99%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "81.99%",
+      "as_written": "81.99%"
+    },
+    {
+      "text": "The storage system had 240PB.",
+      "value": "240 PB",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "It offers 240 PB of storage",
+      "as_written": "240 PB"
+    },
+    {
+      "text": "Storage throughput: 2TB/s sustained, 7TB/s peak.",
+      "value": "7 TB/s",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "a peak throughput of 7 TB/s.",
+      "as_written": "7 TB/s"
+    },
+    {
+      "text": "Inter-pod bandwidth oversubscription ratio: 1:7.",
+      "value": "1:7",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "an oversubscription ratio of 1:7.",
+      "as_written": "1:7"
+    },
+    {
+      "text": "Each full-bandwidth pod contained 3,072 GPUs.",
+      "value": "3,072",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "a pod of 3,072 GPUs",
+      "as_written": "3,072 GPUs"
+    },
+    {
+      "text": "Rejection sampling used 10 to 30 samples per prompt.",
+      "value": "30",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "K (typically between 10 and 30)",
+      "as_written": "between 10 and 30"
+    },
+    {
+      "text": "Rejection sampling throughput more than doubled.",
+      "value": "2",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "this leads to a throughput improvement of over 2×",
+      "as_written": "over 2×"
+    },
+    {
+      "text": "DPO added an NLL term with coefficient 0.2.",
+      "value": "0.2",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "coefficient of 0.2 on the chosen sequences",
+      "as_written": "0.2"
+    },
+    {
+      "text": "DPO used β = 0.1.",
+      "value": "0.1",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "set the β hyper-parameter to be 0.1",
+      "as_written": "0.1"
+    },
+    {
+      "text": "52% of NaturalQuestions items were flagged as contaminated.",
+      "value": "52%",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "Questions, on the other hand, the estimated 52%",
+      "as_written": "52%"
+    },
+    {
+      "text": "Post-training ran for six rounds.",
+      "value": "six",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "we apply the above methods in six rounds.",
+      "as_written": "six rounds"
+    },
+    {
+      "text": "Multilingual data covered 176 languages.",
+      "value": "176",
+      "source_url": "https://arxiv.org/abs/2407.21783",
+      "quote": "categorize documents into 176 languages.",
+      "as_written": "176 languages"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "5d3316dead34cc3b"
+}
