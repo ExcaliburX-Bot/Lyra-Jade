@@ -1,21 +1,41 @@
 # 自动合并。默认关闭，仓库变量 WG_AUTOMERGE 决定模式：
 #   on     ＝阶段 B：Grok Bot 初审通过、打上 bot-reviewed 的稿子，符合条件才合并
 #   direct ＝直接上线：写稿时校验 0 个必须修改的稿子会被打上 auto-publish，符合条件立即合并发布
-# 安全：用 pull_request_target，跑的是主分支的代码；PR 里的文章只当数据读，不执行 PR 的任何代码。
+#
+# 触发方式：PR 打标签（pull_request），或在 Actions 页面手动运行（workflow_dispatch，可补跑积压的 PR）。
+# 2026-12-02 起 GitHub 在公开仓库默认拦截 pull_request_target，原来的写法全部 startup_failure，所以改用 pull_request。
+# 安全：
+#   - 检查脚本一律从 main 检出运行（下面 checkout 写死 ref: main），不运行 PR 里的任何代码；PR 里的文章只当数据，通过 API 读。
+#   - 只有本仓库分支开的 PR 才处理（派生仓库的 PR 拿不到密钥，而且 automerge-check 也会拒绝）。
+#   - 机器人的令牌没有 workflow 权限，改不了本文件。
 name: 自动合并（阶段 B）
 on:
-  pull_request_target:
+  pull_request:
     types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR 编号；留空则按打开时间从早到晚检查所有带 auto-publish（direct 模式）或 bot-reviewed（on 模式）标签的 PR
+        default: ""
 permissions:
   contents: read
   pull-requests: read
+concurrency:
+  group: automerge
+  cancel-in-progress: false
 jobs:
   automerge:
-    if: (github.event.label.name == 'bot-reviewed' && vars.WG_AUTOMERGE == 'on') || (github.event.label.name == 'auto-publish' && vars.WG_AUTOMERGE == 'direct')
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       ((github.event.label.name == 'bot-reviewed' && vars.WG_AUTOMERGE == 'on') ||
+        (github.event.label.name == 'auto-publish' && vars.WG_AUTOMERGE == 'direct')))
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4          # 主分支，不是 PR 分支
+      - uses: actions/checkout@v4          # 主分支的代码，不是 PR 分支
+        with:
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -24,15 +44,37 @@ jobs:
         with:
           ref: data
           path: data
-      - id: check
+      - name: 检查并合并
         env:
           GH_TOKEN: ${{ github.token }}
+          # 你本人的令牌（你是管理员，--admin 按规则绕过「需要批准」）；机器人读不到它
+          MERGE_TOKEN: ${{ secrets.WG_MERGE_TOKEN }}
           WG_AUTOMERGE_CATEGORIES: ${{ vars.WG_AUTOMERGE_CATEGORIES }}
           WG_AUTOMERGE_MODE: ${{ vars.WG_AUTOMERGE }}
-          WG_BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: node scripts/ci/automerge-check.mjs ${{ github.event.pull_request.number }}
-      - if: steps.check.outputs.eligible == 'true'
-        env:
-          # 你本人的令牌（你是管理员，--admin 按规则绕过「需要批准」）；机器人读不到它
-          GH_TOKEN: ${{ secrets.WG_MERGE_TOKEN }}
-        run: gh pr merge ${{ github.event.pull_request.number }} --squash --delete-branch --admin --repo ${{ github.repository }}
+          WG_BASE_REF: main
+          PR_FROM_EVENT: ${{ github.event.pull_request.number }}
+          PR_FROM_INPUT: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          case "${WG_AUTOMERGE_MODE:-}" in
+            direct) LABEL=auto-publish ;;
+            on)     LABEL=bot-reviewed ;;
+            *)      echo "仓库变量 WG_AUTOMERGE 没开（当前「${WG_AUTOMERGE_MODE:-}」），不合并"; exit 0 ;;
+          esac
+          PRS="${PR_FROM_EVENT:-${PR_FROM_INPUT:-}}"
+          if [ -z "$PRS" ]; then
+            PRS=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --label "$LABEL" --limit 100 \
+                    --json number,createdAt --jq 'sort_by(.createdAt) | .[].number')
+          fi
+          [ -n "$PRS" ] || { echo "没有要检查的 PR"; exit 0; }
+          for n in $PRS; do
+            echo "::group::PR #$n"
+            : > "$RUNNER_TEMP/out"
+            if GITHUB_OUTPUT="$RUNNER_TEMP/out" node scripts/ci/automerge-check.mjs "$n" && grep -q '^eligible=true' "$RUNNER_TEMP/out"; then
+              GH_TOKEN="$MERGE_TOKEN" gh pr merge "$n" --squash --delete-branch --admin --repo "$GITHUB_REPOSITORY" \
+                || echo "::warning::PR #$n 合并失败（可能有冲突），留给人处理"
+            else
+              echo "PR #$n 不符合自动合并条件，跳过"
+            fi
+            echo "::endgroup::"
+          done
