@@ -1,0 +1,985 @@
+{
+  "slug": "deepseek-llm",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-01-05",
+  "title": "精读《DeepSeek LLM》：先算准学习率和批量，再决定算力花在模型还是数据上",
+  "summary": "深度求索的第一份大模型报告：7B 和 67B 两个模型在 2 万亿 token 中英文数据上训练，重点在扩展定律——超参数怎么随算力变、算力怎么在模型和数据间分配、数据质量如何改变分配。我们用论文的公式算回了表 2 的超参数，也指出领先主要来自数学和代码、头条数字混用了 DPO 前后版本等问题。",
+  "ai_summary": "《DeepSeek LLM: Scaling Open-Source Language Models with Longtermism》（DeepSeek-AI，2024）介绍了在约 2 万亿 token 中英文数据上训练的 DeepSeek LLM 7B 和 67B。作者拟合了最优学习率和批量大小随算力变化的幂律，改用每 token 非嵌入计算量 M 衡量模型规模，重新估算算力在模型和数据之间的最优分配，并发现数据质量越高、越应把算力用于扩大模型。结构沿用 Llama，对齐用 SFT 加 DPO。67B 基座在代码、数学和中文上超过 Llama 2 70B，67B Chat 在 AlignBench 和 MT-Bench 上超过 GPT-3.5。",
+  "brief": [
+    "问题：早期扩展定律结论不一、超参数没讲清，开源模型该怎么有依据地做大？",
+    "方法：先拟合学习率和批量随算力的幂律；用每 token 计算量 M 代替参数量，用 IsoFLOP 拟合最优分配；在三套数据上比较；SFT 加 DPO 对齐。",
+    "结果：67B 基座在数学、代码、中文上明显超过 Llama 2 70B；67B Chat 的 MT-Bench 8.35、DPO 后 8.76；新题评测在开源模型里领先。",
+    "细节：英文非数学代码任务与 Llama 2 基本持平；同一数据集上的指数与 Kaplan 差很多，数据质量不能解释全部分歧；头条数字混用了 DPO 前后的版本。"
+  ],
+  "paper": {
+    "title": "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism",
+    "authors": "Xiao Bi, Deli Chen, Guanting Chen 等（DeepSeek-AI，共 86 位作者，按姓氏字母排列）",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv 预印本",
+    "year": 2024,
+    "arxiv": "2401.02954",
+    "url": "https://arxiv.org/abs/2401.02954"
+  },
+  "cover": {
+    "headline": "7B · 67B · 2T",
+    "highlight": "先定超参数，再分算力",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "小模型实验"
+        },
+        {
+          "label": "拟合扩展定律",
+          "tone": "hi"
+        },
+        {
+          "label": "7B · 67B"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "这是深度求索（DeepSeek）的第一份大模型技术报告，2024 年 1 月 5 日发在 arXiv 上，标题里的“Longtermism”（长期主义）是这家公司当时给自己定的调子。作者按姓氏字母排列，共 86 位。报告发布了 7B 和 67B 两个尺寸的基座模型和对话模型，都在约 2 万亿 token 的中英文数据上从零训练。"
+        },
+        {
+          "p": "从结构看，DeepSeek LLM 基本照搬 Llama 2：前置 RMSNorm、SwiGLU、旋转位置编码，67B 用分组查询注意力。论文真正的看点在两处：一是花了大篇幅重新研究“扩展定律”，从学习率和批量大小怎么随算力变化，到算力该怎么在模型和数据之间分配；二是很坦率地记录了对齐阶段的各种实验，包括哪些刷分手段他们试过、又为什么不用。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "DeepSeek LLM 用 2 万亿 token 中英文数据训练了 7B 和 67B 两个模型。作者先拟合出“最优学习率和批量大小随算力怎么变”的公式，再改用“每 token 非嵌入计算量”衡量模型大小，重新估算算力在模型和数据之间的最优分配，并发现数据质量越高、越该把算力花在模型上。67B 基座在代码、数学和中文上明显超过 Llama 2 70B，在其他英文任务上大致持平；用 SFT 加 DPO 对齐后的 67B Chat 在 AlignBench 和 MT-Bench 上超过 GPT-3.5。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**扩展定律**：用小模型的实验结果，拟合出“算力加大时损失怎么下降、模型和数据该怎么配”的幂律，再外推到大模型，见《Scaling Laws》精读和《Chinchilla》精读。",
+              "**IsoFLOP 曲线**：固定一份算力，试不同的“模型大小 × 数据量”组合，找出损失最低的那个点；多份算力的最低点连起来，就是最优分配的规律。",
+              "**DPO**：不训练奖励模型、直接用成对的“好回答 / 差回答”调整模型的偏好对齐方法，见《DPO》精读。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "预训练：数据、结构和学习率",
+      "blocks": [
+        {
+          "p": "**数据**：处理分三步——去重、过滤、重新配比。作者的经验是去重范围越大越好：只在单个 Common Crawl 批次内部去重，能去掉两成多的文档；跨 91 个批次一起去重，去掉的比例接近九成，是前者的四倍左右。过滤阶段从语言和语义两方面评估文档质量；配比阶段提高数据中少见领域的比例。数据以中文和英文为主，具体来源和配比论文没有公开。",
+          "plain": {
+            "title": "跨得越广，重复越多",
+            "text": "网上的同一篇文章会在不同时间被反复抓到。只在一次抓取里查重，能去掉两成多；把 91 次抓取放在一起查，能去掉近九成。",
+            "pic": "dsk-dedup"
+          }
+        },
+        {
+          "p": "**分词器**：用字节级 BPE（见《BPE 子词分词》精读），在约 24GB 的多语言语料上训练。预分词时不让换行、标点和中日韩字符跟其他字符合并，数字按单个数位切开，这两点分别沿用 GPT-2 和 Llama。常规词表 100,000 个，加 15 个特殊 token，共 100,015 个；为了计算效率和日后扩展，训练时把词表维度设成 102,400。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "模型结构",
+            "subtitle": "来自论文表 2",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "层数",
+                "30",
+                "95"
+              ],
+              [
+                "隐藏维度",
+                "4,096",
+                "8,192"
+              ],
+              [
+                "注意力头 / 键值头",
+                "32 / 32",
+                "64 / 8"
+              ],
+              [
+                "上下文长度",
+                "4,096",
+                "4,096"
+              ],
+              [
+                "批量（序列数）",
+                "2,304",
+                "4,608"
+              ],
+              [
+                "峰值学习率",
+                "4.2e-4",
+                "3.2e-4"
+              ],
+              [
+                "训练 token",
+                "2.0T",
+                "2.0T"
+              ]
+            ],
+            "note": "前馈层中间维度约为隐藏维度的 8/3。7B 用标准多头注意力，67B 用 8 组键值头的分组查询注意力。"
+          }
+        },
+        {
+          "p": "**结构上的一处不同**：Llama 2 70B 是 80 层、前馈层更宽；DeepSeek 67B 用了 95 层、前馈层不加宽，即把参数多放在深度上。作者说这样效果更好，也方便流水线并行时切分，但论文没有给出对比实验。分组查询注意力见《GQA 分组查询注意力》精读。"
+        },
+        {
+          "p": "**多段式学习率**：常见做法是余弦退火，学习率从峰值平滑降到底。DeepSeek 改用三段式：2,000 步预热到峰值后保持不变，训练到 80% 的 token 时降到峰值的 31.6%，到 90% 时再降到 10%。在十六亿参数、一千亿 token 的小实验里，这样训出来的最终损失与余弦退火基本一样。好处是：想在同样大小的模型上多训一些数据时，第一段（占八成）可以直接复用，不用从头再来。",
+          "plain": {
+            "title": "先走平路，最后两级台阶",
+            "text": "学习率前八成时间一直保持最高，最后分两次往下降。这样，第一段跑完的模型可以存起来，以后想多训数据就从这里接着跑，不用全部重来。",
+            "pic": "dsk-lr"
+          }
+        },
+        {
+          "p": "**训练框架**：自研的 HAI-LLM，集成了数据并行、张量并行、序列并行和 1F1B 流水线并行，用了 FlashAttention 和 ZeRO-1，bf16 计算、fp32 累加梯度。模型权重和优化器状态每 5 分钟异步保存一次，机器出故障时最多损失 5 分钟的训练。"
+        }
+      ]
+    },
+    {
+      "h": "扩展定律一：学习率和批量大小怎么随算力变",
+      "blocks": [
+        {
+          "p": "以前的扩展定律研究大多没讲清超参数怎么选，作者担心“不同算力下的模型没有都训到最好”，会让拟合出来的规律有偏差。所以他们先研究最重要的两个超参数：批量大小和学习率。"
+        },
+        {
+          "p": "做法是在 1e17 到 2e19 FLOPs 的算力范围内，对每份算力做批量和学习率的网格搜索（借多段式学习率复用第一段，省了不少算力），把损失比最低值高不超过 0.25% 的组合都算作“接近最优”，再拟合它们随算力的变化。结果发现，接近最优的区域相当宽，随便在这个带子里挑都差不多。"
+        },
+        {
+          "formula": {
+            "expr": "η_{opt} ＝ 0.3118 · C^{−0.1250}",
+            "parts": [
+              {
+                "sym": "C",
+                "desc": "计算预算（FLOPs）"
+              },
+              {
+                "sym": "η_{opt}",
+                "desc": "接近最优的学习率，随算力缓慢下降"
+              },
+              {
+                "sym": "B_{opt}",
+                "desc": "＝ 0.2920 · C^{0.3271}，接近最优的批量大小，随算力上升（本站按 token 数理解，见下文复核）"
+              }
+            ],
+            "note": "作者在 1e20 FLOPs 的一组模型上验证了这两个公式，拟合值落在最优区域的中间。"
+          }
+        },
+        {
+          "p": "用这两个公式代入 7B 和 67B 的算力，算出来的学习率和批量大小与表 2 实际采用的值很接近（见“手算与复核”）。作者也承认，他们只考虑了算力这一个因素；同样的算力、不同的模型和数据配比下，最优区域也会略有移动，这一点还需要进一步研究。",
+          "plain": {
+            "title": "算力越大，一步迈得越小、一次看得越多",
+            "text": "预算越多，每次喂给模型的数据就该越多，每一步的步子也该越小。这两条规律用两条直线就能描述，作者按它们直接定下了 7B 和 67B 的设置。",
+            "pic": "dsk-hyper"
+          }
+        }
+      ]
+    },
+    {
+      "h": "扩展定律二：算力该花在模型上还是数据上",
+      "blocks": [
+        {
+          "p": "算力 C 近似等于“6 × 参数量 N × token 数 D”。早期两项代表性研究对“算力翻倍时模型和数据各加多少”给出了不同的答案：OpenAI 的 Kaplan 等认为大头该给模型（指数约 0.73），DeepMind 的 Chinchilla 认为模型和数据大约一半一半（约 0.49 对 0.51）。"
+        },
+        {
+          "p": "作者认为问题之一出在“模型大小”的度量上。6N 只数了矩阵乘法，没算注意力本身的计算；若 N 包含词表，又多算了对能力贡献不大的那部分。于是他们改用**每 token 的非嵌入计算量 M**：M ＝ 72·层数·d² ＋ 12·层数·d·序列长度，前一项是各层矩阵乘法，后一项是注意力。表 3 显示，对隐藏维度 512 的小模型，6N₁ 只有 M 的 0.43；对 8,192 维的大模型，也只有 0.92。",
+          "plain": {
+            "title": "小模型的计算，有一大块在注意力上",
+            "text": "按参数估计算力，漏掉了注意力本身的计算。模型越小、上下文越长，漏得越多：最小的那档只数到了真实计算量的四成多。",
+            "pic": "dsk-mscale"
+          }
+        },
+        {
+          "formula": {
+            "expr": "M_{opt} ＝ 0.1715 · C^{0.5243}",
+            "parts": [
+              {
+                "sym": "C ＝ M · D",
+                "desc": "用 M 代替 6N 后，算力的写法"
+              },
+              {
+                "sym": "M_{opt}",
+                "desc": "该算力下最优的“每 token 计算量”，即模型规模"
+              },
+              {
+                "sym": "D_{opt}",
+                "desc": "＝ 5.8316 · C^{0.4757}，该算力下最优的训练 token 数"
+              }
+            ],
+            "note": "两个系数相乘约等于 1、两个指数相加等于 1，与 C ＝ M · D 自洽。"
+          }
+        },
+        {
+          "p": "拟合用 Chinchilla 的 IsoFLOP 方法：在 1e17 到 3e20 FLOPs 之间选 8 份算力，每份试大约 10 种模型和数据的配比，在一亿 token 的独立验证集上测损失。指数 0.5243 意味着算力增加时，模型规模应该比数据多涨一点，介于 Kaplan 和 Chinchilla 之间。用这些小实验拟合的损失曲线外推，准确预测了 7B 和 67B 的最终损失，作者称跨了约 1,000 倍算力。"
+        },
+        {
+          "p": "**数据质量会改变最优分配**：作者在三套数据上重做了拟合：早期内部数据、当前内部数据、Kaplan 用过的 OpenWebText2。三者的质量依次升高，模型指数 a 也依次升高（0.450、0.524、0.578）。作者的解释是：高质量数据逻辑清楚、训练充分后更好预测，所以算力该多给模型。他们据此推测，早期研究结论不一致，可能就是因为用的数据质量不同。",
+          "plain": {
+            "title": "数据越好，越该把钱花在模型上",
+            "text": "同样多加一份算力，数据越干净，越值得把这份算力花在扩大模型上，而不是多读数据。早期内部数据、当前数据、OpenWebText2 三档依次排开。",
+            "pic": "dsk-alloc"
+          }
+        }
+      ]
+    },
+    {
+      "h": "对齐：SFT、DPO，和几个不做的选择",
+      "blocks": [
+        {
+          "p": "**数据**：约一百五十万条中英文指令数据。有用性数据一百二十万条，其中通用语言任务占 31.2%、数学占 46.6%、代码占 22.2%；安全数据三十万条。",
+          "plain": {
+            "title": "对齐数据里数学占了将近一半",
+            "text": "一百二十万条“教模型帮忙”的数据，数学题占了快一半，代码两成多，聊天写作只有三成。数学题做多了，小模型容易陷入原地打转、一直重复同一段话。",
+            "pic": "dsk-sft"
+          }
+        },
+        {
+          "p": "**SFT**：7B 训 4 轮、学习率 1e-5；67B 只训 2 轮、学习率 5e-6，因为 67B 过拟合严重。除了看基准分数，作者还专门测“重复率”：在 3,868 条提示上，统计回答停不下来、无限重复一段文字的比例。数学 SFT 数据越多，重复率越高。7B 的解决办法是两阶段微调：第一阶段用全部数据，第二阶段只用对话数据，重复率从 2.0% 降到 1.4%，基准分数基本不变；67B 第一阶段后重复率已低于 1%，第二阶段反而掉分，就只做了一个阶段。"
+        },
+        {
+          "p": "**DPO**：用自家对话模型生成候选回答，按有用性和无害性构造偏好数据，训 1 轮，学习率 5e-6、批量 512。作者发现 DPO 主要提升开放式生成能力，在标准基准上几乎没有影响。"
+        },
+        {
+          "p": "**不加选择题数据**：作者试过在对齐阶段加入两千万道中文选择题，7B 对话模型的 MMLU 从 49.4 涨到 60.9，C-Eval 从 47.0 涨到 71.3，CMMLU 从 49.7 涨到 73.8；但 TriviaQA 纹丝不动，自家的生成式中文问答还略降。作者的判断是：模型只是更会做选择题了，用户聊天时不会觉得它更聪明。所以预训练和微调都不加选择题数据，以免对基准过拟合。",
+          "plain": {
+            "title": "刷选择题，分数涨了，人没变聪明",
+            "text": "多做两千万道选择题，选择题考试一下涨了一二十分；可换成要自己写答案的题，成绩一分没变。作者因此决定不用这种办法刷分。",
+            "pic": "dsk-mc"
+          }
+        },
+        {
+          "p": "**预训练末尾也不加指令数据**：在预训练最后 10% 混入五百万条指令数据（主要是选择题），基座模型的基准分会变好，但最终效果和在 SFT 阶段加同样的数据差不多。既然不想用选择题，非选择题又不够多，他们就没在预训练里加指令数据。"
+        },
+        {
+          "p": "**系统提示**：他们在 Llama 2 的系统提示上稍作修改（其中写明训练数据截至 2023 年 5 月）。加系统提示后，7B 的 MT-Bench 从 7.15 略降到 7.11，67B 从 8.35 升到 8.58。作者的解释是大模型更能理解系统提示的意图，小模型理解不了，训练和测试不一致反而有害。",
+          "plain": {
+            "title": "同一句开场白，大模型受益，小模型吃亏",
+            "text": "在对话开头加一段“你是一个有帮助、诚实的助手……”，67B 的得分明显上升，7B 反而略降。",
+            "pic": "dsk-sysprompt"
+          }
+        }
+      ]
+    },
+    {
+      "h": "结果",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "基座模型对比（节选）",
+            "subtitle": "摘自论文表 5，作者用自家评测框架统一重测",
+            "columns": [
+              "基准",
+              "Llama 2 70B",
+              "DeepSeek 67B"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "69.0",
+                "71.3"
+              ],
+              [
+                "TriviaQA",
+                "79.5",
+                "78.9"
+              ],
+              [
+                "RACE-High",
+                "54.3",
+                "50.7"
+              ],
+              [
+                "DROP",
+                "69.2",
+                "67.9"
+              ],
+              [
+                "MATH",
+                "13.5",
+                "18.7"
+              ],
+              [
+                "GSM8K",
+                "58.4",
+                "63.4"
+              ],
+              [
+                "HumanEval",
+                "28.7",
+                "42.7"
+              ],
+              [
+                "MBPP",
+                "45.6",
+                "57.4"
+              ],
+              [
+                "BBH",
+                "62.9",
+                "68.7"
+              ],
+              [
+                "C-Eval",
+                "51.4",
+                "66.1"
+              ],
+              [
+                "CMMLU",
+                "53.1",
+                "70.8"
+              ],
+              [
+                "CHID",
+                "55.5",
+                "92.1"
+              ]
+            ],
+            "note": "表 5 的 18 项英文任务（不含 Pile 困惑度）里，67B 赢 10 项、平 1 项、输 7 项；7 项中文任务全赢。"
+          }
+        },
+        {
+          "p": "**基座模型**：两者都训了约 2 万亿 token，Llama 2 以英文为主，DeepSeek 以中英文为主。英文理解类任务上两者大致持平；DeepSeek 67B 在数学、代码、BBH 和中文任务上明显更强。作者还提到，Llama 2 虽然没专门学中文，CMath 这种中文数学题成绩不差，说明数学推理能跨语言迁移；但 CHID 这种考成语用法的任务，就得真读过大量中文。",
+          "plain": {
+            "title": "领先几乎全来自数学和代码",
+            "text": "把 67B 和 Llama 2 70B 逐项相减：代码、数学、推理类领先五到十几分；知识问答和阅读理解反而略输。",
+            "pic": "dsk-split"
+          }
+        },
+        {
+          "p": "**对话模型**：SFT 后，数学和代码大涨：67B 的 GSM8K 从 63.4 到 84.1，HumanEval 从 42.7 到 73.8。作者认为基座在这些任务上本来就欠拟合，SFT 数据补上了知识；但他们也说 SFT 学到的主要是推理的“格式”，不是推理能力本身。另一方面，填空和句子补全类任务（如 HellaSwag）微调后普遍下降，67B 的 CLUEWSC 从 81.0 掉到 60.0。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "开放式评测",
+            "subtitle": "摘自论文表 7、表 8",
+            "columns": [
+              "模型",
+              "AlignBench（中文）",
+              "MT-Bench（英文）"
+            ],
+            "rows": [
+              [
+                "GPT-4（1106）",
+                "8.01",
+                "9.26"
+              ],
+              [
+                "DeepSeek 67B Chat DPO",
+                "6.69",
+                "8.76"
+              ],
+              [
+                "DeepSeek 67B Chat",
+                "6.43",
+                "8.35"
+              ],
+              [
+                "GPT-3.5（0613）",
+                "6.08",
+                "8.39"
+              ],
+              [
+                "Llama 2 70B Chat",
+                "—",
+                "6.86"
+              ]
+            ],
+            "note": "AlignBench 由 GPT-4 按参考答案打分，满分 10；DeepSeek 两行是作者自己跑的，其余取自 AlignBench 论文。MT-Bench 里 DeepSeek 以外的分数取自 Ivison 等人的论文。"
+          }
+        },
+        {
+          "p": "**开放式评测**：中文 AlignBench 上，67B Chat 的总分排在两个 GPT-4 版本之后，高于 GPT-3.5 和当时的国产闭源模型；DPO 后几乎所有子项都有提升，“中文理解”一项（7.47）甚至高于最新版 GPT-4（7.33）。英文 MT-Bench 上，67B Chat 得 8.35，与 GPT-3.5 的 8.39 相当；DPO 后升到 8.76，仅次于 GPT-4。"
+        },
+        {
+          "p": "**新题评测**：为了排除数据污染，作者用了几套模型训练时还不存在的新题：2023 年 7 月到 11 月的 LeetCode 周赛题（126 道）、Grok-1 用过的匈牙利高中数学会考题（33 道），以及 2023 年 11 月发布的 IFEval 指令遵循评测（约 500 条）。67B Chat 分别得 17.5、58 和 55.5，在列出的开源模型里最好，但离 GPT-4 的 48.4、68、79.3 还有不小距离。作者指出，有些小模型在常规基准上分数不低（如 ChatGLM3 的 GSM8K 72.3），换成新题就明显落后。"
+        },
+        {
+          "p": "**安全**：20 人的专家团队搭了一套安全分类体系，人工编了 2,400 道测试题，覆盖诱导、角色扮演、多轮对话等问法。67B Chat 在 5 大类上都有九成以上回答被判为安全（拒答也算安全）。在公开的 Do-Not-Answer 数据集上得 97.8 分，高于 ChatGPT 和 GPT-4。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "超参数公式能不能算回表 2",
+            "subtitle": "按 C ＝ M · D 计算，D 取 2T；计算由本站完成",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "每 token 计算量 M",
+                "约 4.23e10",
+                "约 4.97e11"
+              ],
+              [
+                "算力 C",
+                "约 8.5e22",
+                "约 9.9e23"
+              ],
+              [
+                "公式算出的学习率",
+                "约 4.25e-4",
+                "约 3.12e-4"
+              ],
+              [
+                "表 2 实际学习率",
+                "4.2e-4",
+                "3.2e-4"
+              ],
+              [
+                "公式算出的批量（token）",
+                "约 920 万",
+                "约 2,070 万"
+              ],
+              [
+                "表 2 实际批量 × 4,096",
+                "约 944 万",
+                "约 1,887 万"
+              ]
+            ],
+            "note": "论文没写 B 的单位；按 token 数理解时与表 2 吻合得很好，说明作者确实是按公式定的超参数。M 按公式（2）算，67B 用的是分组查询注意力，公式里的 72·层数·d² 按标准多头注意力写，会把它的计算量高估一成多，论文没说是否做了修正。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "按论文自己的分配公式，7B 和 67B 是否“算力最优”",
+            "subtitle": "把 C 代入公式（4）；计算由本站完成",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "公式给出的最优 token 数",
+                "约 0.47T",
+                "约 1.52T"
+              ],
+              [
+                "实际训练 token",
+                "2.0T",
+                "2.0T"
+              ],
+              [
+                "公式给出的最优 M",
+                "约 1.8e11（约是实际的 4 倍）",
+                "约 6.6e11（约是实际的 1.3 倍）"
+              ],
+              [
+                "相对实验最大算力 3e20",
+                "约 280 倍",
+                "约 3,300 倍"
+              ]
+            ],
+            "note": "67B 基本落在作者自己推出的最优点附近；7B 则多读了约 4 倍数据，属于“为推理成本多训”的选择。论文说外推“跨了 1,000 倍算力”，实际上 7B 不到 300 倍、67B 超过 3,000 倍。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "其他对得上的数字",
+            "subtitle": "加总和比例由本站计算",
+            "columns": [
+              "项目",
+              "数值"
+            ],
+            "rows": [
+              [
+                "0.1715 × 5.8316；0.5243 ＋ 0.4757",
+                "1.0001；1"
+              ],
+              [
+                "跨 91 批次去重 ÷ 单批次去重",
+                "89.8 ÷ 22.2 ≈ 4.0 倍（论文“四倍”）"
+              ],
+              [
+                "多段学习率第二段 31.6%",
+                "≈ √0.1，两次各乘约 0.316"
+              ],
+              [
+                "有用性数据比例 31.2 ＋ 46.6 ＋ 22.2",
+                "100"
+              ],
+              [
+                "安全测试题 500 ＋ 500 ＋ 300 ＋ 300 ＋ 800",
+                "2,400"
+              ],
+              [
+                "判为安全的回答 486 ＋ 473 ＋ 281 ＋ 290 ＋ 767",
+                "2,297，约 95.7%"
+              ],
+              [
+                "参数量（7B / 67B，按结构估算）",
+                "约 6.9B / 约 67B"
+              ]
+            ],
+            "note": "6N₁ ÷ M ＝ 6d ÷（6d ＋ 序列长度），只取决于隐藏维度和序列长度：d ＝ 512、序列 4,096 时是 3,072 ÷ 7,168 ≈ 0.43，与表 3 一致。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "67B 对 Llama 2 70B 的领先在哪里",
+            "subtitle": "按表 5 计算的平均差（分）；计算由本站完成",
+            "columns": [
+              "任务组",
+              "7B 对 Llama 2 7B",
+              "67B 对 Llama 2 70B"
+            ],
+            "rows": [
+              [
+                "英文 18 项平均",
+                "＋2.0",
+                "＋2.4"
+              ],
+              [
+                "其中数学、代码、BBH、AGIEval 6 项之外的 12 项",
+                "−0.2",
+                "−0.2"
+              ],
+              [
+                "中文 7 项平均",
+                "＋18.5",
+                "＋16.9"
+              ]
+            ],
+            "note": "作者说 67B 对 70B 的优势比 7B 对 7B 更大，并归因于小模型的“语言冲突”更严重。按平均差看，英文上只大 0.4 分，中文上反而小 1.6 分，这个结论的支撑比较弱。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**同月起的一串专项报告**：报告结尾预告的代码和混合专家两份报告很快兑现——2024 年 1 月发布 DeepSeekMoE 和 DeepSeek-Coder，2 月发布 DeepSeekMath，后者提出的 GRPO 后来成为 DeepSeek-R1 强化学习的核心算法。",
+            "**DeepSeek-V2 换了架构**：2024 年 5 月的 DeepSeek-V2 改用混合专家和多头潜在注意力（MLA），总参数 236B、每 token 激活 21B，训练和推理成本大幅下降，并引发了当年国内大模型 API 的降价潮。",
+            "**再到 V3 和 R1**：2024 年 12 月的 DeepSeek-V3 和 2025 年 1 月的 DeepSeek-R1 让这家公司进入全球视野，见《DeepSeek-V3 技术报告》精读和《DeepSeek-R1》精读。本文里的多段式学习率、按算力定超参数的做法，在 V2、V3 的报告里仍能看到。",
+            "**“数据质量影响最优分配”**：这个观察后来被不少研究引用；但更大的趋势是，开源模型普遍远超 Chinchilla 意义上的最优 token 数去训练，用多读数据换更小、更便宜的推理。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“数据质量解释了早期分歧”证据不足**：同样用 OpenWebText2，作者拟合的模型指数是 0.578，Kaplan 等是 0.73，差距比三套数据之间的差距还大。可见方法本身（超参数是否调到最优、模型规模怎么度量）也是早期分歧的重要来源，不能都归给数据质量。而且三套数据的“质量高低”只是作者内部评估的结论，没有给出指标。",
+            "**“更大的优势”和“语言冲突”**：作者说 67B 对 Llama 2 70B 的优势比 7B 对 Llama 2 7B 更大，按表 5 的平均差看，英文只大 0.4 分，中文反而更小（见上表）。用“小模型受语言冲突影响更大”来解释，缺少直接实验。",
+            "**“1,000 倍算力”的说法不精确**：最大实验算力是 3e20，按论文自己的公式，7B 和 67B 的算力分别约是它的两百八十倍和三千三百倍。外推准确是好事，但两个点跨度不同，不宜笼统说成 1,000 倍。",
+            "**M 的公式没管 GQA**：公式（2）按标准多头注意力写，67B 用的是 8 组键值头的 GQA，注意力投影少了大半，按公式算会把每 token 计算量高估一成多。论文没说画图时 67B 的 M 是怎么算的。",
+            "**头条数字来自不同版本**：标准基准表（GSM8K 84.1、HumanEval 73.8）用的是 DPO 之前的 67B Chat，开放式评测最亮眼的 MT-Bench 8.76 用的是 DPO 之后的版本；附录表 17 显示 DPO 后 MATH 从 32.6 降到 30.2、HumanEval 从 73.8 降到 71.3。论文也没说开源发布的是哪个版本。",
+            "**评测对照来源不一**：MT-Bench 和 AlignBench 里，DeepSeek 的分数是自己跑的，对比模型的分数取自其他论文，裁判模型版本和运行时间都可能不同，几分之差不一定可比。",
+            "**“显著好于 ToRA”只差 0.3**：附录表 16 用工具辅助推理时，67B Chat 的 MATH 是 51.1，ToRA-Code 34B 是 50.8；GSM8K 和中文数学的差距更大，但正文“显著更好”的说法对 MATH 不成立。",
+            "**安全对比的取舍**：Do-Not-Answer 上 97.8 只比 ChatGPT 的 97.7 高 0.1，正文说“跻身最安全模型之列”；同一张表里 Llama 2 7B Chat（99.4）和 Claude（98.3）都更高，正文没提。",
+            "**7B 在新题上“相对不错”有些勉强**：表 9 里 7B Chat 的 LeetCode 高于 ChatGLM3 和百川 2，但匈牙利数学考试低于 ChatGLM3，IFEval 低于百川 2 13B。",
+            "**数据细节缺失**：2 万亿 token 的来源构成、中英比例、过滤标准，以及 SFT 和 DPO 数据的来源都没有公开；结构上“加深度不加宽度效果更好”也没有给出消融。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "按表 2 结构估算，7B 约 6.9B 参数、67B 约 67B 参数。",
+              "超参数公式代入 7B 和 67B 的算力，学习率和批量都与表 2 实际值相差不到一成。",
+              "表 3 的 M、N₁、N₂ 和比值都能按公式（2）算回来。",
+              "公式（4）的两个系数乘积约为 1、指数和为 1，与 C ＝ M · D 一致。",
+              "去重“四倍”、对齐数据比例、安全测试题总数都对得上。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "DeepSeek 为什么用多段式学习率代替余弦退火？",
+            "options": [
+              "最终损失明显更低",
+              "最终效果相近，但第一段可以复用，方便以后继续训练",
+              "训练更快",
+              "为了配合 GQA"
+            ],
+            "answer": 1,
+            "why": "小实验里两者最终损失基本一样，多段式的好处在于复用。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "论文用什么来代替参数量 N 衡量模型规模？",
+            "options": [
+              "总参数量",
+              "每 token 的非嵌入计算量 M（含注意力计算、不含词表）",
+              "层数乘宽度",
+              "训练步数"
+            ],
+            "answer": 1,
+            "why": "C ＝ M · D 比 C ＝ 6ND 更准，尤其对小模型。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "按论文的发现，数据质量越高，增加的算力应该更多花在哪里？",
+            "options": [
+              "数据量",
+              "模型规模",
+              "上下文长度",
+              "微调"
+            ],
+            "answer": 1,
+            "why": "模型指数 a 从 0.450 升到 0.578。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "作者为什么最终不加选择题数据？",
+            "options": [
+              "会降低选择题成绩",
+              "只提高选择题类基准，生成式任务没变，对用户没有实际帮助",
+              "数据太贵",
+              "会增加重复率"
+            ],
+            "answer": 1,
+            "why": "TriviaQA 不变，中文问答还略降。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么用 6N 估算小模型的算力会有很大误差？",
+            "按论文的公式，2 万亿 token 对 7B 来说算多还是算少？为什么开源模型常常这样做？",
+            "两阶段微调解决了什么问题，为什么 67B 不需要？",
+            "比较 DeepSeek 和其他模型的开放式评测分数时，要注意哪些可比性问题？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism（arXiv:2401.02954v1）",
+      "publisher": "arXiv",
+      "date": "2024-01-05",
+      "url": "https://arxiv.org/abs/2401.02954"
+    },
+    "note": "本文依据 arXiv 第一版。超参数和最优分配公式的代入、参数量估算、平均差、各项加总由本站计算。DeepSeekMoE、DeepSeek-Coder、DeepSeekMath、DeepSeek-V2/V3/R1 等后续情况来自 DeepSeek 的公开发布资料，不在本文里。利益相关说明：论文的安全评测把 Anthropic 的 Claude 列为对比对象之一；本文由 Anthropic 的 Claude 参与撰写。"
+  },
+  "claims": [
+    {
+      "text": "2 万亿 token。",
+      "value": "2",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "To support the pre-training phase, we have developed a dataset that currently consists of 2",
+      "as_written": "2 trillion"
+    },
+    {
+      "text": "单批次去重率 22.2%。",
+      "value": "22.2",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "22.2",
+      "as_written": "22.2"
+    },
+    {
+      "text": "91 批次去重率 89.8%。",
+      "value": "89.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "89.8",
+      "as_written": "89.8"
+    },
+    {
+      "text": "四倍。",
+      "value": "four times",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "that deduplicating across 91 dumps eliminates four times more documents than a single dump",
+      "as_written": "four times"
+    },
+    {
+      "text": "分词器语料 24GB。",
+      "value": "24 GB",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "24 GB, and we augmented the final vocabulary with 15 special tokens, bringing the total",
+      "as_written": "24 GB"
+    },
+    {
+      "text": "词表 100015。",
+      "value": "100015",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "size to 100015. To ensure computational efficiency during training and to reserve space for",
+      "as_written": "100015"
+    },
+    {
+      "text": "训练词表 102400。",
+      "value": "102400",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "vocabulary size to 102400 for training.",
+      "as_written": "102400"
+    },
+    {
+      "text": "80% 时降到 31.6%。",
+      "value": "31.6%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "2000 warmup steps, and then decreases to 31.6% of the maximum value after processing 80% of",
+      "as_written": "31.6%"
+    },
+    {
+      "text": "80%。",
+      "value": "80%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "2000 warmup steps, and then decreases to 31.6% of the maximum value after processing 80% of",
+      "as_written": "80%"
+    },
+    {
+      "text": "90% 时降到 10%。",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the training tokens. It further reduces to 10% of the maximum value after 90% of the tokens.",
+      "as_written": "10%"
+    },
+    {
+      "text": "90%。",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the training tokens. It further reduces to 10% of the maximum value after 90% of the tokens.",
+      "as_written": "90%"
+    },
+    {
+      "text": "0.25% 以内算接近最优。",
+      "value": "0.25%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "by no more than 0.25% as near-optimal hyperparameters.",
+      "as_written": "0.25%"
+    },
+    {
+      "text": "学习率公式系数 0.3118。",
+      "value": "0.3118",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.3118",
+      "as_written": "0.3118"
+    },
+    {
+      "text": "批量公式系数 0.2920。",
+      "value": "0.2920",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.2920",
+      "as_written": "0.2920"
+    },
+    {
+      "text": "M_base 0.1715。",
+      "value": "0.1715",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.1715",
+      "as_written": "0.1715"
+    },
+    {
+      "text": "a 0.5243。",
+      "value": "0.5243",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.5243",
+      "as_written": "0.5243"
+    },
+    {
+      "text": "早期数据 a 0.450。",
+      "value": "0.450",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.450",
+      "as_written": "0.450"
+    },
+    {
+      "text": "OpenWebText2 a 0.578。",
+      "value": "0.578",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.578",
+      "as_written": "0.578"
+    },
+    {
+      "text": "OpenAI 0.73。",
+      "value": "0.73",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.73",
+      "as_written": "0.73"
+    },
+    {
+      "text": "1000 倍算力。",
+      "value": "1000",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the performance of models with 1000× compute budget. This provides both confidence and",
+      "as_written": "1000×"
+    },
+    {
+      "text": "150 万条指令数据。",
+      "value": "1.5 million",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "We collect around 1.5 million instruction data instances in English and Chinese, covering a wide",
+      "as_written": "1.5 million"
+    },
+    {
+      "text": "通用 31.2%。",
+      "value": "31.2%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "with a distribution of 31.2% for general language tasks, 46.6% for mathematical problems, and",
+      "as_written": "31.2%"
+    },
+    {
+      "text": "数学 46.6%。",
+      "value": "46.6%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "with a distribution of 31.2% for general language tasks, 46.6% for mathematical problems, and",
+      "as_written": "46.6%"
+    },
+    {
+      "text": "代码 22.2%。",
+      "value": "22.2%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "22.2% for coding exercises. The safety data consists of 300K instances, covering various sensitive",
+      "as_written": "22.2%"
+    },
+    {
+      "text": "重复率 2.0%。",
+      "value": "2.0%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "approach is that the stage-1 model exhibits a repetition ratio of 2.0%, which is reduced to 1.4%",
+      "as_written": "2.0%"
+    },
+    {
+      "text": "重复率 1.4%。",
+      "value": "1.4%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "approach is that the stage-1 model exhibits a repetition ratio of 2.0%, which is reduced to 1.4%",
+      "as_written": "1.4%"
+    },
+    {
+      "text": "67B 重复率低于 1%。",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "repetition ratio is already below 1% following the first stage fine-tuning, and the second stage",
+      "as_written": "1%"
+    },
+    {
+      "text": "预训练最后 10% 混入指令数据。",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "multi-choice questions, during the final 10% of the pre-training stage. We observed that the base",
+      "as_written": "10%"
+    },
+    {
+      "text": "MT-Bench 8.35。",
+      "value": "8.35",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.35",
+      "as_written": "8.35"
+    },
+    {
+      "text": "MT-Bench 8.76。",
+      "value": "8.76",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.76",
+      "as_written": "8.76"
+    },
+    {
+      "text": "GPT-3.5 MT-Bench 8.39。",
+      "value": "8.39",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.39",
+      "as_written": "8.39"
+    },
+    {
+      "text": "加系统提示 8.58。",
+      "value": "8.58",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.58",
+      "as_written": "8.58"
+    },
+    {
+      "text": "Do-Not-Answer 97.8。",
+      "value": "97.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "97.8",
+      "as_written": "97.8"
+    },
+    {
+      "text": "MMLU 71.3。",
+      "value": "71.3",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "71.3",
+      "as_written": "71.3"
+    },
+    {
+      "text": "HumanEval 73.8。",
+      "value": "73.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "73.8",
+      "as_written": "73.8"
+    },
+    {
+      "text": "GSM8K 84.1。",
+      "value": "84.1",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "84.1",
+      "as_written": "84.1"
+    },
+    {
+      "text": "LeetCode 126 道。",
+      "value": "126",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "consists of 126 problems with over 20 test cases for each. The evaluation metric employed is akin",
+      "as_written": "126"
+    },
+    {
+      "text": "安全题 2400。",
+      "value": "2400",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "preset positions, and etc.. Ultimately, we obtained a safety test set comprising 2400 questions. In",
+      "as_written": "2400"
+    },
+    {
+      "text": "MATH 51.1。",
+      "value": "51.1",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "51.1",
+      "as_written": "51.1"
+    },
+    {
+      "text": "ToRA 50.8。",
+      "value": "50.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "50.8",
+      "as_written": "50.8"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
