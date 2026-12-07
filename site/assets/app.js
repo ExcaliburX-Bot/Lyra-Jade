@@ -23,7 +23,7 @@ const I18N = {
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
-    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感库",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
+    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"新玩法",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
     subTitle:"别靠刷到。",subText:"用 RSS 订阅，新解读一发布就送到你的阅读器。",subBtn:"RSS 订阅",
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
@@ -105,11 +105,11 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
-const FOOT = { fDaily:[["navJiedu"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
+const FOOT = { fDaily:[["navJiedu"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
 
 /* =========================================================
    3. 数据：由 build.mjs 注入 window.SITE_DATA
@@ -202,6 +202,7 @@ function renderStatic(){
   document.documentElement.lang={zh:"zh-CN",en:"en",ja:"ja"}[S.lang];
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
   if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
+  if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 新玩法页：顶栏写“新玩法” */
   $$("[data-ph]").forEach(el=>el.placeholder=t(el.dataset.ph));
   if(LIST)$("#q").placeholder=t("qPh");
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
@@ -214,12 +215,12 @@ function renderStatic(){
     `<a class="chip" href="${HOME}index.html" aria-pressed="${!TOPIC}">${t("all")}</a>`+
     TOPICS.map(x=>`<a class="chip" href="${HOME}t/${x.k}.html" aria-pressed="${TOPIC?.k===x.k}">${esc(x.name)}<span>${x.n}</span></a>`).join("")+`</div>`;
   // 侧栏
-  $("#sideNav").innerHTML=NAV.map(n=>n.g?`<div class="side-group">${t(n.g)}</div>`:
+  $("#sideNav").innerHTML=NAV.filter(n=>!n.zhOnly||S.lang==="zh").map(n=>n.g?`<div class="side-group">${t(n.g)}</div>`:
     `<a href="${n.href?(n.root?BASE:HOME)+n.href:HOME+"index.html"}" class="${(n.on&&LIST&&!TOPIC&&!SECTION)||(n.sec&&n.sec===SECTION)?"on":""}" ${n.href?"":"data-home"}>${n.ava?`<img class="ava ava-img" src="${BASE}assets/brand/lyra-jade-emblem-160.webp" alt="">`:icon(n.i)}<span>${t(n.t)}</span></a>`+
     (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}"><span class="tp-mark">${esc(x.name.slice(0,1))}</span><span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
-  const li=arr=>arr.map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
+  const li=arr=>arr.filter(([k])=>k!=="nIdeas"||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
   for(const id in FOOT) $("#"+id).innerHTML=li(FOOT[id]);
   // 栏目筛选
   const cnt=k=>POOL.filter(a=>a.cat===k).length;
