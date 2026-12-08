@@ -17,6 +17,7 @@ import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
+import { railHtml } from "./lib/rail.mjs";
 
 const SITE_NAME = "玲珑玉 Lyra-Jade";
 const SITE_URL = (process.env.WG_SITE_URL || "https://example.com").replace(/\/$/, "");
@@ -46,6 +47,10 @@ const UI = {
 
 const tpl = fs.readFileSync(path.join(SITE, "templates/page.html"), "utf8");
 const listingTpl = fs.readFileSync(path.join(SITE, "templates/listing.html"), "utf8");
+/* 灵感引擎条目（首页右侧栏也要用，所以先读） */
+const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
+/* 市场快照：发布工作流先跑 scripts/markets.mjs 写到 WG_MARKETS 指的文件；没有就不显示市场卡片 */
+const MARKETS = (() => { try { return process.env.WG_MARKETS ? JSON.parse(fs.readFileSync(process.env.WG_MARKETS, "utf8")) : null; } catch { return null; } })();
 const fill = (t, v) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => v[k] ?? "");
 const safeJson = x => JSON.stringify(x).replace(/</g, "\\u003c");
 const textLen = a => (a.sections || []).flatMap(s => s.blocks.map(b => b.p || (b.list || []).join(""))).join("").length;
@@ -154,7 +159,8 @@ function buildLang(L) {
   const data = { articles: index, featured, today, topics };
 
   /* 首页 */
-  render(L, { page: "index.html", depth: 0, title: en ? `AI Explained · ${L.titleTail}` : `AI 解读 · ${SITE_NAME}`, desc: L.siteDesc, main: listingTpl, data });
+  const rail = railHtml({ lang: L.lang, ideas: IDEAS, markets: MARKETS, papers: list.filter(a => a.category === "paper") });
+  render(L, { page: "index.html", depth: 0, title: en ? `AI Explained · ${L.titleTail}` : `AI 解读 · ${SITE_NAME}`, desc: L.siteDesc, main: listingTpl.replace("<!--RAIL-->", rail), data });
 
   /* 论文精读页：papers.html，上面是精读过的文章，下面是论文书单 */
   const done = new Map(list.filter(a => a.category === "paper" && a.paper).map(a => [a.paper.arxiv || a.paper.url, a]));
@@ -300,7 +306,6 @@ const zh = buildLang(LANGS.zh);
 buildLang(LANGS.en);
 
 /* 灵感引擎（content/ideas）：只有中文版。列表页 ideas.html，详情页 i/<id>.html */
-const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 if (IDEAS.length) {
   const idata = { ...zh.data, section: "ideas", ideas: ideaIndex(IDEAS) };
   render(LANGS.zh, { page: "ideas.html", depth: 0, title: `灵感引擎 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
@@ -343,6 +348,7 @@ for (const a of articles) fs.writeFileSync(path.join(API, "articles", `${a.slug}
 fs.writeFileSync(path.join(API, "categories.json"), JSON.stringify({ version: 1, generated,
   categories: Object.entries(CAT_NAME).map(([k, name]) => ({ key: k, name, count: articles.filter(a => a.category === k).length })) }));
 /* 灵感引擎：只读列表，字段同 content/ideas，去掉流水线信息和内部记录的线索来源 */
+if (MARKETS) fs.writeFileSync(path.join(API, "markets.json"), JSON.stringify(MARKETS));
 fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, generated, count: IDEAS.length,
   ideas: IDEAS.map(({ status, pipeline, via, ...it }) => ({ ...it, url: `${SITE_URL}/i/${it.id}.html` })) }));
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
