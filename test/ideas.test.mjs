@@ -87,7 +87,8 @@ test("卡片和详情页会转义文字，视频卡片静音循环、不带 auto
 test("线索可以来自别的站点，但出处和封面必须回到原帖", () => {
   const it = { ...base(), via: { name: "小互灵感库", url: "https://xiaohu.ai/ideas/" } };
   assert.deepEqual(validateIdea(it).errors, []);
-  assert.ok(detailHtml(it, { list: [it] }).includes("线索来自"));
+  /* 线索来源只做内部记录，页面上不显示 */
+  assert.ok(!detailHtml(it, { list: [it] }).includes("xiaohu") && !detailHtml(it, { list: [it] }).includes("线索来自"));
   const bad = { ...it, source: { url: "https://xiaohu.ai/ideas/abc/", type: "site" } };
   assert.ok(validateIdea(bad).errors.some(e => e.includes("解读站")));
   const badCover = { ...it, cover: { type: "image", src: "https://pic.xiaohu.ai/ideas/abc/x.jpg", ratio: 1, credit: { name: "a", url: "https://x.com/a" } } };

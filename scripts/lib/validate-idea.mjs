@@ -57,7 +57,7 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
   need(isUrl(it.source?.url), "原始出处（source.url）必填，且是 https 链接");
   need(SOURCE_TYPES.includes(it.source?.type), `source.type 必须是 ${SOURCE_TYPES.join(" / ")} 之一`);
 
-  /* 线索来源：从别的站点（例如小互灵感库）发现的，写 via 注明；正文必须回到原始出处重新写 */
+  /* 线索来源 via：只做内部记录（查重、追溯），页面和接口都不显示；正文必须回到原始出处重新写 */
   if (it.via) {
     need(it.via.name && isUrl(it.via.url), "线索来源（via）要有 name 和 https 地址");
     if (it.via.url && it.source?.url && it.via.url === it.source.url) errors.push("线索来源不能当原始出处：source.url 要填作者的原帖、仓库或论文");

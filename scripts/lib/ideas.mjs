@@ -78,7 +78,7 @@ export function listingHtml(list) {
   <header class="ib-head">
     <div class="ib-eyebrow"><span>灵感引擎</span><i></i><span>${latest ? `${MD(latest)} · ${wd}` : ""}</span><i></i><span>收录 ${list.length} 件 · ${days} 天</span></div>
     <h1>AI 刚让什么<em>变得可行</em>？</h1>
-    <p class="ib-lede">每天从开源仓库、开发者社区、研究发布和别人筛过的灵感清单里挑几件：以前做不到、现在能做的事。每件都写清以前卡在哪、现在怎么做到的、谁说的、靠不靠谱。</p>
+    <p class="ib-lede">每天从开源仓库、开发者社区和各类发布里挑几件：以前做不到、现在能做的事。每件都写清以前卡在哪、现在怎么做到的、谁说的、靠不靠谱。</p>
   </header>
   ${hero ? `<section class="ib-today" aria-label="最新收录">
     <div class="ib-sec-h"><h2>今天收录</h2><small>${MD(latest)} · ${today.length} 件</small></div>
@@ -97,7 +97,7 @@ export function listingHtml(list) {
     <h2>怎么挑的</h2>
     <ul>
       <li><b>以前做不到。</b>只收「以前要很多人工、很贵或者根本做不到，现在能做」的事；同类工具多一个不算。</li>
-      <li><b>回到原始出处。</b>每件都链到作者的仓库、帖子、论文或官网，写清发布者是谁。别的站点筛出来的线索也用，但会回到原帖重新写，并注明线索来自哪里。</li>
+      <li><b>回到原始出处。</b>每件都链到作者的仓库、帖子、论文或官网，写清发布者是谁。所有条目都按原帖重新整理、重新讲解。</li>
       <li><b>数字对过原文。</b>出现的数字逐条对照原文，详情页标出核对了几个；对不上的不发。</li>
       <li><b>画面署名。</b>封面里的演示画面来自原帖或原仓库，署名并链回原处。作者不希望被收录，写信给我们就下线。</li>
       <li><b>AI 辅助撰写。</b>条目由 AI 按固定格式整理，以原始出处为准。<a href="{{HOME}}about.html#ai">关于我们的内容</a></li>
@@ -126,7 +126,6 @@ export function detailHtml(it, { list, contact = "" }) {
         ${it.start?.time ? `<div class="id-start"><dt>上手</dt><dd><b>${esc(it.start.time)}</b>${it.start.level ? ` · ${LEVEL[it.start.level]}` : ""}${it.start.need ? `<small>需要：${esc(it.start.need)}</small>` : ""}</dd></div>` : ""}</dl>
       <div class="id-who"><b>${esc(it.who?.name || "")}</b>${it.who?.role ? `<span>${esc(it.who.role)}</span>` : ""}
         <a href="${esc(it.source.url)}" target="_blank" rel="noopener">看原始出处（${esc(SRC[it.source.type] || "")}）↗</a>
-        ${it.via?.name ? `<small class="id-via">线索来自 <a href="${esc(it.via.url)}" target="_blank" rel="noopener">${esc(it.via.name)} ↗</a></small>` : ""}
         ${n ? `<em class="id-chk"><svg class="i"><use href="#i-check"/></svg>${n} 个数字已对照原文</em>` : ""}</div>
     </div>
   </div>

@@ -342,9 +342,9 @@ fs.writeFileSync(path.join(API, "articles.json"), JSON.stringify({ version: 1, g
 for (const a of articles) fs.writeFileSync(path.join(API, "articles", `${a.slug}.json`), JSON.stringify({ version: 1, generated, article: strip(a) }));
 fs.writeFileSync(path.join(API, "categories.json"), JSON.stringify({ version: 1, generated,
   categories: Object.entries(CAT_NAME).map(([k, name]) => ({ key: k, name, count: articles.filter(a => a.category === k).length })) }));
-/* 灵感引擎：只读列表，字段同 content/ideas 去掉流水线信息 */
+/* 灵感引擎：只读列表，字段同 content/ideas，去掉流水线信息和内部记录的线索来源 */
 fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, generated, count: IDEAS.length,
-  ideas: IDEAS.map(({ status, pipeline, ...it }) => ({ ...it, url: `${SITE_URL}/i/${it.id}.html` })) }));
+  ideas: IDEAS.map(({ status, pipeline, via, ...it }) => ({ ...it, url: `${SITE_URL}/i/${it.id}.html` })) }));
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
   endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, ideas: `${SITE_URL}/api/v1/ideas.json`, rss: `${SITE_URL}/rss.xml` } }));
 
