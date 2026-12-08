@@ -16,6 +16,7 @@ import { qrSvg } from "./lib/qr.mjs";
 import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
+import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 
 const SITE_NAME = "玲珑玉 Lyra-Jade";
 const SITE_URL = (process.env.WG_SITE_URL || "https://example.com").replace(/\/$/, "");
@@ -88,15 +89,17 @@ const LANGS = {
     titleTail: "Lyra-Jade", home: "AI Explained", altLabel: "中文", altTitle: "中文版", altLang: "zh-CN" }
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
+/* 只有中文版的页面：灵感引擎 */
+const zhOnly = page => page === "ideas.html" || page.startsWith("i/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
-  if (L.lang === "zh") return `${up}en/${page && (!page.startsWith("a/") || hasEn.has(page.slice(2, -5))) ? page : "index.html"}`;
+  if (L.lang === "zh") return `${up}en/${page && !zhOnly(page) && (!page.startsWith("a/") || hasEn.has(page.slice(2, -5))) ? page : "index.html"}`;
   return `${"../".repeat(depth + 1)}${page || "index.html"}`;
 }
 function hreflang(page) {
   const zh = `${SITE_URL}/${page}`.replace(/\/index\.html$/, "/");
-  const enOk = !page.startsWith("a/") || hasEn.has(page.slice(2, -5));
+  const enOk = !zhOnly(page) && (!page.startsWith("a/") || hasEn.has(page.slice(2, -5)));
   return [`<link rel="alternate" hreflang="zh-CN" href="${zh}">`, enOk ? `<link rel="alternate" hreflang="en" href="${SITE_URL}/en/${page}">`.replace(/\/index\.html"/, '/"') : "",
     `<link rel="alternate" hreflang="x-default" href="${zh}">`].filter(Boolean).join("\n");
 }
@@ -118,8 +121,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js", "ideas.css", "ideas.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js|ideas\.css|ideas\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -296,6 +299,14 @@ const TOPIC_KEYS = topicList(articles.filter(a => a.category !== "paper"), "zh")
 const zh = buildLang(LANGS.zh);
 buildLang(LANGS.en);
 
+/* 灵感引擎（content/ideas）：只有中文版。列表页 ideas.html，详情页 i/<id>.html */
+const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
+if (IDEAS.length) {
+  const idata = { ...zh.data, section: "ideas", ideas: ideaIndex(IDEAS) };
+  render(LANGS.zh, { page: "ideas.html", depth: 0, title: `灵感引擎 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
+  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT }), data: idata });
+}
+
 /* 404（GitHub Pages 只认根目录这一个） */
 const root404 = new URL(SITE_URL + "/").pathname;
 fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(Object.entries(UI.zh).map(([k, v]) => [`U_${k}`, v])), ANALYTICS, OGIMAGE, OGTYPE: "website",
@@ -307,7 +318,8 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
 /* sitemap.xml 和 robots.txt */
 const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
-  ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]])];
+  ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
+  ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([u, d]) => `<url><loc>${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}
@@ -330,7 +342,10 @@ fs.writeFileSync(path.join(API, "articles.json"), JSON.stringify({ version: 1, g
 for (const a of articles) fs.writeFileSync(path.join(API, "articles", `${a.slug}.json`), JSON.stringify({ version: 1, generated, article: strip(a) }));
 fs.writeFileSync(path.join(API, "categories.json"), JSON.stringify({ version: 1, generated,
   categories: Object.entries(CAT_NAME).map(([k, name]) => ({ key: k, name, count: articles.filter(a => a.category === k).length })) }));
+/* 灵感引擎：只读列表，字段同 content/ideas，去掉流水线信息和内部记录的线索来源 */
+fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, generated, count: IDEAS.length,
+  ideas: IDEAS.map(({ status, pipeline, via, ...it }) => ({ ...it, url: `${SITE_URL}/i/${it.id}.html` })) }));
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
-  endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, rss: `${SITE_URL}/rss.xml` } }));
+  endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, ideas: `${SITE_URL}/api/v1/ideas.json`, rss: `${SITE_URL}/rss.xml` } }));
 
-console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）→ ${path.relative(process.cwd(), DIST) || DIST}`);
+console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）、灵感引擎 ${IDEAS.length} 件→ ${path.relative(process.cwd(), DIST) || DIST}`);
