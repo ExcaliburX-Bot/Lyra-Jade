@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 取一次市场快照，写到指定文件（发布工作流在构建前运行；失败不影响发布，首页就不显示市场卡片）
+/* 取一次市场快照，写到指定文件（发布工作流在构建前运行；失败不影响发布，首页卡片改由读者浏览器取实时数据）
    用法：node scripts/markets.mjs /tmp/markets.json */
 import fs from "node:fs";
 import { fetchMarkets } from "./lib/markets.mjs";
