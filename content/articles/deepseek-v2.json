@@ -1,0 +1,1184 @@
+{
+  "slug": "deepseek-v2",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-05-07",
+  "title": "精读《DeepSeek-V2》：把键值压成小向量，236B 的模型每个 token 只算 21B",
+  "summary": "DeepSeek-V2 用多头潜在注意力把推理缓存压到很小，用细粒度混合专家让 236B 的模型每个 token 只激活 21B。我们算回了参数量和缓存，发现 93.3% 的缓存降幅里含 6 比特量化，单看结构约八成二；按 token 便宜 42.5%，整轮训练却更贵。",
+  "ai_summary": "《DeepSeek-V2》（DeepSeek-AI，2024）发布了总参数 236B、每 token 激活 21B、支持 128K 上下文的开源混合专家模型。它提出多头潜在注意力（MLA），把键和值压成一个 512 维潜在向量再缓存，并把旋转位置编码拆到单独的 64 维共享键上；前馈层沿用 DeepSeekMoE，加入按设备限制的路由和三种负载均衡损失。模型在 8.1 万亿 token 上预训练，再经监督微调和两阶段 GRPO 强化学习。论文称相比 DeepSeek 67B 训练成本降低 42.5%、KV 缓存减少 93.3%、生成吞吐量提升到 5.76 倍。",
+  "brief": [
+    "问题：怎样同时降低大模型的训练成本和推理时的键值缓存，又不损失效果？",
+    "方法：MLA 把键值压成 512 维潜在向量，位置信息单独走 64 维共享键；DeepSeekMoE 每层 2 个共享 + 160 个路由专家，每 token 选 6 个、最多跨 3 张卡。",
+    "结果：236B 总参数、21B 激活，MMLU 78.5；每万亿 token 训练成本比 DeepSeek 67B 低 42.5%；对话版 AlignBench 7.91、MT-Bench 8.97。",
+    "细节：93.3% 的缓存降幅含 6 比特量化，单看结构约八成二；整轮预训练的 GPU 小时是 67B 的两倍多。"
+  ],
+  "paper": {
+    "title": "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model",
+    "authors": "DeepSeek-AI（作者名单见论文附录 A）",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv 预印本",
+    "year": 2024,
+    "arxiv": "2405.04434",
+    "url": "https://arxiv.org/abs/2405.04434"
+  },
+  "cover": {
+    "headline": "236B · 激活 21B",
+    "highlight": "键值压成小向量再缓存",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "键和值"
+        },
+        {
+          "label": "压成 512 维",
+          "tone": "hi"
+        },
+        {
+          "label": "用时展开"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "《DeepSeek-V2》是深度求索 2024 年 5 月发布的第二代通用大模型的技术报告，接在《DeepSeekMoE》精读那篇之后。模型总参数 236B，每个 token 只激活其中的 21B，支持 128K 上下文，在 8.1 万亿 token 上预训练，再做监督微调和强化学习，权重公开。"
+        },
+        {
+          "p": "这篇报告最重要的贡献是一种新的注意力结构，叫**多头潜在注意力**（MLA）。大模型生成文字时，要把前面每个 token 的“键”和“值”存在显存里，这份“KV 缓存”往往是推理时最占地方的东西。MLA 把每个 token 的键和值先压成一个很短的向量再存，用的时候再展开。按 DeepSeek-V2 的配置，每层每个 token 只存 512 + 64 个数，而标准多头注意力要存三万多个。",
+          "plain": {
+            "title": "只存一张“缩略图”",
+            "text": "标准做法是把每个 token 的键和值原样存下来；MLA 只存一张压缩过的“缩略图”，需要时再还原。存的东西少了几十倍，同一块显卡就能同时服务更多请求、处理更长的文章。",
+            "pic": "dv2-kv"
+          }
+        },
+        {
+          "p": "前馈层沿用《DeepSeekMoE》精读里的设计：每层 2 个所有 token 都经过的共享专家，加 160 个按需选择的路由专家，每个 token 选 6 个。为了在多台机器上训练，作者又加了“每个 token 最多去 3 台机器”的路由限制和三种负载均衡损失。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "DeepSeek-V2 用 MLA 把推理时的键值缓存压到很小，用细粒度混合专家把每个 token 的计算量压到 21B 参数的水平，在 8.1 万亿 token 上训练出一个 236B 的开源模型。和上一代稠密的 DeepSeek 67B 比，它在几乎所有基准上更强，每万亿 token 的训练成本低 42.5%，论文报告的 KV 缓存减少 93.3%、最大生成吞吐量提高到 5.76 倍。不过本站复算发现，93.3% 和 5.76 倍都把 6 比特缓存量化和 FP8 部署算了进去，只看结构，缓存减少约百分之八十二。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**KV 缓存**：生成每个新 token 时，注意力要看前面所有 token 的键和值；为了不重复计算，推理时把它们存起来。上下文越长、同时服务的请求越多，这份缓存越大。",
+              "**分组查询注意力（GQA）**：让几个注意力头共用一套键和值，缓存随之变小，但效果会打一点折扣，见《GQA 分组查询注意力》精读。",
+              "**混合专家（MoE）**：把前馈层拆成很多个“专家”，每个 token 只用其中几个，总参数大、每次计算量小，见《Switch Transformer》精读和《DeepSeekMoE》精读。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "注意力：把键和值压成一个小向量",
+      "blocks": [
+        {
+          "p": "**问题在哪**：标准多头注意力（MHA）每层要为每个 token 缓存全部注意力头的键和值。DeepSeek-V2 有 128 个头、每头 128 维、共 60 层，如果用标准做法，每个 token 在 60 层里一共要存将近两百万个数。分组查询注意力（GQA）和多查询注意力（MQA）让多个头共用键值来省缓存，但作者在附录里用 7B 稠密模型做了对比：在 BBH、MMLU、C-Eval、CMMLU 四个难题集上，MHA 都明显好于 GQA 和 MQA。省缓存和保效果之间似乎只能二选一。"
+        },
+        {
+          "p": "**低秩联合压缩**：MLA 的做法是先用一个“下投影”矩阵把当前 token 的隐藏状态（5,120 维）压成一个 512 维的潜在向量，推理时只缓存这个向量；计算注意力时，再用两个“上投影”矩阵把它展开成 128 个头的键和值。更进一步，由于矩阵乘法满足结合律，键的上投影可以提前并进查询矩阵，值的上投影可以并进输出矩阵，推理时连展开这一步都不用做。为了省训练时的激活显存，查询也做了类似压缩（1,536 维），但这对推理缓存没有影响。",
+          "plain": {
+            "title": "压缩存，展开用",
+            "text": "像把一叠资料扫描成压缩包存起来：存的时候只占一小块地方，要用时再解压。MLA 更进一步，把“解压”这一步提前合进了别的计算里，所以几乎不额外花时间。",
+            "pic": "dv2-mla"
+          }
+        },
+        {
+          "p": "**旋转位置编码怎么办**：DeepSeek 一直用旋转位置编码（见《RoPE 旋转位置编码》精读），它要按 token 的位置把键和查询“转”一个角度。麻烦在于，如果对展开后的键做旋转，这个随位置变化的旋转矩阵就夹在查询矩阵和上投影矩阵之间，两者没法再提前合并，推理时就得把前面所有 token 的键重新算一遍。作者的办法是把位置信息拆出来单独走：另外生成一组 64 维、带旋转的查询和一个所有头共用的 64 维键，和不带位置的那部分拼在一起算注意力。这个共用键也要缓存，所以每层每个 token 共存 512 + 64 个数。",
+          "plain": {
+            "title": "位置信息单独走一条小路",
+            "text": "内容和位置分开存：内容部分压缩后不转角度，可以和别的矩阵提前合并；位置部分只有一份很短的向量，所有注意力头共用，多存的东西很少。",
+            "pic": "dv2-rope"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "每个 token 要缓存多少个数",
+            "subtitle": "论文表 1 的公式，代入 DeepSeek-V2 的配置（128 头 × 128 维、60 层）；代入由本站完成",
+            "columns": [
+              "注意力方式",
+              "公式（每 token）",
+              "代入后（60 层合计）",
+              "论文给的能力"
+            ],
+            "rows": [
+              [
+                "多头注意力 MHA",
+                "2 × 头数 × 每头维度 × 层数",
+                "1,966,080",
+                "强"
+              ],
+              [
+                "分组查询 GQA（8 组）",
+                "2 × 组数 × 每头维度 × 层数",
+                "122,880",
+                "中"
+              ],
+              [
+                "多查询 MQA",
+                "2 × 每头维度 × 层数",
+                "15,360",
+                "弱"
+              ],
+              [
+                "MLA",
+                "(512 + 64) × 层数",
+                "34,560",
+                "更强"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "MLA 的缓存等于 4.5 个“每头维度”，相当于只有 2.25 组的 GQA。论文按“元素个数”比较，没算存储精度。"
+          }
+        },
+        {
+          "formula": {
+            "expr": "每 token 缓存 = (d_c + d_h^R) × l",
+            "parts": [
+              {
+                "sym": "d_c",
+                "desc": "键值压缩后的维度，DeepSeek-V2 取 512，是每头维度的 4 倍"
+              },
+              {
+                "sym": "d_h^R",
+                "desc": "单独携带位置信息的键的维度，取 64，是每头维度的一半"
+              },
+              {
+                "sym": "l",
+                "desc": "层数，60"
+              }
+            ],
+            "note": "标准多头注意力是 2 × n_h × d_h × l，n_h 是头数。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "前馈层：DeepSeekMoE，再加三道“限流”",
+      "blocks": [
+        {
+          "p": "**基本结构**：除第一层外，每层的前馈网络都换成混合专家层，由 2 个共享专家和 160 个路由专家组成，每个专家的中间维度是 1,536，每个 token 由路由器挑出 6 个路由专家。把专家切细、单独留出共享专家，是《DeepSeekMoE》精读里提出的两个做法，目的是让专家分工更专、减少不同专家重复学同样的知识。"
+        },
+        {
+          "p": "**限制每个 token 去几台机器**：训练时 160 个路由专家平均分到 8 张卡上（专家并行），每张卡 20 个。一个 token 选中的专家分布在几张卡上，它就要往几张卡发数据，通信量随之上升。DeepSeek-V2 先为每个 token 挑出专家得分最高的 3 张卡，再只在这 3 张卡的专家里选前 6 名。作者说只要允许的卡数不少于 3，效果就和不加限制大致相当，但论文没有给出对比数据。",
+          "plain": {
+            "title": "最多跑三个窗口",
+            "text": "就像办事时规定每个人最多去三个窗口：先挑出最对口的三个窗口，再在这三个窗口里找最合适的六位办事员。这样跑腿的路程有上限，大厅也不会挤成一团。",
+            "pic": "dv2-moe"
+          }
+        },
+        {
+          "p": "**三种均衡损失**：只靠路由器自己学，容易出现少数专家被挤爆、其他专家闲着的情况（路由崩塌），而且卡与卡之间负载不均也会拖慢训练。作者在损失函数里加了三项：专家级均衡（系数 0.003）、设备级均衡（0.05）和通信均衡（0.02），分别管每个专家、每张卡的计算量和每张卡收到的数据量。"
+        },
+        {
+          "p": "**丢弃多余的 token**：均衡损失只能“鼓励”平均，不能保证。训练时每张卡按平均负载设定计算预算（容量因子 1.0），超出部分丢掉得分最低的 token。同时保证约 10% 的训练序列永远不丢，这样推理时可以按需要选择丢或不丢，训练和推理保持一致。评测时一律不丢。"
+        }
+      ]
+    },
+    {
+      "h": "预训练：8.1 万亿 token，4K 训练、128K 使用",
+      "blocks": [
+        {
+          "p": "**数据**：处理流程沿用 DeepSeek 67B（见《DeepSeek LLM》精读），但量更大、质量更高：改进清洗流程，找回了不少此前被误删的网页数据；加入更多中文数据；改进按质量过滤的算法；并过滤掉带地域文化立场的争议内容。分词器沿用 67B 的，词表 100K；最终语料 8.1 万亿 token，中文 token 比英文多约 12%。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "模型和训练设置",
+            "subtitle": "来自论文第 3.1.2 节",
+            "columns": [
+              "项目",
+              "设置"
+            ],
+            "rows": [
+              [
+                "层数 / 隐藏维度",
+                "60 / 5,120"
+              ],
+              [
+                "注意力头 × 每头维度",
+                "128 × 128"
+              ],
+              [
+                "键值压缩维度 / 查询压缩维度",
+                "512 / 1,536"
+              ],
+              [
+                "位置键维度",
+                "64"
+              ],
+              [
+                "每层专家",
+                "2 个共享 + 160 个路由（每 token 选 6 个）"
+              ],
+              [
+                "每个专家的中间维度",
+                "1,536"
+              ],
+              [
+                "优化器",
+                "AdamW（β1 0.9，β2 0.95，权重衰减 0.1）"
+              ],
+              [
+                "学习率",
+                "2,000 步预热到 2.4e-4，训练到约 60% 和 90% 的 token 时各乘 0.316"
+              ],
+              [
+                "批量（序列数）",
+                "前 225B token 从 2,304 增到 9,216，之后保持"
+              ],
+              [
+                "序列长度",
+                "4K"
+              ]
+            ],
+            "note": "学习率的分段下降和《DeepSeek LLM》精读里的做法相同。"
+          }
+        },
+        {
+          "p": "**训练基础设施**：用自研的 HAI-LLM 框架，16 路零气泡流水线并行、8 路专家并行、ZeRO-1 数据并行。因为激活参数少，又对部分算子做了重算来省显存，整个训练不需要张量并行，从而少了一大块通信。共享专家的计算和专家并行的全对全通信重叠进行，MLA 基于改进版 FlashAttention-2 优化（见《FlashAttention》精读）。所有实验都在英伟达 H800 集群上完成，每台机器 8 张卡。"
+        },
+        {
+          "p": "**长上下文**：预训练完成后，用 YaRN 方法把上下文从 4K 扩到 128K。YaRN 只作用在那个单独携带位置信息的 64 维键上，缩放因子 40，目标长度 160K；作者还按自己的注意力结构调整了注意力熵的缩放系数。随后用 32K 长度、每批 576 条序列再训 1,000 步。虽然只在 32K 上训练，“大海捞针”测试显示模型在 128K 以内各个长度、各个位置都能找回藏进去的信息。",
+          "plain": {
+            "title": "只训到 32K，却能用到 128K",
+            "text": "位置编码被“拉长”四十倍后，模型只用三万多个 token 长的材料适应了一下，就能在十几万个 token 长的文档里找到指定的那一句话。",
+            "pic": "dv2-lc"
+          }
+        }
+      ]
+    },
+    {
+      "h": "结果：基座模型和效率",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "基座模型对比（节选）",
+            "subtitle": "摘自论文表 2；作者用同一套内部框架重测了所有模型",
+            "columns": [
+              "基准",
+              "DS 67B",
+              "LLaMA3",
+              "V2"
+            ],
+            "rows": [
+              [
+                "激活参数",
+                "67B",
+                "70B",
+                "21B"
+              ],
+              [
+                "MMLU",
+                "71.3",
+                "78.9",
+                "78.5"
+              ],
+              [
+                "BBH",
+                "68.7",
+                "81.0",
+                "78.9"
+              ],
+              [
+                "HumanEval",
+                "45.1",
+                "48.2",
+                "48.8"
+              ],
+              [
+                "GSM8K",
+                "63.4",
+                "83.0",
+                "79.2"
+              ],
+              [
+                "MATH",
+                "18.7",
+                "42.2",
+                "43.6"
+              ],
+              [
+                "C-Eval",
+                "66.1",
+                "67.5",
+                "81.7"
+              ],
+              [
+                "CMMLU",
+                "70.8",
+                "69.3",
+                "84.0"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "DS 67B 即 DeepSeek 67B，LLaMA3 为 LLaMA 3 70B，V2 总参数 236B。论文表 2 还有 Mixtral 8x22B（激活 39B、总参数 141B，MMLU 77.6、C-Eval 59.6）和 Qwen1.5 72B（C-Eval 83.7、CMMLU 84.3，中文多学科选择题略高于 DeepSeek-V2）。MMLU、C-Eval、CMMLU 用困惑度方式评测，其余用生成方式。"
+          }
+        },
+        {
+          "p": "**和各家比**：DeepSeek-V2 在几乎所有基准上都明显强于 DeepSeek 67B。和 Qwen1.5 72B 比，英文、代码、数学大多领先，中文多学科选择题略逊。和 Mixtral 8x22B 比，英文大体持平或更好，但 TriviaQA、NaturalQuestions、HellaSwag 这几项和英文常识关系密切的落后；中文则远超 Mixtral。和 LLaMA 3 70B 比，作者坦承英文基础能力还有小差距，原因是 DeepSeek-V2 的英文训练量不到后者的四分之一；代码和数学大致相当，中文大幅领先。作者还特意说明，预训练阶段没有混入任何监督微调数据。"
+        },
+        {
+          "p": "**训练成本**：在 H800 集群上，每训练一万亿 token，DeepSeek 67B 要 300.6K GPU 小时，DeepSeek-V2 只要 172.8K，节省 42.5%。按“每个 token 的计算量约为激活参数的六倍”粗算，DeepSeek-V2 每个 token 的计算量只有 67B 的三成左右，但 GPU 小时只降到了 67B 的近六成，说明混合专家模型的通信和调度开销不小，单位算力的利用率大约只有稠密模型的一半多。",
+          "plain": {
+            "title": "计算省了七成，账单省了四成",
+            "text": "每个 token 要做的乘法少了约七成，但实际花的 GPU 时间只少了约四成：专家分散在多张卡上，来回传数据、等别人算完都要时间。",
+            "pic": "dv2-cost"
+          }
+        },
+        {
+          "p": "**推理效率**：部署时，作者先把参数转成 FP8 精度，再把 KV 缓存量化到平均每个数 6 比特。在一台 8 张 H800 的机器上，按 DeepSeek 67B 线上服务的真实请求长度分布测试，DeepSeek-V2 的生成吞吐量超过每秒五万个 token，是 67B 最大生成吞吐量的 5.76 倍；处理输入的吞吐量超过每秒十万个 token。",
+          "plain": {
+            "title": "缓存小了，一台机器能同时服务更多人",
+            "text": "每个请求占的显存少了，同一台机器就能同时接更多请求。不过这里一大半功劳是 MLA，剩下的来自把缓存里的每个数压到平均 6 比特。",
+            "pic": "dv2-93"
+          }
+        }
+      ]
+    },
+    {
+      "h": "对齐：监督微调和 GRPO",
+      "blocks": [
+        {
+          "p": "**监督微调**：在前作的基础上整理了一百五十万条指令数据，其中一百二十万条用于提升有用性、三十万条用于安全；相比上一版，着重改善了数据质量以减少幻觉、提高写作能力。微调 2 轮，学习率 5e-6。"
+        },
+        {
+          "p": "**强化学习用 GRPO**：为了省训练成本，强化学习沿用《DeepSeekMath》精读里提出的组相对策略优化（GRPO）：对每道题采样一组回答，用这组回答得分的均值和标准差算出每个回答的“优势”，不再需要一个和策略模型一样大的价值模型。训练分两段：第一段只做推理对齐，用代码和数学的奖励模型；第二段做人类偏好对齐，把有用性、安全性两个奖励模型和一个基于规则的奖励模型加权相加。代码偏好数据来自编译器反馈，数学偏好数据来自标准答案。工程上用了训练和推理分别采用不同并行方式的“混合引擎”、用 vLLM 做采样（见《vLLM / PagedAttention》精读），以及模型在 CPU 和 GPU 之间换入换出的调度。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "对话模型对比（节选）",
+            "subtitle": "摘自论文表 3、表 4",
+            "columns": [
+              "基准",
+              "LLaMA3",
+              "V2 SFT",
+              "V2 RL"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "80.3",
+                "78.4",
+                "77.8"
+              ],
+              [
+                "HumanEval",
+                "76.2",
+                "76.8",
+                "81.1"
+              ],
+              [
+                "LiveCodeBench",
+                "30.5",
+                "28.7",
+                "32.5"
+              ],
+              [
+                "MATH",
+                "48.5",
+                "52.7",
+                "53.9"
+              ],
+              [
+                "IFEval",
+                "79.7",
+                "64.1",
+                "63.8"
+              ],
+              [
+                "C-Eval",
+                "67.9",
+                "80.9",
+                "78.0"
+              ],
+              [
+                "MT-Bench",
+                "8.95",
+                "8.62",
+                "8.97"
+              ],
+              [
+                "AlpacaEval 2.0",
+                "34.4",
+                "30.0",
+                "38.9"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "LLaMA3 为 LLaMA 3 70B 指令版，V2 SFT / V2 RL 为 DeepSeek-V2 Chat 的监督微调版和强化学习版。AlpacaEval 2.0 用长度控制胜率；LiveCodeBench 用的是 2023 年 9 月 1 日到 2024 年 4 月 1 日之间的题。"
+          }
+        },
+        {
+          "p": "**开放式对话**：强化学习后，MT-Bench 从 8.62 升到 8.97，AlpacaEval 2.0 的长度控制胜率从 30.0 升到 38.9，超过了 Mixtral 8x22B 指令版和 Qwen1.5 72B 对话版，MT-Bench 与 LLaMA 3 70B 指令版相当。中文的 AlignBench（由 GPT-4-0613 打分）上，强化学习版总分 7.91，仅次于 GPT-4-1106-Preview 的 8.01，高于文心一言 4.0 和 GPT-4-0613；但推理子项仍落后于 GPT-4 和文心一言 4.0。"
+        },
+        {
+          "p": "**三点讨论**：第一，监督数据要够多。有研究认为一万条以内的指令数据就够，但作者发现少于一万条时 IFEval 会明显下降。第二，强化学习有“对齐税”：开放式对话的分数大涨，但 BBH 等标准基准会掉分，作者花了很多功夫在数据处理和训练策略上，才把两边的取舍控制在可以接受的范围。第三，在线强化学习（边训练边用当前模型采样）明显好于离线方式，因此他们投入了大量精力搭在线框架。",
+          "plain": {
+            "title": "强化学习有得有失",
+            "text": "把强化学习前后的对话模型放在一起比：写代码、做数学的分数普遍上涨，但几项考试类基准反而下降了。这就是作者说的“对齐税”。",
+            "pic": "dv2-rl"
+          }
+        }
+      ]
+    },
+    {
+      "h": "附录里的实验：MLA 真的比 MHA 好吗",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "注意力消融（论文附录 D）",
+            "subtitle": "上：7B 稠密模型，训练 1.33T token；下：同一套混合专家模型只换注意力",
+            "columns": [
+              "模型",
+              "BBH",
+              "MMLU",
+              "C-Eval",
+              "CMMLU"
+            ],
+            "rows": [
+              [
+                "7B MQA",
+                "33.2",
+                "37.9",
+                "30.0",
+                "34.6"
+              ],
+              [
+                "7B GQA",
+                "35.6",
+                "41.2",
+                "37.7",
+                "38.4"
+              ],
+              [
+                "7B MHA",
+                "37.0",
+                "45.2",
+                "42.9",
+                "43.5"
+              ],
+              [
+                "小 MHA",
+                "37.9",
+                "48.7",
+                "51.6",
+                "52.3"
+              ],
+              [
+                "小 MLA",
+                "39.0",
+                "50.0",
+                "50.9",
+                "53.4"
+              ],
+              [
+                "大 MHA",
+                "46.6",
+                "57.5",
+                "57.9",
+                "60.7"
+              ],
+              [
+                "大 MLA",
+                "50.7",
+                "59.0",
+                "59.2",
+                "62.5"
+              ]
+            ],
+            "note": "每 token 缓存的元素个数：小 MHA 110.6K、小 MLA 15.6K，大 MHA 860.2K、大 MLA 34.6K。GQA 为 8 组。“小”“大”是两套混合专家模型：小的约 16B 总参数、训练 1.33T token；大的约 250B 总参数、训练 420B token。"
+          }
+        },
+        {
+          "p": "**MLA 对 MHA**：作者在两个规模上各训了一对只差注意力结构的混合专家模型。MLA 的缓存只有 MHA 的 14%（小模型）和 4%（大模型），而 8 项成绩里有 7 项更好，只有小模型的 C-Eval 低了一点。这是“MLA 比 MHA 更强”这一说法的主要证据。需要注意的是，每组只训了一次，大模型只训了 420B token，论文没有给出多次运行的波动范围。",
+          "plain": {
+            "title": "缓存小几十倍，成绩不降反升",
+            "text": "同一个模型，只把注意力从标准多头换成 MLA：要存的东西少了一大截，四项考试大多还略有提高。",
+            "pic": "dv2-abl"
+          }
+        },
+        {
+          "p": "**DeepSeek-V2-Lite**：作者同时开源了一个小号版本，总参数 15.7B、每 token 激活 2.4B，27 层，同样用 MLA（但不压缩查询）和 DeepSeekMoE（2 个共享 + 64 个路由专家），在同一份语料上训练了 5.7T token。和前一代 DeepSeekMoE 16B 相比，它的 MMLU 从 45.0 升到 58.3，GSM8K 从 18.8 升到 41.1，MATH 从 4.3 升到 17.1，方便研究者在小规模上复现 MLA。"
+        },
+        {
+          "p": "**去偏见的代价**：附录 E 说，由于预训练时过滤了带地域文化立场的争议内容，DeepSeek-V2 在 MMLU 的“道德场景”子集上落后于竞争模型。作者请三位标注者独立标注其中 420 道题，发现标注者之间、标注者与标准答案之间的一致率只有 42.1% 到 69.0%，据此认为这个子集的答案本身带有特定文化倾向。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "参数量按结构算回来",
+            "subtitle": "按第 3.1.2 节的配置估算；第一层稠密前馈的中间维度（12,288）和词表（102,400）取自公开的模型配置文件；计算由本站完成",
+            "columns": [
+              "部分",
+              "估算"
+            ],
+            "rows": [
+              [
+                "每层 MLA 注意力",
+                "约 1.49 亿"
+              ],
+              [
+                "每个专家（SwiGLU，3 × 5,120 × 1,536）",
+                "约 2,359 万"
+              ],
+              [
+                "59 个混合专家层，每层 162 个专家",
+                "约 2,255 亿"
+              ],
+              [
+                "60 层注意力",
+                "约 89.5 亿"
+              ],
+              [
+                "输入输出词表、第一层前馈等",
+                "约 12.4 亿"
+              ],
+              [
+                "总参数",
+                "约 2,357 亿（论文 236B）"
+              ],
+              [
+                "每 token 激活（8 个专家）",
+                "约 213.8 亿（论文 21B）"
+              ]
+            ],
+            "note": "激活参数里的 8 个专家是 2 个共享 + 6 个路由。8 × 1,536 = 12,288，正好等于第一层稠密前馈的宽度，说明每个 token 走过的前馈“宽度”和一个稠密层一样。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "KV 缓存：93.3% 是怎么来的",
+            "subtitle": "DeepSeek 67B：95 层、8 组键值头 × 128 维（见《DeepSeek LLM》精读）；计算由本站完成",
+            "columns": [
+              "情形",
+              "每 token 缓存",
+              "比 67B 少"
+            ],
+            "rows": [
+              [
+                "DeepSeek 67B，GQA，16 位",
+                "194,560 个数 ≈ 389 KB",
+                "—"
+              ],
+              [
+                "DeepSeek-V2，MLA，16 位",
+                "34,560 个数 ≈ 69 KB",
+                "约 82.2%"
+              ],
+              [
+                "DeepSeek-V2，MLA，平均 6 位",
+                "34,560 个数 ≈ 26 KB",
+                "约 93.3%"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "只有把 6 比特缓存量化算进去，才能精确得到论文的 93.3%；图 1(b) 横轴的单位是 KB/token，67B 的条形接近 400，也与 16 位存储吻合。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "训练成本再算一遍",
+            "subtitle": "计算量按 6 × 激活参数 × token 数粗算，未计注意力；计算由本站完成",
+            "columns": [
+              "项目",
+              "DeepSeek 67B",
+              "DeepSeek-V2"
+            ],
+            "rows": [
+              [
+                "每万亿 token 的 GPU 小时（论文）",
+                "300.6K",
+                "172.8K"
+              ],
+              [
+                "每万亿 token 的计算量",
+                "约 4.0e23",
+                "约 1.26e23（约 31%）"
+              ],
+              [
+                "折合每张 H800 每秒有效算力",
+                "约 371 万亿次",
+                "约 203 万亿次"
+              ],
+              [
+                "训练 token 数",
+                "2T",
+                "8.1T"
+              ],
+              [
+                "整轮预训练 GPU 小时",
+                "约 60 万",
+                "约 140 万"
+              ]
+            ],
+            "note": "DeepSeek-V2 每万亿 token 便宜 42.5%，但训练量是 67B 的四倍多，整轮预训练花的 GPU 小时是 67B 的两倍多。H800 稠密 BF16 峰值约 989 万亿次每秒，按此估算 67B 的利用率约 38%，DeepSeek-V2 约 20%。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "其他对得上的数字",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "数值"
+            ],
+            "rows": [
+              [
+                "MLA 每层缓存 ÷ MHA 每层缓存：576 ÷ 32,768",
+                "约 1.8%"
+              ],
+              [
+                "MLA 缓存折合 GQA 组数：576 ÷ (2 × 128)",
+                "2.25 组，与表 1 一致"
+              ],
+              [
+                "V2-Lite 缓存：27 层 × 576",
+                "15,552，与附录表 9 的 15.6K 一致"
+              ],
+              [
+                "小 MoE·MHA 缓存 110.6K ÷ 27 层",
+                "每层 4,096 = 2 × 16 头 × 128 维，与 V2-Lite 的 16 个头一致"
+              ],
+              [
+                "每万亿 token 节省：1 − 172.8 ÷ 300.6",
+                "42.5%"
+              ],
+              [
+                "每 token 激活比例：21 ÷ 236",
+                "约 8.9%"
+              ],
+              [
+                "YaRN：4K × 40",
+                "160K，与目标长度一致"
+              ],
+              [
+                "注意力熵系数：0.0707 × ln 40 + 1",
+                "约 1.26"
+              ],
+              [
+                "长上下文续训：1,000 步 × 576 × 32K",
+                "约 189 亿 token"
+              ],
+              [
+                "每步 token：9,216 × 4,096",
+                "约 3,775 万，全程约 21 万步"
+              ],
+              [
+                "67B 的生成吞吐量：5 万 ÷ 5.76",
+                "约每秒 8,700 token"
+              ],
+              [
+                "AlignBench 25 行：总分 =（推理 + 语言）÷ 2，推理 = 两项平均，语言 = 六项平均",
+                "全部对得上，只有 67B Chat 的语言分差 0.01，属四舍五入"
+              ]
+            ],
+            "note": "强化学习前后对比（表 3 的 19 项）：11 项上升、8 项下降，下降最多的是 C-Eval（−2.9）、AGIEval（−1.8）和 BBH（−1.6）。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**引发国内大模型价格战**：DeepSeek-V2 上线时 API 定价每百万输入 token 1 元、输出 2 元，远低于当时国内同档模型。随后字节跳动、阿里云、百度、智谱等相继大幅降价，媒体普遍把这轮降价称为由 DeepSeek-V2 引发的价格战。",
+            "**DeepSeek-Coder-V2**：2024 年 6 月，深度求索从 DeepSeek-V2 的一个中间检查点出发，再用六万亿 token 的代码、数学和自然语言数据继续训练，得到 DeepSeek-Coder-V2，结构和参数规模与 DeepSeek-V2 相同。同月，对话版也换用这个代码模型的基座，发布 DeepSeek-V2-Chat-0628。",
+            "**DeepSeek-V2.5**：2024 年 9 月，对话模型和代码模型合并成 DeepSeek-V2.5，此后深度求索不再分开发布代码系列。",
+            "**MLA 被 V3 和 R1 沿用**：2024 年 12 月的 DeepSeek-V3 保留了 MLA 和 DeepSeekMoE，把规模扩到 671B 总参数、37B 激活，并把这篇的辅助均衡损失换成了不依赖辅助损失的均衡方法，见《DeepSeek-V3 技术报告》精读；2025 年 1 月的推理模型 DeepSeek-R1 就建在 V3 之上，见《DeepSeek-R1》精读。",
+            "**GRPO 成为常见做法**：这篇把 GRPO 从数学模型推广到通用对话模型的对齐，后来 DeepSeek-R1 用它完成了大规模推理强化学习，许多开源项目也采用了这一算法。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**93.3% 不全是 MLA 的功劳**：摘要说和 DeepSeek 67B 相比“KV 缓存减少 93.3%”，正文第 3.2.3 节才交代，部署时还把缓存量化到平均 6 比特。本站按 67B 的结构（95 层、8 组键值头）算，16 位存储时 67B 每个 token 约 389 KB；DeepSeek-V2 用 16 位约 69 KB，减少约百分之八十二；再量化到 6 比特约 26 KB，正好减少 93.3%。所以这个数字是“新结构 + 量化”对比“旧结构 + 不量化”，单看结构约八成二。",
+            "**5.76 倍吞吐量也是部署整体的对比**：这个数字是 FP8 权重、6 比特缓存、MLA 和混合专家一起作用的结果，对比对象是 67B 的“最大生成吞吐量”。论文没有给出 67B 用了什么精度和部署配置，也没有拆开各项优化分别贡献多少。",
+            "**42.5% 是“每万亿 token”的节省**：DeepSeek-V2 训练了 8.1 万亿 token，而 67B 只训练了两万亿。按论文给的单价算，DeepSeek-V2 整轮预训练约用一百四十万 GPU 小时，是 67B 的两倍多。论文没有报告总 GPU 小时和用了多少张卡。",
+            "**“比 MHA 更强”的证据有限**：主要证据是附录表 9 的两对模型、四个基准，每组只训一次，小模型的 C-Eval 还是 MHA 更高；大模型只训了 420B token，和正式模型的 8.1 万亿相差很远。",
+            "**“中文理解超过所有模型”说的是语言总分**：AlignBench 上，DeepSeek-V2 Chat（RL）的“中文语言”总分 8.36 确实最高；但表里还有一列名叫“中文理解”，这一列它是 8.28，低于文心一言 4.0（202404）的 8.53。",
+            "**对齐税比正文说的更广**：讨论部分只点了 BBH，但表 3 里强化学习后 19 项基准有 8 项下降，降得最多的是 C-Eval（80.9 到 78.0）和 AGIEval（63.2 到 61.4）。",
+            "**几个关键设计没有给消融**：限制每个 token 最多去 3 张卡“效果大致相当”，约 10% 序列不丢 token，三个均衡损失系数的取值，论文都只给了结论，没有给对比数据。",
+            "**命名不统一**：同一个模型在正文和表里有时写 Mixtral 8x22B，有时写成 Mistral 8x22B；GPT-4-1106-Preview 在正文里又写成 GPT-4-Turbo-1106-Preview；文心一言 4.0 有 ERNIEBot 4.0、Erniebot-4.0 两种写法。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "按配置估算的总参数约两千三百五十七亿、激活约两百一十四亿，与论文的 236B、21B 一致。",
+              "KV 缓存折合 2.25 组 GQA；V2-Lite 和附录小模型的缓存数也能从层数、头数精确还原。",
+              "把 6 比特量化算进去后，KV 缓存相对 67B 的减少幅度正好是 93.3%。",
+              "每万亿 token 节省 42.5% 与 300.6K、172.8K 两个数一致。",
+              "YaRN 的 4K × 40 = 160K 与目标长度一致。",
+              "AlignBench 表 25 行的总分、推理分、语言分都能由子项平均得到。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "MLA 推理时每层为每个 token 缓存什么？",
+            "options": [
+              "全部 128 个头的键和值",
+              "一个 512 维的潜在向量，加一个 64 维、带位置信息的共用键",
+              "只缓存查询",
+              "8 组共用的键和值"
+            ],
+            "answer": 1,
+            "why": "所以每层每 token 只存 576 个数。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "为什么要把旋转位置编码“解耦”出来？",
+            "options": [
+              "旋转位置编码太慢",
+              "对压缩后展开的键做旋转，会让上投影矩阵没法提前合并进查询，推理时得重算前面所有键",
+              "为了支持更多语言",
+              "为了减少专家数量"
+            ],
+            "answer": 1,
+            "why": "拆出一个单独的小键来携带位置，内容部分就能继续合并矩阵。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "论文说 KV 缓存减少 93.3%，本站复算发现这里面包含了什么？",
+            "options": [
+              "只有 MLA 的作用",
+              "MLA 加上部署时把缓存量化到平均 6 比特",
+              "混合专家减少的参数",
+              "128K 上下文"
+            ],
+            "answer": 1,
+            "why": "只看结构约减少八成二。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "DeepSeek-V2 每个 token 最多把数据发往几张卡上的专家？",
+            "options": [
+              "1 张",
+              "3 张",
+              "6 张",
+              "8 张"
+            ],
+            "answer": 1,
+            "why": "先挑得分最高的 3 张卡，再在上面选 6 个专家。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么矩阵乘法的结合律能让 MLA 推理时不必真的展开键和值？",
+            "混合专家模型每个 token 的计算量少了约七成，为什么 GPU 小时只少了约四成？",
+            "每万亿 token 便宜 42.5%，为什么整轮训练反而更贵？",
+            "强化学习让代码和数学变好、考试类基准变差，可能的原因是什么？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeek-V2（arXiv:2405.04434v5）",
+      "publisher": "arXiv",
+      "date": "2024-06-19",
+      "url": "https://arxiv.org/abs/2405.04434"
+    },
+    "note": "本文依据 arXiv 第五版。参数量、KV 缓存字节数、训练算力与 GPU 小时、AlignBench 平均分等由本站计算；DeepSeek 67B 的结构取自《DeepSeek LLM》论文，第一层前馈宽度和词表大小取自公开的模型配置文件。API 定价与价格战、DeepSeek-Coder-V2、DeepSeek-V2.5、DeepSeek-V3 与 R1 等后续情况来自公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "总参数 236B。",
+      "value": "236B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "It comprises 236B total parameters, of which 21B",
+      "as_written": "236B"
+    },
+    {
+      "text": "激活 21B。",
+      "value": "21B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "It comprises 236B total parameters, of which 21B",
+      "as_written": "21B"
+    },
+    {
+      "text": "128K 上下文。",
+      "value": "128K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "are activated for each token, and supports a context length of 128K tokens. DeepSeek-V2 adopts",
+      "as_written": "128K"
+    },
+    {
+      "text": "8.1 万亿 token。",
+      "value": "8.1",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek-V2 on a high-quality and multi-source corpus consisting of 8.1T tokens, and further",
+      "as_written": "8.1T"
+    },
+    {
+      "text": "训练成本省 42.5%。",
+      "value": "42.5%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "significantly stronger performance, and meanwhile saves 42.5% of training costs, reduces the",
+      "as_written": "42.5%"
+    },
+    {
+      "text": "KV 缓存减少 93.3%。",
+      "value": "93.3%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "KV cache by 93.3%, and boosts the maximum generation throughput to 5.76 times. We pretrain",
+      "as_written": "93.3%"
+    },
+    {
+      "text": "吞吐量 5.76 倍。",
+      "value": "5.76",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "KV cache by 93.3%, and boosts the maximum generation throughput to 5.76 times. We pretrain",
+      "as_written": "5.76 times"
+    },
+    {
+      "text": "一百五十万条 SFT。",
+      "value": "1.5M",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "to include 1.5M instances, comprising 1.2M instances for helpfulness and 0.3M instances for",
+      "as_written": "1.5M"
+    },
+    {
+      "text": "中文多约 12%。",
+      "value": "12%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "training corpus contains 8.1T tokens, where Chinese tokens are approximately 12% more than",
+      "as_written": "12%"
+    },
+    {
+      "text": "约 10% 序列不丢。",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the computational budget. In addition, we ensure that the tokens belonging to approximately 10%",
+      "as_written": "10%"
+    },
+    {
+      "text": "隐藏维度 5120。",
+      "value": "5120",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "dimension to 5120. All learnable parameters are randomly initialized with a standard deviation",
+      "as_written": "5120"
+    },
+    {
+      "text": "键值压缩 512。",
+      "value": "512",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "to 128. The KV compression dimension 𝑑 𝑐 is set to 512, and the query compression dimension",
+      "as_written": "512"
+    },
+    {
+      "text": "查询压缩 1536。",
+      "value": "1536",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "𝑑 𝑐′ is set to 1536. For the decoupled queries and key, we set the per-head dimension 𝑑ℎ𝑅 to 64.",
+      "as_written": "1536"
+    },
+    {
+      "text": "2 共享 160 路由。",
+      "value": "160",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Each MoE layer consists of 2 shared experts and 160 routed experts, where the intermediate",
+      "as_written": "160"
+    },
+    {
+      "text": "学习率 2.4e-4。",
+      "value": "2.4",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "after training about 90% of tokens. The maximum learning rate is set to 2.4 × 10−4 , and the",
+      "as_written": "2.4 × 10−4"
+    },
+    {
+      "text": "第一次降学习率在 60%。",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the learning rate is multiplied by 0.316 after training about 60% of tokens, and again by 0.316",
+      "as_written": "60%"
+    },
+    {
+      "text": "第二次在 90%。",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "after training about 90% of tokens. The maximum learning rate is set to 2.4 × 10−4 , and the",
+      "as_written": "90%"
+    },
+    {
+      "text": "批量 2304 到 9216。",
+      "value": "9216",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "batch size is gradually increased from 2304 to 9216 in the training of the first 225B tokens, and",
+      "as_written": "9216"
+    },
+    {
+      "text": "D=8，M=3。",
+      "value": "3",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "on 8 devices ( 𝐷 = 8). As for the device-limited routing, each token will be sent to at most 3",
+      "as_written": "3"
+    },
+    {
+      "text": "均衡系数 0.003。",
+      "value": "0.003",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "devices ( 𝑀 = 3). As for balance losses, we set 𝛼1 to 0.003, 𝛼2 to 0.05, and 𝛼3 to 0.02. We employ",
+      "as_written": "0.003"
+    },
+    {
+      "text": "YaRN 缩放 40。",
+      "value": "40",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "𝑠 to 40, 𝛼 to 1, 𝛽 to 32, and the target maximum context length to 160K. Under these settings,",
+      "as_written": "40"
+    },
+    {
+      "text": "续训每批 576 条。",
+      "value": "576",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "size of 576 sequences. Although the training is conducted solely at the sequence length of 32K,",
+      "as_written": "576"
+    },
+    {
+      "text": "67B 每万亿 300.6K GPU 小时。",
+      "value": "300.6K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "training on the H800 cluster, for training on each trillion tokens, DeepSeek 67B requires 300.6K",
+      "as_written": "300.6K"
+    },
+    {
+      "text": "V2 每万亿 172.8K。",
+      "value": "172.8K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "GPU hours, while DeepSeek-V2 needs only 172.8K GPU hours, i.e., sparse DeepSeek-V2 can",
+      "as_written": "172.8K"
+    },
+    {
+      "text": "缓存量化 6 比特。",
+      "value": "6 bits",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "in its KV cache into 6 bits on average. Benefiting from MLA and these optimizations, actually",
+      "as_written": "6 bits"
+    },
+    {
+      "text": "吞吐量超过 50K。",
+      "value": "50K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "exceeding 50K tokens per second, which is 5.76 times the maximum generation throughput of",
+      "as_written": "50K"
+    },
+    {
+      "text": "输入吞吐超过 100K。",
+      "value": "100K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek 67B. In addition, the prompt input throughput of DeepSeek-V2 exceeds 100K tokens",
+      "as_written": "100K"
+    },
+    {
+      "text": "SFT 学习率 5e-6。",
+      "value": "5 × 10−6",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the learning rate is set to 5 × 10−6 . For the evaluation of DeepSeek-V2 Chat (SFT), we mainly",
+      "as_written": "5 × 10−6"
+    },
+    {
+      "text": "AlpacaEval 38.9。",
+      "value": "38.9",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "38.9 length-controlled win rate on AlpacaEval 2.0 (Dubois et al., 2024), 8.97 overall score on",
+      "as_written": "38.9"
+    },
+    {
+      "text": "MT-Bench 8.97。",
+      "value": "8.97",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "38.9 length-controlled win rate on AlpacaEval 2.0 (Dubois et al., 2024), 8.97 overall score on",
+      "as_written": "8.97"
+    },
+    {
+      "text": "AlignBench 7.91。",
+      "value": "7.91",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MT-Bench (Zheng et al., 2023), and 7.91 overall score on AlignBench (Liu et al., 2023). The",
+      "as_written": "7.91"
+    },
+    {
+      "text": "少于 10K 条会掉分。",
+      "value": "10K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "fewer than 10K instances. A possible explanation is that, a language model necessitates a certain",
+      "as_written": "10K"
+    },
+    {
+      "text": "V2-Lite 15.7B。",
+      "value": "15.7B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "open-source community. It has a total of 15.7B parameters, where 2.4B are activated for each",
+      "as_written": "15.7B"
+    },
+    {
+      "text": "V2-Lite 2.4B。",
+      "value": "2.4B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "open-source community. It has a total of 15.7B parameters, where 2.4B are activated for each",
+      "as_written": "2.4B"
+    },
+    {
+      "text": "V2-Lite 5.7T。",
+      "value": "5.7T",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "length to 4K, and train DeepSeek-V2-Lite on 5.7T tokens. We leverage pipeline parallelism to",
+      "as_written": "5.7T"
+    },
+    {
+      "text": "缓存 14% 和 4%。",
+      "value": "14%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "smaller amount of KV cache (14% for small MoE models and 4% for large MoE models) than",
+      "as_written": "14%"
+    },
+    {
+      "text": "大模型 4%。",
+      "value": "4%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "smaller amount of KV cache (14% for small MoE models and 4% for large MoE models) than",
+      "as_written": "4%"
+    },
+    {
+      "text": "消融 1.33T。",
+      "value": "1.33T",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "benchmarks in Table 8. All of these three models are trained on 1.33T tokens, and share the same",
+      "as_written": "1.33T"
+    },
+    {
+      "text": "大消融 420B。",
+      "value": "420B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "train them on 420B tokens. Also, two small MoE models and two large MoE models respectively",
+      "as_written": "420B"
+    },
+    {
+      "text": "420 道道德题。",
+      "value": "420",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "conduct independent annotations on 420 moral scenarios from the MMLU Humanity-Moral",
+      "as_written": "420"
+    },
+    {
+      "text": "一致率最低 42.1%。",
+      "value": "42.1%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Ground-Truth Label            100.0%                66.7%           59.8%        42.1%",
+      "as_written": "42.1%"
+    },
+    {
+      "text": "一致率最高 69.0%。",
+      "value": "69.0%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Annotator 1                    66.7%               100.0%           57.9%        69.0%",
+      "as_written": "69.0%"
+    },
+    {
+      "text": "V2-Lite MMLU 58.3。",
+      "value": "58.3",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MMLU                    48.2               45.0                  58.3",
+      "as_written": "58.3"
+    },
+    {
+      "text": "V2 MMLU 78.5。",
+      "value": "78.5",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MMLU (Acc.)              5-shot      71.3      77.2      77.6     78.9         78.5",
+      "as_written": "78.5"
+    },
+    {
+      "text": "中文语言 8.36。",
+      "value": "8.36",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek-V2 Chat (RL)             7.91     7.45   7.77   7.14    8.36   8.10   8.28   8.37   8.53   8.33   8.53",
+      "as_written": "8.36"
+    },
+    {
+      "text": "文心 4.0 中文理解 8.53。",
+      "value": "8.53",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "ERNIEBot-4.0-202404*（文心一言）        7.89     7.61   7.81   7.41    8.17   7.56   8.53   8.13   8.45   8.24   8.09",
+      "as_written": "8.53"
+    },
+    {
+      "text": "C-Eval 80.9 到 78.0。",
+      "value": "78.0",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Chinese        C-Eval        5-shot      65.2     82.2      67.9    60.0          80.9     78.0",
+      "as_written": "78.0"
+    },
+    {
+      "text": "AGIEval 63.2 到 61.4。",
+      "value": "61.4",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "AGIEval         0-shot      46.4     62.8      56.6    41.4          63.2     61.4",
+      "as_written": "61.4"
+    },
+    {
+      "text": "67B 95 层 8 组键值头（DeepSeek LLM 表 2）。",
+      "value": "95",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "67B        95      8192      64         8             4096       4608        3.2e-4     2.0T",
+      "as_written": "95"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
