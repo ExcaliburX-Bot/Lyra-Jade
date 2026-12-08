@@ -19,6 +19,7 @@ import { renderArticleBody, esc } from "../site/assets/components.js";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
+import { loadEvents, eventsPageHtml } from "./lib/events.mjs";
 
 const SITE_NAME = "玲珑玉 Lyra-Jade";
 const SITE_URL = (process.env.WG_SITE_URL || "https://example.com").replace(/\/$/, "");
@@ -52,6 +53,8 @@ const listingTpl = fs.readFileSync(path.join(SITE, "templates/listing.html"), "u
 const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 /* 市场快照：发布工作流先跑 scripts/markets.mjs 写到 WG_MARKETS 指的文件；没有就不显示市场卡片 */
 const MARKETS = (() => { try { return process.env.WG_MARKETS ? JSON.parse(fs.readFileSync(process.env.WG_MARKETS, "utf8")) : null; } catch { return null; } })();
+/* AI 大事日历：人工维护的 content/data/events.json */
+const EVENTS = loadEvents(path.join(ROOT, "content", "data", "events.json"));
 /* 侧栏的模型价格和热门开源项目：发布工作流先跑 scripts/side-data.mjs 写到 WG_SIDE 指的文件 */
 const SIDE = (() => { try { return process.env.WG_SIDE ? JSON.parse(fs.readFileSync(process.env.WG_SIDE, "utf8")) : null; } catch { return null; } })();
 const fill = (t, v) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => v[k] ?? "");
@@ -162,11 +165,14 @@ function buildLang(L) {
   const data = { articles: index, featured, today, topics };
 
   /* 首页 */
-  const rail = railHtml({ lang: L.lang, ideas: IDEAS, markets: MARKETS, papers: list.filter(a => a.category === "paper"), side: SIDE });
+  const rail = railHtml({ lang: L.lang, ideas: IDEAS, markets: MARKETS, papers: list.filter(a => a.category === "paper"), side: SIDE, events: EVENTS });
   /* 模型价格速查页：快照没取到时，页面脚本在读者浏览器里现取 */
   render(L, { page: "prices.html", depth: 0, title: en ? `Model prices · ${L.titleTail}` : `模型价格速查 · ${SITE_NAME}`,
     desc: en ? "List prices of major AI models on OpenRouter: input, output, context length, listing date." : "各家大模型在 OpenRouter 上的标价：输入、输出价格，上下文长度，上架时间，一张表比价。",
     main: pricesPageHtml({ models: SIDE?.models || [], updated: SIDE?.updated || "", lang: L.lang }), data: { ...data, section: "prices" } });
+  render(L, { page: "events.html", depth: 0, title: en ? `AI calendar · ${L.titleTail}` : `AI 大事日历 · ${SITE_NAME}`,
+    desc: en ? "Upcoming AI conferences, industry events, policy milestones and deadlines, with official links." : "接下来值得关注的 AI 会议、产业大会、政策节点和截止日，附主办方官网。",
+    main: eventsPageHtml(EVENTS, L.lang), data: { ...data, section: "events" } });
   render(L, { page: "index.html", depth: 0, title: en ? `AI Explained · ${L.titleTail}` : `AI 解读 · ${SITE_NAME}`, desc: L.siteDesc, main: listingTpl.replace("<!--RAIL-->", rail), data });
 
   /* 论文精读页：papers.html，上面是精读过的文章，下面是论文书单 */
@@ -331,7 +337,7 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
 const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
   ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
-  [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`],
+  [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`], [`${SITE_URL}/events.html`], [`${SITE_URL}/en/events.html`],
   ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

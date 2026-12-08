@@ -1,12 +1,15 @@
 /* 首页右侧栏：宽屏时贴在内容右边，窄屏时变成「今日精选」下面的一排卡片
    - 灵感引擎：最新几件（只有中文版）
    - 市场速览：美股、A 股、黄金、比特币（发布时的快照，见 lib/markets.mjs）
+   - AI 大事日历：本周和接下来（见 lib/events.mjs）
+   - 模型价格、热门开源项目（见 lib/side-data.mjs）
    - 论文精读：最新一篇 */
 import { esc } from "../../site/assets/components.js";
 import { SYMBOLS, TABS, sparkPath, fmtPrice } from "./markets.mjs";
 import { BAND, KIND } from "./ideas.mjs";
 import { latestPerVendor, vendorName, fmtUsd } from "./side-data.mjs";
 import { sha } from "./text.mjs";
+import { eventsCard } from "./events.mjs";
 
 const T = {
   zh: { live: "实时", snap: "快照", liveNote: "A 股、港股、汇率实时，标「延迟」的有几分钟到 15 分钟延迟。",
@@ -97,8 +100,8 @@ function trendingCard(trending, ideas, lang) {
   </section>`;
 }
 
-export function railHtml({ lang = "zh", ideas = [], markets = null, papers = [], side = null } = {}) {
-  const cards = [lang === "zh" ? ideasCard(ideas) : "", marketsCard(markets, lang), pricesCard(side?.models, lang), trendingCard(side?.trending, ideas, lang), paperCard(papers, lang)].filter(Boolean);   /* 市场卡片总会有 */
+export function railHtml({ lang = "zh", ideas = [], markets = null, papers = [], side = null, events = [], today } = {}) {
+  const cards = [lang === "zh" ? ideasCard(ideas) : "", marketsCard(markets, lang), eventsCard(events, lang, today), pricesCard(side?.models, lang), trendingCard(side?.trending, ideas, lang), paperCard(papers, lang)].filter(Boolean);   /* 市场卡片总会有 */
   if (!cards.length) return "";
   return `<aside class="rail" aria-label="${lang === "zh" ? "侧栏" : "Sidebar"}">${cards.join("")}</aside><script defer src="{{BASE}}assets/markets.js"></script>`;
 }
