@@ -1,8 +1,9 @@
-/* AI 大事日历：数据在 content/data/events.json，由人维护（只收主办方官网公布了日期的事件）
+/* AI 大事日历：数据自动来，见 lib/event-sources.mjs（ai-deadlines、官网核对、手工补充三路合并）
    - 侧栏卡片：本周（北京时间周一到周日）进行中或要开始的，再补上接下来最近的，共 5 条
    - events.html：从今天往后的全部事件，按月分组；刚结束 7 天内的放在最后 */
 import fs from "node:fs";
 import { esc } from "../../site/assets/components.js";
+import { mergeEvents } from "./event-sources.mjs";
 
 export const KINDS = {
   conf: { zh: "学术会议", en: "Conference" },
@@ -30,6 +31,12 @@ export function loadEvents(file) {
     const list = JSON.parse(fs.readFileSync(file, "utf8")).events || [];
     return list.filter(e => !checkEvent(e).length).sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
   } catch { return []; }
+}
+
+/* 发布时用：手工条目 + 官网核对（data 分支）+ ai-deadlines（发布时现取），按 id 合并 */
+export function loadAllEvents({ manual, watch, conf }) {
+  const [m, w, c] = [manual, watch, conf].map(f => f && fs.existsSync(f) ? loadEvents(f) : []);
+  return mergeEvents({ manual: m, watch: w, conf: c });
 }
 
 /* 北京时间的「今天」和本周一、周日 */

@@ -7,7 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
-import { CONTENT, CONTENT_EN, DIST, SITE, ROOT } from "./lib/paths.mjs";
+import { CONTENT, CONTENT_EN, DIST, SITE, ROOT, DATA } from "./lib/paths.mjs";
 import { readJson } from "./lib/store.mjs";
 import { sha } from "./lib/text.mjs";
 import { coverHtml, ogCardHtml } from "./lib/cover.mjs";
@@ -19,7 +19,7 @@ import { renderArticleBody, esc } from "../site/assets/components.js";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
-import { loadEvents, eventsPageHtml } from "./lib/events.mjs";
+import { loadAllEvents, eventsPageHtml } from "./lib/events.mjs";
 
 const SITE_NAME = "玲珑玉 Lyra-Jade";
 const SITE_URL = (process.env.WG_SITE_URL || "https://example.com").replace(/\/$/, "");
@@ -53,8 +53,9 @@ const listingTpl = fs.readFileSync(path.join(SITE, "templates/listing.html"), "u
 const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 /* 市场快照：发布工作流先跑 scripts/markets.mjs 写到 WG_MARKETS 指的文件；没有就不显示市场卡片 */
 const MARKETS = (() => { try { return process.env.WG_MARKETS ? JSON.parse(fs.readFileSync(process.env.WG_MARKETS, "utf8")) : null; } catch { return null; } })();
-/* AI 大事日历：人工维护的 content/data/events.json */
-const EVENTS = loadEvents(path.join(ROOT, "content", "data", "events.json"));
+/* AI 大事日历：手工补充 + 官网核对（data 分支 events/watch.json，每周更新）+ ai-deadlines（发布工作流先跑 scripts/events-data.mjs 写到 WG_EVENTS_AUTO） */
+const EVENTS = loadAllEvents({ manual: path.join(ROOT, "content", "data", "events.json"),
+  watch: process.env.WG_EVENTS_WATCH || path.join(DATA, "events", "watch.json"), conf: process.env.WG_EVENTS_AUTO });
 /* 侧栏的模型价格和热门开源项目：发布工作流先跑 scripts/side-data.mjs 写到 WG_SIDE 指的文件 */
 const SIDE = (() => { try { return process.env.WG_SIDE ? JSON.parse(fs.readFileSync(process.env.WG_SIDE, "utf8")) : null; } catch { return null; } })();
 const fill = (t, v) => t.replace(/\{\{(\w+)\}\}/g, (m, k) => v[k] ?? "");
