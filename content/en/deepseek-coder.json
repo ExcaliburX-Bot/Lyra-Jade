@@ -1,0 +1,859 @@
+{
+  "slug": "deepseek-coder",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-01-26",
+  "title": "DeepSeek-Coder: sorting every repository by dependency before training an open code model",
+  "summary": "DeepSeek-Coder sorts files within each repository by dependency, trains on the whole repo, adds fill-in-the-middle and a 16K context, and trains code models from 1.3B to 33B on 2 trillion tokens. We worked out the parameter counts, hyperparameters, and LeetCode problem counts, and found four miscomputed averages in the fill-in-the-middle table and smaller gains from repository-level pretraining than advertised.",
+  "ai_summary": "The DeepSeek-Coder paper (DeepSeek-AI and Peking University, 2024) introduced open code models in three sizes: 1.3B, 6.7B, and 33B. The training data is 87% source code covering 87 languages, sorted topologically by dependency within repositories and concatenated, with repository-level deduplication; half of training uses a fill-in-the-middle task, and context is extended to 16K. The 33B base model beats CodeLlama 34B on several code benchmarks, and the instruct version beats GPT-3.5 Turbo on multilingual HumanEval and new LeetCode problems. The report also introduces v1.5, which continues training from DeepSeek LLM 7B with visible gains in math and language ability.",
+  "brief": [
+    "Question: How can open code models better handle cross-file code and insertions in real projects?",
+    "Method: concatenate an entire repository into one sample in dependency order; train on PSM fill-in-the-middle for half the data; scale RoPE to 16K; instruction-tune in Alpaca format.",
+    "Results: the 33B base averages 50.3 on multilingual HumanEval and 66.0 on MBPP, both above CodeLlama 34B; the 33B instruct scores 27.8 on new LeetCode problems, above GPT-3.5 Turbo's 23.3.",
+    "Details: 4 of the 7 rows in the fill-in-the-middle table have miscalculated averages; removing repository-level pretraining leaves Python nearly unchanged; chain-of-thought adds only 2 correct answers."
+  ],
+  "paper": {
+    "title": "DeepSeek-Coder: When the Large Language Model Meets Programming -- The Rise of Code Intelligence",
+    "authors": "Daya Guo, Qihao Zhu, Dejian Yang, and others (DeepSeek-AI and Peking University; 13 authors in total)",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2401.14196",
+    "url": "https://arxiv.org/abs/2401.14196"
+  },
+  "cover": {
+    "headline": "1.3B · 6.7B · 33B",
+    "highlight": "Train on dependency-ordered repositories",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Repository files"
+        },
+        {
+          "label": "Dependency-ordered",
+          "tone": "hi"
+        },
+        {
+          "label": "Fill-in-the-middle training"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What this paper actually does",
+      "blocks": [
+        {
+          "p": "The DeepSeek-Coder paper is DeepSeek's code-model report, released after their DeepSeek LLM paper. It appeared on arXiv in late January 2024, with 13 authors from DeepSeek and Peking University. It released code models in three sizes — 1.3B, 6.7B, and 33B — each with a Base and an Instruct version, all trained from scratch on 2 trillion tokens under a license that allows commercial use."
+        },
+        {
+          "p": "Almost 90% of the training data is source code covering 87 programming languages; another 10% is code-related English (GitHub Markdown documents and StackExchange Q&A), plus a small amount of Chinese articles. The paper's three main improvements all center on writing code for real projects: organizing training data by repository, using fill-in-the-middle to train completion, and extending context to 16K.",
+          "plain": {
+            "title": "Almost 90% code, 87 languages",
+            "text": "Most of the training material is GitHub source code, with Java, Python, and C++ the most common; another 10% is English technical documentation and Q&A that helps the model understand what a piece of code does.",
+            "pic": "dcd-mix"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "DeepSeek-Coder sorts files in the same repository by dependency and treats the entire repository as one training sample. It uses fill-in-the-middle on half the data and trains code models from 1.3B to 33B from scratch on 2 trillion tokens. The 33B base beats CodeLlama 34B on multilingual HumanEval, MBPP, DS-1000, and program-aided math; the 6.7B already beats CodeLlama 34B on HumanEval and MBPP. The 33B instruct beats GPT-3.5 Turbo on the multilingual HumanEval average and new LeetCode problems, but remains clearly behind GPT-4. The report closes with v1.5, which continues training from the general DeepSeek LLM 7B; code ability is largely unchanged, while math and language ability improve significantly."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know before you read",
+            "list": [
+              "**HumanEval / MBPP**: two common code-writing benchmarks. They provide a function description; the model writes code that is then checked against test cases, and pass@1 is the share that pass on the first try.",
+              "**Code completion and infilling**: completion in IDEs often means inserting content in the middle of a block of code, so the model needs to see both the preceding and following text.",
+              "**Rotary position encoding (RoPE)**: represents position with a rotation angle; tuning its frequency lets the model handle longer inputs. See the RoPE close read."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Data: code organized at the repository level",
+      "blocks": [
+        {
+          "p": "Data processing has five stages: crawling, rule-based filtering, dependency parsing, repository-level deduplication, and quality screening. They crawled public GitHub repositories created before February 2023 and kept only 87 languages. The rule-based filtering follows StarCoder (for example, files with average line length over 100 characters or less than 25% alphabetic characters are removed), and this step alone cuts the data to about one third of its original size."
+        },
+        {
+          "p": "**Dependency parsing** is the paper's first new technique. Earlier code models mostly train on individual files and ignore calls between files. DeepSeek-Coder uses regular expressions to find cross-file references (`import` in Python, `using` in C#, `include` in C), then performs a topological sort so files that are depended on come first. The whole repository is concatenated in this order into a single training sample, with a one-line comment at the top of each file giving its path. To handle circular dependencies, the sort picks the file with the smallest in-degree at each step, rather than the standard in-degree of zero.",
+          "plain": {
+            "title": "Utility functions first, then the files that call them",
+            "text": "It is like reading a dictionary before the article: `utils.py` is imported by `model.py`, and `model.py` by `train.py`, so the three are concatenated in that order. When the model reaches a later file, the definitions it needs have already appeared.",
+            "pic": "dcd-repo"
+          }
+        },
+        {
+          "p": "**Repository-level deduplication**: near-deduplication also operates at the level of a whole repository rather than individual files, so it doesn't delete some files from a repo and break project structure. **Quality screening** then uses a compiler and a quality model to remove code with syntax errors, poor readability, or low modularity. The final dataset is about 798 GB with 603 million files."
+        },
+        {
+          "p": "**Decontamination**: to keep test questions out of the training data, any code containing a 10-gram identical to questions or answers in HumanEval, MBPP, GSM8K, or MATH is removed. Shorter test strings (between 3 and 10 grams) are filtered by exact match."
+        }
+      ]
+    },
+    {
+      "h": "Training: fill-in-the-middle, 16K context, and instruction tuning",
+      "blocks": [
+        {
+          "p": "**Fill-in-the-middle (FIM)**: ordinary next-token prediction only writes from left to right. FIM randomly splits a file into prefix, middle, and suffix, then uses special tokens to reorder them as 'prefix, suffix, middle' (PSM mode), so the model reads both sides before generating the middle. Models trained this way can insert code at the cursor.",
+          "plain": {
+            "title": "Move the middle to the end, then guess it",
+            "text": "Cut a piece of code into three parts: beginning, middle, and end. During training, hide the middle and put it at the end so the model first reads the beginning and end, then guesses what the middle should be.",
+            "pic": "dcd-fim"
+          }
+        },
+        {
+          "p": "**FIM ratio**: the authors compared a 1.3B model on Python data with no FIM, FIM on half the data, FIM on all data, and T5-style masked span prediction (MSP). All-in-FIM gives the strongest infilling but weakest ordinary completion; half FIM balances both and beats MSP. The final setup is a 0.5 FIM ratio with PSM mode, split at the document level before packing. The paper only gives curves, not exact numbers.",
+          "plain": {
+            "title": "Too much infilling makes completion worse",
+            "text": "Train only on infilling and the model becomes best at filling gaps but worse at writing from start to finish; a half-half mix is the most balanced. (Illustrative chart; bar lengths only show the trend, since the paper gives only curves.)",
+            "pic": "dcd-fimrate"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Model architecture",
+            "subtitle": "From Table 2 of the paper",
+            "columns": [
+              "",
+              "1.3B",
+              "6.7B",
+              "33B"
+            ],
+            "rows": [
+              [
+                "Hidden dimension",
+                "2,048",
+                "4,096",
+                "7,168"
+              ],
+              [
+                "Feed-forward intermediate dimension",
+                "5,504",
+                "11,008",
+                "19,200"
+              ],
+              [
+                "Layers",
+                "24",
+                "32",
+                "62"
+              ],
+              [
+                "Attention heads",
+                "16",
+                "32",
+                "56"
+              ],
+              [
+                "Attention type",
+                "Multi-head",
+                "Multi-head",
+                "Grouped-query (8)"
+              ],
+              [
+                "Batch size (sequences)",
+                "1,024",
+                "2,304",
+                "3,840"
+              ],
+              [
+                "Peak learning rate",
+                "5.3e-4",
+                "4.2e-4",
+                "3.5e-4"
+              ]
+            ],
+            "note": "Architecture follows the DeepSeek LLM framework (SwiGLU, RoPE); the tokenizer is a newly trained BPE with a vocabulary of 32,000. For grouped-query attention, see the GQA close read."
+          }
+        },
+        {
+          "p": "**Optimization**: the settings follow DeepSeek LLM: AdamW, with batch size and learning rate determined by DeepSeek LLM's scaling laws. The learning rate is reduced in three stages; each stage is √(1/10) of the previous one, ending at 10% of the initial value. Training uses the in-house HAI-LLM framework on A100 and H800 clusters."
+        },
+        {
+          "p": "**Long context**: after pretraining, the authors change RoPE's linear scaling factor from 1 to 4 and the base frequency from 10,000 to 100,000, then continue training for 1,000 steps with 16K length and batch size 512. In theory this supports 64K input, but they find that up to 16K is most reliable in practice.",
+          "plain": {
+            "title": "Compress the position scale by 4×",
+            "text": "The model originally knows only a limited range of position IDs. Divide all IDs by four, and the range that used to hold one chunk of code can now hold four; in practice, however, up to 16,000 tokens is most reliable.",
+            "pic": "dcd-ctx"
+          }
+        },
+        {
+          "p": "**Instruction tuning**: the base model is fine-tuned on high-quality instruction data in Alpaca format, with each turn ending in a special `<|EOT|>` token. The schedule is cosine with learning rate 1e-5 and 100 warmup steps, a batch of 4 million tokens, and 2 billion tokens total. The paper does not say where the instruction data comes from."
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Multilingual HumanEval and MBPP (selected results)",
+            "subtitle": "From Table 3 of the paper; the authors re-evaluated all baselines with the same scripts.",
+            "columns": [
+              "Model",
+              "Python",
+              "8-language average",
+              "MBPP"
+            ],
+            "rows": [
+              [
+                "CodeLlama 34B",
+                "48.2",
+                "41.0",
+                "55.2"
+              ],
+              [
+                "DS-Coder-Base 1.3B",
+                "34.8",
+                "28.3",
+                "46.2"
+              ],
+              [
+                "DS-Coder-Base 6.7B",
+                "49.4",
+                "44.7",
+                "60.6"
+              ],
+              [
+                "DS-Coder-Base 33B",
+                "56.1",
+                "50.3",
+                "66.0"
+              ],
+              [
+                "GPT-3.5 Turbo",
+                "76.2",
+                "64.9",
+                "70.8"
+              ],
+              [
+                "GPT-4",
+                "84.1",
+                "76.5",
+                "80.0"
+              ],
+              [
+                "DS-Coder-Instruct 6.7B",
+                "78.6",
+                "66.1",
+                "65.4"
+              ],
+              [
+                "DS-Coder-Instruct 33B",
+                "79.3",
+                "69.2",
+                "70.0"
+              ]
+            ],
+            "note": "The 8 languages are Python, C++, Java, PHP, TypeScript, C#, Bash, and JavaScript. DS stands for DeepSeek."
+          }
+        },
+        {
+          "p": "**Code generation**: the 33B base scores 50.3 on multilingual HumanEval and 66.0 on MBPP, roughly 9 and 11 points ahead of CodeLlama 34B; the 6.7B base already beats CodeLlama 34B. The 33B instruct scores 69.2 on the multilingual average, above GPT-3.5 Turbo's 64.9, but its MBPP score of 70.0 is slightly below GPT-3.5's 70.8.",
+          "plain": {
+            "title": "The 6.7B is competitive with 34B",
+            "text": "At the same size, DeepSeek-Coder's curve sits a notch higher across the board: its 6.7B version already beats CodeLlama's 34B version on the eight-language average.",
+            "pic": "dcd-scale"
+          }
+        },
+        {
+          "p": "**DS-1000**: this benchmark contains 1,000 real data-science tasks across 7 libraries including Matplotlib, NumPy, Pandas, and PyTorch. The 33B base averages 40.2 versus 34.3 for CodeLlama 34B; Pandas is the hardest, where 33B scores only 25.8."
+        },
+        {
+          "p": "**New LeetCode problems**: to avoid problems already in training data, the authors collected 180 LeetCode weekly contest problems from July 2023 to January 2024 (45 easy, 91 medium, 44 hard), each with 100 test cases. The 33B instruct scores 27.8, the only open model above GPT-3.5 Turbo's 23.3; GPT-4 Turbo scores 40.6. The authors also admit they cannot fully rule out contamination: GPT-4 Turbo and DeepSeek-Coder both score higher on the July and August problems.",
+          "plain": {
+            "title": "Beats GPT-3.5 on easy problems, still far behind on hard ones",
+            "text": "By difficulty, 33B is much better than GPT-3.5 on easy problems and slightly better on medium ones, but it solves only 4 of 44 hard problems, less than 60% of GPT-3.5's score.",
+            "pic": "dcd-leet"
+          }
+        },
+        {
+          "p": "The authors recommend chain-of-thought prompting for hard problems: add “write a step-by-step outline first, then the code” after the problem statement. With it, 33B's total score rises from 27.8 to 28.9."
+        },
+        {
+          "p": "**Fill-in-the-middle completion**: on single-line infilling benchmarks (Python, Java, and JavaScript, judging whether the entire line matches exactly), DeepSeek-Coder is clearly best on Java. The authors recommend deploying the 6.7B version in code completion tools to balance quality and speed."
+        },
+        {
+          "p": "**Cross-file completion**: on CrossCodeEval (with repositories created from March to June 2023, after the training data cutoff), the 6.7B base has higher exact-match rates in all four languages than the similarly sized CodeLlama 7B, StarCoder 7B, and CodeGeeX2. After training with only file-level data, without repository-level pretraining, scores decline for Java, TypeScript, and C#, which the authors take as evidence that repository-level data organization helps.",
+          "plain": {
+            "title": "Repository-level training improves cross-file completion slightly",
+            "text": "For the same 6.7B model, whole-repository training versus file-level training shifts cross-file completion match rates by about one percentage point; Python shows almost no difference.",
+            "pic": "dcd-cross"
+          }
+        },
+        {
+          "p": "**Program-aided math**: the model alternates between solution steps and the corresponding code (PAL). On 7 math benchmarks including GSM8K and MATH, the 33B base averages 65.8, versus 62.0 for CodeLlama 34B."
+        }
+      ]
+    },
+    {
+      "h": "v1.5: continued training from a general model",
+      "blocks": [
+        {
+          "p": "The final section introduces DeepSeek-Coder-v1.5 7B: instead of training from scratch, it starts from the general DeepSeek LLM 7B base and trains for another 2 trillion tokens. 70% of the data is source code; the rest is Markdown and StackExchange, code-related natural language, math-related natural language, and Chinese and English natural language. This stage uses only next-token prediction with a 4K context. Compared with the 6.7B, v1.5 is roughly flat on HumanEval and MBPP (slightly lower), while GSM8K rises from 43.2 to 62.4, MMLU from 36.6 to 49.1, and ARC Challenge from 32.5 to 47.2.",
+          "plain": {
+            "title": "Language first, then code",
+            "text": "Continue code training from a general model, and code ability ends up about the same as training from scratch — but math and general understanding are much stronger. The authors conclude that a good code model should be built on a good general model.",
+            "pic": "dcd-v15"
+          }
+        },
+        {
+          "p": "The authors conclude that the best code models should be built on strong general models, because understanding people's varied natural-language instructions matters just as much."
+        }
+      ]
+    },
+    {
+      "h": "Calculations and cross-checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter counts reconstructed from the architecture",
+            "subtitle": "Estimated from Table 2, using a vocabulary of 32,000 and counting input and output embedding matrices separately; calculated by this site.",
+            "columns": [
+              "Model",
+              "Estimated",
+              "Paper"
+            ],
+            "rows": [
+              [
+                "1.3B",
+                "About 1.35B",
+                "1.3B"
+              ],
+              [
+                "6.7B",
+                "About 6.74B",
+                "6.7B"
+              ],
+              [
+                "33B (8 key-value heads)",
+                "About 33.3B",
+                "33B"
+              ],
+              [
+                "v1.5 (uses DeepSeek LLM 7B architecture, vocab 102,400)",
+                "About 6.88B",
+                "6.9B"
+              ]
+            ],
+            "note": "The 6.7B architecture (4,096 dimensions, 32 layers, feed-forward 11,008) matches Llama 7B, not DeepSeek LLM 7B's 30 layers. The v1.5 estimate of 6.9B lines up with DeepSeek LLM 7B, confirming it keeps the general model's tokenizer."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Hyperparameters estimated from DeepSeek LLM scaling laws",
+            "subtitle": "M from the DeepSeek LLM formula (sequence 4,096), D = 2T; calculated by this site.",
+            "columns": [
+              "",
+              "1.3B",
+              "6.7B",
+              "33B"
+            ],
+            "rows": [
+              [
+                "Formula learning rate",
+                "About 5.1e-4",
+                "About 4.2e-4",
+                "About 3.4e-4"
+              ],
+              [
+                "Table 2 learning rate",
+                "5.3e-4",
+                "4.2e-4",
+                "3.5e-4"
+              ],
+              [
+                "Formula batch (million tokens)",
+                "About 5.7",
+                "About 9.4",
+                "About 16.5"
+              ],
+              [
+                "Table 2 batch × 4,096 (million tokens)",
+                "About 4.2",
+                "About 9.4",
+                "About 15.7"
+              ]
+            ],
+            "note": "The learning rates all match; batch sizes match for 6.7B and 33B, while 1.3B is about one quarter smaller than the formula. The paper doesn't give the pretraining sequence length, so we assume 4,096."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "LeetCode scores converted back to problem counts",
+            "subtitle": "45 easy, 91 medium, 44 hard; calculated by this site",
+            "columns": [
+              "Model",
+              "Correct (easy / medium / hard)",
+              "Total",
+              "Overall score"
+            ],
+            "rows": [
+              [
+                "DS-Coder-Instruct 33B",
+                "26 / 20 / 4",
+                "50",
+                "27.8"
+              ],
+              [
+                "+ chain-of-thought",
+                "24 / 23 / 5",
+                "52",
+                "28.9"
+              ],
+              [
+                "DS-Coder-Instruct 6.7B",
+                "20 / 11 / 4",
+                "35",
+                "19.4"
+              ],
+              [
+                "+ chain-of-thought",
+                "20 / 16 / 2",
+                "38",
+                "21.1"
+              ],
+              [
+                "GPT-3.5 Turbo",
+                "21 / 14 / 7",
+                "42",
+                "23.3"
+              ],
+              [
+                "GPT-4 Turbo",
+                "33 / 29 / 11",
+                "73",
+                "40.6"
+              ]
+            ],
+            "note": "The percentages for each difficulty can be converted back to whole problem counts, consistent with the total score. Chain-of-thought adds only 2 correct answers for 33B and 3 for 6.7B, and on easy or hard problems the model actually gets fewer right."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers that check out",
+            "subtitle": "Calculated by this site.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "DS-1000 average weighted by the number of problems per library (155 / 220 / 291 / 68 / 106 / 115 / 45)",
+                "33B about 40.2, CodeLlama 34B about 34.3, consistent with Table 4"
+              ],
+              [
+                "Java + Python + C++ + TypeScript + PHP + C# + JavaScript share",
+                "About 74.2%"
+              ],
+              [
+                "Long-context continued training: 1,000 steps × 512 × 16K",
+                "About 8.4 billion tokens"
+              ],
+              [
+                "Instruction tuning: 2 billion tokens ÷ 4 million per batch",
+                "500 steps"
+              ],
+              [
+                "v1.5 data mix 70 + 10 + 7 + 7 + 6",
+                "100"
+              ],
+              [
+                "Long-context theoretical limit 16K × 4",
+                "64K"
+              ]
+            ],
+            "note": "Another rough estimate: 798 GB of code at 3–4 bytes per token gives roughly 200–270 billion tokens; with code making up 87% of the 2 trillion tokens, the code portion is read through about six to nine times. The paper does not say how many epochs it ran."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**DeepSeekMath**: In February 2024, DeepSeek continued training on math data from DeepSeek-Coder-v1.5 7B and released DeepSeekMath, along with the GRPO reinforcement learning algorithm. This reinforces the paper's idea that code models should be built on general models, and shows that code training helps mathematical reasoning.",
+            "**DeepSeek-Coder-V2**: released in June 2024, this version switched to continued training from the DeepSeek-V2 mixture-of-experts model. Supported programming languages grew to more than 300 and context to 128K; the authors say it approached the closed-source frontier models of the time on code benchmarks.",
+            "**Repository-level data becomes standard practice**: organizing training data by repository and dependency, combined with fill-in-the-middle training, was later adopted by code models such as Qwen2.5-Coder.",
+            "**Code folded back into the general models**: starting with DeepSeek-V2.5, DeepSeek merged its chat model and code model into one; later V3 and R1 releases no longer included a separate code series. See the DeepSeek-V3 technical report close read and the DeepSeek-R1 close read."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The fill-in-the-middle table's averages are miscomputed**: In the “Mean” column of Table 6, 4 of the 7 rows are not the average of the three languages. SantaCoder's three values average to 60.0, but the table says 69.0; CodeLlama 7B averages 74.0, but the table says 69.7 (identical to StarCoder); DeepSeek-Coder 7B and 33B average about 78.1 and 78.2, respectively, but the table says 80.7 and 81.2. We also tried language-weighted averages and could not find any set of weights that matches all rows simultaneously.",
+            "**“The smallest model beats larger ones” doesn't hold**: the text says 1.3B outperforms StarCoder and CodeLlama on the fill-in-the-middle benchmark, but its Python score is only 57.4, below StarCoder's 62.0 and CodeLlama 7B's 67.6. Even using the table's average, its 70.4 is below CodeLlama 13B's 75.5. Only Java is clearly ahead.",
+            "**“Bigger is better” is also not quite true**: in the same table, the 33B model scores lower than 7B on Python (65.4 vs. 66.6) and Java (86.6 vs. 88.1).",
+            "**Repository-level pretraining matters less than advertised**: the introduction says it “significantly boosts” cross-file completion, but in Table 7, removing repository-level pretraining lowers Python exact match only from 16.14 to 16.02, while edit similarity actually rises from 66.51 to 66.65. For the other three languages the gaps are 0.8 to 1.8 percentage points, with no error range from multiple runs. The text's claim of “consistently leading across multiple languages” also doesn't hold on edit similarity: in the Java column, 6.7B scores below StarCoder and CodeLlama.",
+            "**The “strong recommendation” for chain-of-thought rests on thin evidence**: The LeetCode set has 180 problems, and chain-of-thought adds only 2 correct answers for 33B, 3 for 6.7B, and none for 1.3B; on top of that, 33B's easy problems and 6.7B's hard problems get worse with chain-of-thought. GPT-3.5's total score is unchanged with chain-of-thought.",
+            "**6.7B “beating CodeLlama 34B” holds only on two benchmarks**: the text says the 6.7B base beats CodeLlama 34B, which is true on multilingual HumanEval (44.7 vs. 41.0) and MBPP (60.6 vs. 55.2); but on DS-1000 (30.5 vs. 34.3) and program-aided math (54.7 vs. 62.0), 6.7B still clearly trails.",
+            "**“Beats GPT-3.5 on most benchmarks” needs unpacking**: the 33B instruct version has a higher multilingual HumanEval average, but it is slightly lower on MBPP (70.0 vs. 70.8) and TypeScript (67.9 vs. 69.1); on LeetCode hard problems, 9.1 is also clearly below GPT-3.5's 15.9.",
+            "**v1.5's training volume is inconsistent**: Section 5 says v1.5 continued training from DeepSeek LLM 7B for 2 trillion tokens, but the conclusion writes “2 billion tokens” — a thousand-fold difference. Section 5 should be taken as authoritative.",
+            "**Several inconsistent size labels**: the caption of Figure 4 in the body says “DeepSeek-Coder-Instruct 34B”, while the figure caption and elsewhere say 33B; Table 6 writes 1.3B and 6.7B as “1B” and “7B”.",
+            "**The 1.3B model's math scores are anomalous**: in Table 8, the 1.3B base scores higher on MATH (16.8) than on its own GSM8K (14.6), and higher than CodeLlama 13B's 14.4, even though MATH is usually much harder than GSM8K. The paper does not explain this.",
+            "**Key data is not disclosed**: the paper does not specify the source and composition of instruction-tuning data, the details of the quality model, or how many epochs the code data was trained for."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "What checks out",
+            "list": [
+              "Parameter counts estimated from Table 2 match the 1.3B, 6.7B, and 33B labels; v1.5's 6.9B is consistent with the DeepSeek LLM 7B architecture.",
+              "Learning rates derived from DeepSeek LLM's scaling laws match all three models, and batch sizes match for 6.7B and 33B.",
+              "The LeetCode percentages by difficulty can be converted back to whole problem counts, consistent with the total scores.",
+              "The DS-1000 average, weighted by the number of problems in each library, matches Table 4.",
+              "The “9% and 11%” lead over CodeLlama 34B corresponds to 50.3 − 41.0 and 66.0 − 55.2, and those are percentage points, not percent."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Quiz: Did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "How does DeepSeek-Coder organize its “repository-level” data?",
+            "options": [
+              "Each file is a separate sample.",
+              "After topological sorting by dependencies, the entire repository is concatenated into one sample.",
+              "Only the repository's main files are kept.",
+              "Files are sorted alphabetically by name."
+            ],
+            "answer": 1,
+            "why": "Files that are depended on come first, and each file begins with a path comment."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In a PSM-mode FIM training sample, which segment is placed at the end for the model to generate?",
+            "options": [
+              "Prefix",
+              "Suffix",
+              "Middle",
+              "A random segment"
+            ],
+            "answer": 2,
+            "why": "The order is prefix, suffix, middle."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why did the authors choose a 0.5 FIM ratio instead of 1.0?",
+            "options": [
+              "1.0 trains too slowly.",
+              "1.0 gives the best infilling but the worst ordinary completion; 0.5 balances both.",
+              "0.5 gives stronger infilling.",
+              "To accommodate the 16K context."
+            ],
+            "answer": 1,
+            "why": "It's a trade-off between infilling and completion."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Compared with the original 6.7B, what is the main change in DeepSeek-Coder-v1.5?",
+            "options": [
+              "Code ability improves substantially.",
+              "Code ability stays roughly the same, while math and natural-language ability improve significantly.",
+              "Longer context.",
+              "Parameter count doubles."
+            ],
+            "answer": 1,
+            "why": "It continues training from the general model DeepSeek LLM 7B."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does the topological sort choose the file with smallest in-degree rather than in-degree zero?",
+            "After scaling RoPE by 4×, why does it theoretically support 64K but only remain reliable up to 16K in practice?",
+            "On a 180-problem test, roughly how many problems does a 1-point difference represent? How does that affect how we should read the chain-of-thought results?",
+            "Why do the authors say the best code models should be built on general models?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeek-Coder (arXiv:2401.14196v2)",
+      "publisher": "arXiv",
+      "date": "2024-01-26",
+      "url": "https://arxiv.org/abs/2401.14196"
+    },
+    "note": "This article is based on the second arXiv version. Parameter counts, hyperparameter derivations, LeetCode problem counts, the DS-1000 weighted average, summed totals, and rough training-epoch estimates were calculated by this site. Later developments such as DeepSeekMath, DeepSeek-Coder-V2, DeepSeek-V2.5, and Qwen2.5-Coder come from public sources and are not part of the paper."
+  },
+  "claims": [
+    {
+      "text": "2 trillion tokens.",
+      "value": "2",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "a range of open-source code models with sizes from 1.3B to 33B, trained from scratch on 2",
+      "as_written": "2 trillion"
+    },
+    {
+      "text": "87 languages.",
+      "value": "87",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "scratch on 2 trillion tokens sourced from 87 programming languages, ensuring a comprehensive",
+      "as_written": "87"
+    },
+    {
+      "text": "87% source code.",
+      "value": "87%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "The training dataset of DeepSeek-Coder is composed of 87% source code, 10% English code-",
+      "as_written": "87%"
+    },
+    {
+      "text": "10% English.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "The training dataset of DeepSeek-Coder is composed of 87% source code, 10% English code-",
+      "as_written": "10%"
+    },
+    {
+      "text": "3% Chinese.",
+      "value": "3%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "related natural language corpus, and 3% code-unrelated Chinese natural language corpus. The",
+      "as_written": "3%"
+    },
+    {
+      "text": "32.8% remains after filtering.",
+      "value": "32.8%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "data to only 32.8% of its original size. To make the paper self-contained, we briefly describe the",
+      "as_written": "32.8%"
+    },
+    {
+      "text": "Fewer than 25% alphabetic characters.",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "line length surpassing 1000 characters. Additionally, we remove files with fewer than 25%",
+      "as_written": "25%"
+    },
+    {
+      "text": "798 GB.",
+      "value": "798 GB",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "size, number of files, and percentage for each language. The total data volume is 798 GB with",
+      "as_written": "798 GB"
+    },
+    {
+      "text": "603 million files.",
+      "value": "603 million",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "603 million files. To ensure that our code training data is not contaminated by information",
+      "as_written": "603 million"
+    },
+    {
+      "text": "32,000-token vocabulary.",
+      "value": "32,000",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "size of 32,000.",
+      "as_written": "32,000"
+    },
+    {
+      "text": "Final learning rate 10%.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "three-stage policy, which includes 2000 warm-up steps, and set the final learning",
+      "as_written": "10%"
+    },
+    {
+      "text": "RoPE base frequency 100,000.",
+      "value": "100000",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "1 to 4 and altering the base frequency from 10000 to 100000. The model underwent an additional",
+      "as_written": "100000"
+    },
+    {
+      "text": "Theoretical 64K.",
+      "value": "64K",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "model to process up to 64K tokens in context. However, empirical observations suggest that",
+      "as_written": "64K"
+    },
+    {
+      "text": "2 billion tokens for instruction tuning.",
+      "value": "2B",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "rate 1e-5. We also use a batch size of 4M tokens and 2B tokens in total.",
+      "as_written": "2B tokens"
+    },
+    {
+      "text": "33B multilingual average 50.3%.",
+      "value": "50.3%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "of-the-art performance with an average accuracy of 50.3% on HumanEval and 66.0% on MBPP.",
+      "as_written": "50.3%"
+    },
+    {
+      "text": "MBPP 66.0%.",
+      "value": "66.0%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "of-the-art performance with an average accuracy of 50.3% on HumanEval and 66.0% on MBPP.",
+      "as_written": "66.0%"
+    },
+    {
+      "text": "9% and 11% higher.",
+      "value": "9%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "demonstrated a notable improvement of 9% and 11% in accuracy, respectively. It’s worth",
+      "as_written": "9%"
+    },
+    {
+      "text": "11% higher.",
+      "value": "11%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "demonstrated a notable improvement of 9% and 11% in accuracy, respectively. It’s worth",
+      "as_written": "11%"
+    },
+    {
+      "text": "Instruct average 69.2%.",
+      "value": "69.2%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "69.2%",
+      "as_written": "69.2%"
+    },
+    {
+      "text": "GPT-3.5 average 64.9%.",
+      "value": "64.9%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "64.9%",
+      "as_written": "64.9%"
+    },
+    {
+      "text": "DS-1000 average 40.2%.",
+      "value": "40.2%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "40.2%",
+      "as_written": "40.2%"
+    },
+    {
+      "text": "180 LeetCode problems.",
+      "value": "180",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "of 180 problems were collected from July 2023 to January 2024. For each problem, we collected",
+      "as_written": "180"
+    },
+    {
+      "text": "LeetCode 27.8%.",
+      "value": "27.8%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "DeepSeek-Coder-Instruct 6.7B and 33B achieve Pass@1 scores of 19.4% and 27.8% respectively",
+      "as_written": "27.8%"
+    },
+    {
+      "text": "LeetCode 19.4%.",
+      "value": "19.4%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "DeepSeek-Coder-Instruct 6.7B and 33B achieve Pass@1 scores of 19.4% and 27.8% respectively",
+      "as_written": "19.4%"
+    },
+    {
+      "text": "GPT-4 Turbo 40.6%.",
+      "value": "40.6%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "40.6%",
+      "as_written": "40.6%"
+    },
+    {
+      "text": "GPT-3.5 23.3%.",
+      "value": "23.3%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "23.3%",
+      "as_written": "23.3%"
+    },
+    {
+      "text": "With chain-of-thought 28.9%.",
+      "value": "28.9%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "28.9%",
+      "as_written": "28.9%"
+    },
+    {
+      "text": "Hard problems 9.1%.",
+      "value": "9.1%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "9.1%",
+      "as_written": "9.1%"
+    },
+    {
+      "text": "Program-aided math 65.8%.",
+      "value": "65.8%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "65.8%",
+      "as_written": "65.8%"
+    },
+    {
+      "text": "v1.5: 70% code.",
+      "value": "70%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "70%",
+      "as_written": "70%"
+    },
+    {
+      "text": "v1.5 GSM8K 62.4%.",
+      "value": "62.4%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "62.4%",
+      "as_written": "62.4%"
+    },
+    {
+      "text": "v1.5 MMLU 49.1%.",
+      "value": "49.1%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "49.1%",
+      "as_written": "49.1%"
+    },
+    {
+      "text": "v1.5 ARC-C 47.2%.",
+      "value": "47.2%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "47.2%",
+      "as_written": "47.2%"
+    },
+    {
+      "text": "Repository-level Python EM 16.14%.",
+      "value": "16.14%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "16.14%",
+      "as_written": "16.14%"
+    },
+    {
+      "text": "Without repository-level Python EM 16.02%.",
+      "value": "16.02%",
+      "source_url": "https://arxiv.org/abs/2401.14196",
+      "quote": "16.02%",
+      "as_written": "16.02%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "6e6a4c09ccfb12af"
+}
