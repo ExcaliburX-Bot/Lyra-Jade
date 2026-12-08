@@ -1,5 +1,5 @@
-/* 新玩法（content/ideas/*.json）的发布前检查：字段齐不齐、数字能不能在原文里找到、封面有没有署名
-   errors 必须清零才能合并；warnings 交给编辑判断。条目格式见 docs/新玩法.md */
+/* 灵感引擎（content/ideas/*.json）的发布前检查：字段齐不齐、数字能不能在原文里找到、封面有没有署名
+   errors 必须清零才能合并；warnings 交给编辑判断。条目格式见 docs/灵感引擎.md */
 import { normNum } from "./text.mjs";
 
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
@@ -57,6 +57,14 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
   need(isUrl(it.source?.url), "原始出处（source.url）必填，且是 https 链接");
   need(SOURCE_TYPES.includes(it.source?.type), `source.type 必须是 ${SOURCE_TYPES.join(" / ")} 之一`);
 
+  /* 线索来源：从别的站点（例如小互灵感库）发现的，写 via 注明；正文必须回到原始出处重新写 */
+  if (it.via) {
+    need(it.via.name && isUrl(it.via.url), "线索来源（via）要有 name 和 https 地址");
+    if (it.via.url && it.source?.url && it.via.url === it.source.url) errors.push("线索来源不能当原始出处：source.url 要填作者的原帖、仓库或论文");
+  }
+  if (/xiaohu\.ai/.test(it.source?.url || "")) errors.push("原始出处不能是解读站（xiaohu.ai），请回到作者的原帖、仓库或论文");
+  if (/pic\.xiaohu\.ai/.test(it.cover?.src || "") || /pic\.xiaohu\.ai/.test(it.cover?.poster || "")) errors.push("封面不能用解读站转存的文件，请从原帖取画面");
+
   /* 封面：视频和图片必须署名、链到原帖；没有素材就用字卡 */
   const cv = it.cover || { type: "none" };
   need(["none", "image", "video"].includes(cv.type), "cover.type 只能是 none / image / video");
@@ -96,5 +104,5 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
 
 export function ideaReport(it, r) {
   const li = xs => xs.length ? xs.map(x => `- ${x}`).join("\n") : "- 无";
-  return `### 自动校验（新玩法）：${it.title}\n\n**必须修改（${r.errors.length}）**\n${li(r.errors)}\n\n**请人工确认（${r.warnings.length}）**\n${li(r.warnings)}\n`;
+  return `### 自动校验（灵感引擎）：${it.title}\n\n**必须修改（${r.errors.length}）**\n${li(r.errors)}\n\n**请人工确认（${r.warnings.length}）**\n${li(r.warnings)}\n`;
 }

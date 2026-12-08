@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* 校验 content/articles 里的文章和 content/ideas 里的新玩法条目（合并请求的检查会跑这个）
+/* 校验 content/articles 里的文章和 content/ideas 里的灵感引擎条目（合并请求的检查会跑这个）
    用法：node scripts/validate.mjs [文件...]，不传文件就检查全部；有 errors 时退出码为 1 */
 import fs from "node:fs";
 import path from "node:path";

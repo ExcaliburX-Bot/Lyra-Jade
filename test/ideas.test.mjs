@@ -1,4 +1,4 @@
-/* 新玩法：条目校验和页面片段 */
+/* 灵感引擎：条目校验和页面片段 */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -82,4 +82,14 @@ test("卡片和详情页会转义文字，视频卡片静音循环、不带 auto
   assert.ok(listingHtml([it]).includes('id="band-now"'));
   /* 没有素材的字卡比例固定在几档之间 */
   assert.ok([1.25, 1.5, 1.1, 1.33].includes(ratioOf(base())));
+});
+
+test("线索可以来自别的站点，但出处和封面必须回到原帖", () => {
+  const it = { ...base(), via: { name: "小互灵感库", url: "https://xiaohu.ai/ideas/" } };
+  assert.deepEqual(validateIdea(it).errors, []);
+  assert.ok(detailHtml(it, { list: [it] }).includes("线索来自"));
+  const bad = { ...it, source: { url: "https://xiaohu.ai/ideas/abc/", type: "site" } };
+  assert.ok(validateIdea(bad).errors.some(e => e.includes("解读站")));
+  const badCover = { ...it, cover: { type: "image", src: "https://pic.xiaohu.ai/ideas/abc/x.jpg", ratio: 1, credit: { name: "a", url: "https://x.com/a" } } };
+  assert.ok(validateIdea(badCover).errors.some(e => e.includes("转存")));
 });

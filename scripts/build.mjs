@@ -89,7 +89,7 @@ const LANGS = {
     titleTail: "Lyra-Jade", home: "AI Explained", altLabel: "中文", altTitle: "中文版", altLang: "zh-CN" }
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
-/* 只有中文版的页面：新玩法 */
+/* 只有中文版的页面：灵感引擎 */
 const zhOnly = page => page === "ideas.html" || page.startsWith("i/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
@@ -299,12 +299,12 @@ const TOPIC_KEYS = topicList(articles.filter(a => a.category !== "paper"), "zh")
 const zh = buildLang(LANGS.zh);
 buildLang(LANGS.en);
 
-/* 新玩法（content/ideas）：只有中文版。列表页 ideas.html，详情页 i/<id>.html */
+/* 灵感引擎（content/ideas）：只有中文版。列表页 ideas.html，详情页 i/<id>.html */
 const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 if (IDEAS.length) {
   const idata = { ...zh.data, section: "ideas", ideas: ideaIndex(IDEAS) };
-  render(LANGS.zh, { page: "ideas.html", depth: 0, title: `新玩法 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
-  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 新玩法 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT }), data: idata });
+  render(LANGS.zh, { page: "ideas.html", depth: 0, title: `灵感引擎 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
+  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT }), data: idata });
 }
 
 /* 404（GitHub Pages 只认根目录这一个） */
@@ -342,10 +342,10 @@ fs.writeFileSync(path.join(API, "articles.json"), JSON.stringify({ version: 1, g
 for (const a of articles) fs.writeFileSync(path.join(API, "articles", `${a.slug}.json`), JSON.stringify({ version: 1, generated, article: strip(a) }));
 fs.writeFileSync(path.join(API, "categories.json"), JSON.stringify({ version: 1, generated,
   categories: Object.entries(CAT_NAME).map(([k, name]) => ({ key: k, name, count: articles.filter(a => a.category === k).length })) }));
-/* 新玩法：只读列表，字段同 content/ideas 去掉流水线信息 */
+/* 灵感引擎：只读列表，字段同 content/ideas 去掉流水线信息 */
 fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, generated, count: IDEAS.length,
   ideas: IDEAS.map(({ status, pipeline, ...it }) => ({ ...it, url: `${SITE_URL}/i/${it.id}.html` })) }));
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
   endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, ideas: `${SITE_URL}/api/v1/ideas.json`, rss: `${SITE_URL}/rss.xml` } }));
 
-console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）、新玩法 ${IDEAS.length} 件→ ${path.relative(process.cwd(), DIST) || DIST}`);
+console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）、灵感引擎 ${IDEAS.length} 件→ ${path.relative(process.cwd(), DIST) || DIST}`);

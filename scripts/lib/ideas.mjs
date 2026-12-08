@@ -1,4 +1,4 @@
-/* 新玩法：读 content/ideas/*.json，生成列表页（ideas.html）和详情页（i/<id>.html）的 HTML 片段。
+/* 灵感引擎：读 content/ideas/*.json，生成列表页（ideas.html）和详情页（i/<id>.html）的 HTML 片段。
    页面框架（侧栏、顶栏、页脚）由 build.mjs 的 render 套上；前端交互在 site/assets/ideas.js */
 import fs from "node:fs";
 import path from "node:path";
@@ -76,9 +76,9 @@ export function listingHtml(list) {
   return `<link rel="stylesheet" href="{{BASE}}assets/ideas.css">
 <div class="ib wrap">
   <header class="ib-head">
-    <div class="ib-eyebrow"><span>新玩法</span><i></i><span>${latest ? `${MD(latest)} · ${wd}` : ""}</span><i></i><span>收录 ${list.length} 件 · ${days} 天</span></div>
+    <div class="ib-eyebrow"><span>灵感引擎</span><i></i><span>${latest ? `${MD(latest)} · ${wd}` : ""}</span><i></i><span>收录 ${list.length} 件 · ${days} 天</span></div>
     <h1>AI 刚让什么<em>变得可行</em>？</h1>
-    <p class="ib-lede">每天从开源仓库、开发者社区和研究发布里挑几件：以前做不到、现在能做的事。每件都写清以前卡在哪、现在怎么做到的、谁说的、靠不靠谱。</p>
+    <p class="ib-lede">每天从开源仓库、开发者社区、研究发布和别人筛过的灵感清单里挑几件：以前做不到、现在能做的事。每件都写清以前卡在哪、现在怎么做到的、谁说的、靠不靠谱。</p>
   </header>
   ${hero ? `<section class="ib-today" aria-label="最新收录">
     <div class="ib-sec-h"><h2>今天收录</h2><small>${MD(latest)} · ${today.length} 件</small></div>
@@ -86,18 +86,18 @@ export function listingHtml(list) {
   </section>` : ""}
   <div class="ib-bar">
     <nav class="ib-jump" aria-label="按离你多远跳转">${bands.map(b => `<a href="#band-${b.k}" class="b-${b.k}"><i></i>${b.name}<span>${b.items.length}</span></a>`).join("")}</nav>
-    <label class="ib-search"><svg class="i"><use href="#i-search"/></svg><input id="ideaQ" type="search" placeholder="搜索新玩法" autocomplete="off"><small id="ideaN"></small></label>
+    <label class="ib-search"><svg class="i"><use href="#i-search"/></svg><input id="ideaQ" type="search" placeholder="搜索灵感" autocomplete="off"><small id="ideaN"></small></label>
   </div>
   ${bands.map(b => `<section class="ib-band" id="band-${b.k}" data-band="${b.k}">
     <div class="ib-sec-h"><h2 class="b-${b.k}"><i></i>${b.name}</h2><p>${esc(b.desc)}</p><small>${b.items.length} 件</small></div>
     <div class="ib-masonry">${b.items.map(it => cardHtml(it)).join("")}</div>
   </section>`).join("")}
-  <p class="ib-empty" id="ideaEmpty" hidden>没有找到相关的新玩法，换个词试试。</p>
+  <p class="ib-empty" id="ideaEmpty" hidden>没有找到相关的灵感，换个词试试。</p>
   <section class="ib-how" id="how">
     <h2>怎么挑的</h2>
     <ul>
       <li><b>以前做不到。</b>只收「以前要很多人工、很贵或者根本做不到，现在能做」的事；同类工具多一个不算。</li>
-      <li><b>回到原始出处。</b>每件都链到作者的仓库、帖子、论文或官网，写清发布者是谁；转述和二手报道只用来发现线索。</li>
+      <li><b>回到原始出处。</b>每件都链到作者的仓库、帖子、论文或官网，写清发布者是谁。别的站点筛出来的线索也用，但会回到原帖重新写，并注明线索来自哪里。</li>
       <li><b>数字对过原文。</b>出现的数字逐条对照原文，详情页标出核对了几个；对不上的不发。</li>
       <li><b>画面署名。</b>封面里的演示画面来自原帖或原仓库，署名并链回原处。作者不希望被收录，写信给我们就下线。</li>
       <li><b>AI 辅助撰写。</b>条目由 AI 按固定格式整理，以原始出处为准。<a href="{{HOME}}about.html#ai">关于我们的内容</a></li>
@@ -115,7 +115,7 @@ export function detailHtml(it, { list, contact = "" }) {
   const credit = cv.credit?.name ? `<figcaption>画面：<a href="${esc(cv.credit.url)}" target="_blank" rel="noopener">${esc(cv.credit.name)} ↗</a>${cv.type === "video" ? `<button class="id-sound" data-sound aria-pressed="false">打开声音</button>` : ""}</figcaption>` : "";
   return `<link rel="stylesheet" href="{{BASE}}assets/ideas.css">
 <article class="reader idea" id="reader">
-  <div class="id-nav"><a href="../ideas.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>返回新玩法</a>
+  <div class="id-nav"><a href="../ideas.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>返回灵感引擎</a>
     <span>${prev ? `<a href="${esc(prev.id)}.html" rel="prev">‹ 上一件</a>` : ""}${next ? `<a href="${esc(next.id)}.html" rel="next">下一件 ›</a>` : ""}</span></div>
   <div class="tags"><span class="ic-band b-${esc(it.band)}"><i></i>${b.name}</span><span class="tag">${esc(KIND[it.kind] || it.kind)}</span><span class="muted">${MD(it.date)}收录</span></div>
   <h1>${titleHtml(it)}</h1>
@@ -126,6 +126,7 @@ export function detailHtml(it, { list, contact = "" }) {
         ${it.start?.time ? `<div class="id-start"><dt>上手</dt><dd><b>${esc(it.start.time)}</b>${it.start.level ? ` · ${LEVEL[it.start.level]}` : ""}${it.start.need ? `<small>需要：${esc(it.start.need)}</small>` : ""}</dd></div>` : ""}</dl>
       <div class="id-who"><b>${esc(it.who?.name || "")}</b>${it.who?.role ? `<span>${esc(it.who.role)}</span>` : ""}
         <a href="${esc(it.source.url)}" target="_blank" rel="noopener">看原始出处（${esc(SRC[it.source.type] || "")}）↗</a>
+        ${it.via?.name ? `<small class="id-via">线索来自 <a href="${esc(it.via.url)}" target="_blank" rel="noopener">${esc(it.via.name)} ↗</a></small>` : ""}
         ${n ? `<em class="id-chk"><svg class="i"><use href="#i-check"/></svg>${n} 个数字已对照原文</em>` : ""}</div>
     </div>
   </div>
