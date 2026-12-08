@@ -3,16 +3,18 @@
    - 市场速览：美股、A 股、黄金、比特币（发布时的快照，见 lib/markets.mjs）
    - 论文精读：最新一篇 */
 import { esc } from "../../site/assets/components.js";
-import { SYMBOLS, sparkPath, fmtPrice } from "./markets.mjs";
+import { SYMBOLS, TABS, sparkPath, fmtPrice } from "./markets.mjs";
 import { BAND, KIND } from "./ideas.mjs";
 import { sha } from "./text.mjs";
 
 const T = {
-  zh: { ideas: "灵感引擎", ideasSub: "AI 刚让什么变得可行", allIdeas: n => `看全部 ${n} 件`, mk: "市场速览", updated: "更新于", bj: "北京时间",
-    foot: "数据来自 Yahoo Finance，有延迟，仅供参考，不构成投资建议。", groups: { us: "美股", cn: "A 股", cmd: "期货", crypto: "加密货币" },
+  zh: { live: "实时", snap: "快照", liveNote: "A 股、港股、汇率实时，标「延迟」的有几分钟到 15 分钟延迟。",
+    ideas: "灵感引擎", ideasSub: "AI 刚让什么变得可行", allIdeas: n => `看全部 ${n} 件`, mk: "市场速览", updated: "更新于", bj: "北京时间",
+    foot: "数据：东方财富、Coinbase、Yahoo Finance。仅供参考，不构成投资建议。", groups: { us: "美股", cn: "A 股", hk: "港股", cmd: "期货", fx: "汇率", crypto: "加密货币" },
     paper: "论文精读", paperAll: n => `全部 ${n} 篇`, items: n => `${n} 件` },
-  en: { mk: "Markets", updated: "Updated", bj: "Beijing time", foot: "Data from Yahoo Finance, delayed. For reference only, not investment advice.",
-    groups: { us: "US", cn: "China", cmd: "COMEX", crypto: "Crypto" }, paper: "Paper deep dives", paperAll: n => `All ${n}` }
+  en: { mk: "Markets", updated: "Updated", bj: "Beijing time", live: "Live", snap: "Snapshot", liveNote: "China, Hong Kong and FX are real-time; items marked delayed lag by minutes. ",
+    foot: "Data: Eastmoney, Coinbase, Yahoo Finance. Not investment advice.",
+    groups: { us: "US", cn: "China", hk: "HK", cmd: "Futures", fx: "FX", crypto: "Crypto" }, paper: "Paper deep dives", paperAll: n => `All ${n}` }
 };
 const MD = iso => { const [, m, d] = iso.split("-").map(Number); return `${m} 月 ${d} 日`; };
 const bjTime = iso => { const d = new Date(new Date(iso).getTime() + 8 * 3600e3); const p = n => String(n).padStart(2, "0"); return `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`; };
@@ -39,18 +41,22 @@ function ideasCard(ideas) {
 function marketsCard(snap, lang) {
   if (!snap?.items?.length) return "";
   const t = T[lang], by = new Map(snap.items.map(x => [x.key, x]));
-  const rows = SYMBOLS.filter(s => by.has(s.key)).map(s => {
+  const syms = SYMBOLS.filter(s => by.has(s.key));
+  const tabs = TABS.filter(tb => syms.some(s => s.tab === tb.k));
+  const rows = syms.map(s => {
     const x = by.get(s.key), dir = x.pct == null ? "" : x.pct > 0 ? "up" : x.pct < 0 ? "down" : "";
     const pct = x.pct == null ? "—" : `${x.pct > 0 ? "+" : ""}${x.pct.toFixed(2)}%`;
     const d = sparkPath(x.spark);
-    return `<li class="${dir}"><span class="mk-n">${esc(s[lang])}<small>${esc(t.groups[s.group])}${s.unit ? ` · ${esc(s.unit[lang])}` : ""}</small></span>
-      ${d ? `<svg class="mk-s" viewBox="0 0 72 22" aria-hidden="true"><path d="${d}"/></svg>` : "<span></span>"}
-      <span class="mk-v">${esc(fmtPrice(s.key, x.price, lang))}<em>${pct}</em></span></li>`;
+    return `<li class="${dir}" data-key="${s.key}" data-tab="${s.tab}"${s.em ? ` data-em="${s.em}"` : ""}${s.live ? ` data-live="${s.live}"` : ""} data-dp="${s.dp}" data-pre="${s.pre || ""}" data-spark="${(x.spark || []).join(",")}"${s.tab === tabs[0].k ? "" : " hidden"}>
+      <span class="mk-n">${esc(s[lang])}<small>${esc(s.unit ? s.unit[lang] : t.groups[s.group])}${s.delay ? `<i class="mk-dl" title="${lang === "zh" ? "免费渠道有延迟" : "Delayed"}">${lang === "zh" ? "延迟" : "delayed"}</i>` : ""}</small></span>
+      <svg class="mk-s" viewBox="0 0 72 22" aria-hidden="true"><path d="${d}"/></svg>
+      <span class="mk-v"><b>${esc(fmtPrice(s.key, x.price, lang))}</b><em>${pct}</em></span></li>`;
   }).join("");
-  return `<section class="rc rc-mk" aria-labelledby="rcMk">
-    <div class="rc-h"><span class="rc-k" id="rcMk"><svg class="i"><use href="#i-spark"/></svg>${t.mk}</span><small>${lang === "en" ? `${bjTime(snap.updated)} UTC+8` : `${t.updated} ${bjTime(snap.updated)}`}</small></div>
+  return `<section class="rc rc-mk" aria-labelledby="rcMk" data-lang="${lang}">
+    <div class="rc-h"><span class="rc-k" id="rcMk"><svg class="i"><use href="#i-spark"/></svg>${t.mk}</span><small class="mk-st" data-live="${t.live}" data-snap="${t.snap}"><i></i><span>${t.snap} · ${bjTime(snap.updated)}${lang === "en" ? " UTC+8" : ""}</span></small></div>
+    ${tabs.length > 1 ? `<div class="mk-tabs" role="tablist">${tabs.map((tb, i) => `<button role="tab" data-tab="${tb.k}" aria-selected="${i === 0}">${tb[lang]}</button>`).join("")}</div>` : ""}
     <ul class="mk">${rows}</ul>
-    <p class="rc-foot">${t.foot}${lang === "zh" ? `时间为${t.bj}。` : ""}</p>
+    <p class="rc-foot">${t.liveNote}${t.foot}</p>
   </section>`;
 }
 
@@ -66,5 +72,5 @@ function paperCard(papers, lang) {
 export function railHtml({ lang = "zh", ideas = [], markets = null, papers = [] } = {}) {
   const cards = [lang === "zh" ? ideasCard(ideas) : "", marketsCard(markets, lang), paperCard(papers, lang)].filter(Boolean);
   if (!cards.length) return "";
-  return `<aside class="rail" aria-label="${lang === "zh" ? "侧栏" : "Sidebar"}">${cards.join("")}</aside>`;
+  return `<aside class="rail" aria-label="${lang === "zh" ? "侧栏" : "Sidebar"}">${cards.join("")}</aside>${markets?.items?.length ? `<script defer src="{{BASE}}assets/markets.js"></script>` : ""}`;
 }

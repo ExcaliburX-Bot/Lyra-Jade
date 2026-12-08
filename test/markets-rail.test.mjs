@@ -34,7 +34,7 @@ test("侧栏：中文版有灵感引擎和市场，英文版没有灵感引擎�
   const markets = { updated: "2026-12-08T09:23:00Z", items: [{ key: "spx", price: 7000, pct: -1, spark: [1, 2] }, { key: "sse", price: 3600, pct: 1.1, spark: [2, 1] }] };
   const zh = railHtml({ lang: "zh", ideas, markets, papers: [{ slug: "p", title: "论文", summary: "s" }] });
   assert.ok(zh.includes("灵感引擎") && zh.includes("i/a.html") && zh.includes("市场速览") && zh.includes("论文精读"));
-  assert.ok(zh.includes('class="down"') && zh.includes('class="up"') && zh.includes("更新于 12-08 17:23"));
+  assert.ok(zh.includes("down") && zh.includes("up") && zh.includes("快照 · 12-08 17:23") && zh.includes("markets.js"));
   const en = railHtml({ lang: "en", ideas, markets });
   assert.ok(!en.includes("灵感引擎") && en.includes("Markets") && en.includes("S&amp;P 500"));
   assert.equal(railHtml({ lang: "en" }), "");

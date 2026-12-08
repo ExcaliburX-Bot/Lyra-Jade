@@ -1,14 +1,20 @@
 /* 首页右侧「市场速览」：发布时从 Yahoo Finance 的图表接口取一次快照（美股、A 股、黄金、比特币）
    网站是静态的，数据随每次发布更新（发布工作流每小时跑一次），页面上写明更新时间和「有延迟」 */
 
+/* sym：发布时取快照用的 Yahoo 代码；em：读者浏览器里实时刷新用的东方财富代码；live：btc 走 Coinbase 实时推送
+   tab：卡片里的三个小标签（股指 / 商品汇率 / 加密）；dp：小数位；pre：价格前缀；delay：免费渠道有延迟的品种 */
 export const SYMBOLS = [
-  { key: "spx", sym: "^GSPC", zh: "标普 500", en: "S&P 500", group: "us" },
-  { key: "ndx", sym: "^IXIC", zh: "纳斯达克", en: "Nasdaq", group: "us" },
-  { key: "sse", sym: "000001.SS", zh: "上证指数", en: "SSE Composite", group: "cn" },
-  { key: "csi", sym: "000300.SS", zh: "沪深 300", en: "CSI 300", group: "cn" },
-  { key: "gold", sym: "GC=F", zh: "黄金", en: "Gold", group: "cmd", unit: { zh: "美元/盎司", en: "USD/oz" } },
-  { key: "btc", sym: "BTC-USD", zh: "比特币", en: "Bitcoin", group: "crypto", unit: { zh: "美元", en: "USD" } }
+  { key: "spx", sym: "^GSPC", em: "100.SPX", zh: "标普 500", en: "S&P 500", group: "us", tab: "idx", dp: 2, delay: true },
+  { key: "ndx", sym: "^IXIC", em: "100.NDX", zh: "纳斯达克", en: "Nasdaq", group: "us", tab: "idx", dp: 2, delay: true },
+  { key: "sse", sym: "000001.SS", em: "1.000001", zh: "上证指数", en: "SSE Composite", group: "cn", tab: "idx", dp: 2 },
+  { key: "csi", sym: "000300.SS", em: "1.000300", zh: "沪深 300", en: "CSI 300", group: "cn", tab: "idx", dp: 2 },
+  { key: "hsi", sym: "^HSI", em: "100.HSI", zh: "恒生指数", en: "Hang Seng", group: "hk", tab: "idx", dp: 2 },
+  { key: "gold", sym: "GC=F", em: "101.GC00Y", zh: "黄金", en: "Gold", group: "cmd", tab: "cmd", dp: 1, pre: "$", unit: { zh: "美元/盎司", en: "USD/oz" }, delay: true },
+  { key: "oil", sym: "CL=F", em: "102.CL00Y", zh: "原油", en: "Crude oil", group: "cmd", tab: "cmd", dp: 2, pre: "$", unit: { zh: "美元/桶", en: "USD/bbl" }, delay: true },
+  { key: "cnh", sym: "CNH=X", em: "133.USDCNH", zh: "美元兑人民币", en: "USD/CNH", group: "fx", tab: "cmd", dp: 4, unit: { zh: "离岸汇率", en: "Offshore" } },
+  { key: "btc", sym: "BTC-USD", live: "BTC-USD", zh: "比特币", en: "Bitcoin", group: "crypto", tab: "crypto", dp: 0, pre: "$", unit: { zh: "美元 · 实时", en: "USD · live" } }
 ];
+export const TABS = [{ k: "idx", zh: "股指", en: "Indices" }, { k: "cmd", zh: "商品汇率", en: "Commodities & FX" }, { k: "crypto", zh: "加密", en: "Crypto" }];
 
 /* 图表接口的一条结果 → { price, pct, time, spark[] }；涨跌幅优先用接口给的 regularMarketChangePercent */
 export function parseChart(json) {
@@ -35,10 +41,8 @@ export function sparkPath(xs, w = 72, h = 22) {
 }
 
 export function fmtPrice(key, v, lang = "zh") {
-  const loc = lang === "en" ? "en-US" : "zh-CN";
-  if (key === "btc") return "$" + Math.round(v).toLocaleString(loc);
-  if (key === "gold") return "$" + v.toLocaleString(loc, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return v.toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const s = SYMBOLS.find(x => x.key === key) || { dp: 2 };
+  return (s.pre || "") + v.toLocaleString(lang === "en" ? "en-US" : "zh-CN", { minimumFractionDigits: s.dp, maximumFractionDigits: s.dp });
 }
 
 export async function fetchMarkets({ log = () => {}, fetchImpl = fetch } = {}) {
