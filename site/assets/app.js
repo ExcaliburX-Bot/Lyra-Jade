@@ -23,7 +23,7 @@ const I18N = {
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
-    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感引擎",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
+    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感引擎",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
     subTitle:"别靠刷到。",subText:"用 RSS 订阅，新解读一发布就送到你的阅读器。",subBtn:"RSS 订阅",
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
@@ -50,7 +50,7 @@ const I18N = {
     nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
     grpDaily:"Daily",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
-    nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nTut:"Tutorials",nIdeas:"Idea library",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
+    nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nTut:"Tutorials",nIdeas:"Idea library",nPrices:"Model prices",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
     subTitle:"Don't leave it to the feed.",subText:"Subscribe with RSS and new explainers land in your reader as soon as they're published.",subBtn:"RSS feed",
     footTag:"We read the world's AI news every day, then help you put it to work.",footMotto:"Stay curious, keep creating",
     signupFree:"Sign up (free)",google:"Continue with Google",orEmail:"or use email",emailPh:"Your email",pwdPh:"Password",magic:"Email me a login link",noAccount:"No account? Sign up free →",redeem:"Have a code? Redeem membership →",signup:"Sign up",
@@ -75,7 +75,7 @@ const I18N = {
     lanePieces:"{n} 本",seeAll:"すべて見る",archive:"全 {n} 本の目次 · 月別",ym:"{y} 年 {m} 月",
     pod:"ポッドキャスト",
     grpDaily:"毎日更新",grpLearn:"学ぶ・作る",grpCoop:"お問い合わせ",
-    nToday:"今日",nMember:"メンバープラン",nBrief:"マイ日報",nWeekly:"週報",nTopics:"特集",nPodcast:"ポッドキャスト",nTut:"チュートリアル",nIdeas:"アイデア集",nStudio:"制作物",nAbout:"私たちについて",tagMember:"会員",tagNew:"新",
+    nToday:"今日",nMember:"メンバープラン",nBrief:"マイ日報",nWeekly:"週報",nTopics:"特集",nPodcast:"ポッドキャスト",nTut:"チュートリアル",nIdeas:"アイデア集",nPrices:"モデル価格",nStudio:"制作物",nAbout:"私たちについて",tagMember:"会員",tagNew:"新",
     subTitle:"流し見に頼らない。",subText:"毎晩届く解説日報で、その日の新着をまとめてチェック。",subBtn:"無料で購読",
     footTag:"世界の AI を毎日読み、使えるところまで伴走します。",footMotto:"好奇心を持ち、創り続けよう",
     signupFree:"登録（無料）",google:"Google でログイン",orEmail:"またはメールで",emailPh:"メールアドレス",pwdPh:"パスワード",magic:"ログインリンクをメールで受け取る",noAccount:"アカウントがない？無料登録 →",redeem:"コードをお持ちの方 →",signup:"登録",
@@ -203,6 +203,7 @@ function renderStatic(){
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
   if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
+  if(SECTION==="prices"){const c=$(".crumb b");if(c)c.textContent=t("nPrices")}   /* 模型价格速查页 */
   $$("[data-ph]").forEach(el=>el.placeholder=t(el.dataset.ph));
   if(LIST)$("#q").placeholder=t("qPh");
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
