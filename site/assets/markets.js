@@ -11,6 +11,7 @@
   var lang = card.getAttribute("data-lang") || "zh";
   var still = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var rows = $$("li[data-key]", card);
+  /* 没有快照的行：数字是「—」，等实时数据 */
   var st = card.querySelector(".mk-st"), stText = st && st.querySelector("span");
   var POLL = 15000, MAXPTS = 40;
 
@@ -78,7 +79,10 @@
       if (list.length) { fails = 0; mark(true); }
     }).catch(function () {
       clearTimeout(to);
-      if (++fails >= 3) stop();   /* 连续失败三次就停，停在快照上 */
+      if (++fails >= 3) {   /* 连续失败三次就停，停在快照上；连快照都没有就说明取不到 */
+        stop();
+        if (st && !st.classList.contains("on") && !rows.some(function (r) { return r.classList.contains("live") || r.getAttribute("data-spark"); })) stText.textContent = st.getAttribute("data-fail");
+      }
     });
   }
   function start() { if (timer || fails >= 3) return; poll(); timer = setInterval(poll, POLL); }
@@ -104,11 +108,37 @@
   }
   function wsClose() { if (ws) { try { ws.close(); } catch (_) {} ws = null; } }
 
+  /* ---------- 没有快照走势的行：第一次刷新时补一次当天的分时，迷你走势图才有形状 ---------- */
+  var seeded = false;
+  function seed() {
+    if (seeded) return; seeded = true;
+    rows.forEach(function (r) {
+      if (r.getAttribute("data-spark")) return;
+      var em = r.getAttribute("data-em"), live = r.getAttribute("data-live");
+      var url = em ? "https://push2his.eastmoney.com/api/qt/stock/trends2/get?fields1=f1,f2&fields2=f51,f53&ndays=1&iscr=0&secid=" + em
+        : live ? "https://api.exchange.coinbase.com/products/" + live + "/candles?granularity=900" : "";
+      if (!url) return;
+      fetch(url).then(function (res) { return res.json(); }).then(function (j) {
+        var xs = em ? ((j.data && j.data.trends) || []).map(function (t) { return +String(t).split(",")[1]; })
+          : (Array.isArray(j) ? j.slice(0, 96).reverse().map(function (c) { return +c[4]; }) : []);
+        xs = xs.filter(function (v) { return isFinite(v) && v > 0; });
+        if (xs.length < 2) return;
+        var step = Math.max(1, Math.ceil(xs.length / MAXPTS)), pts = [];
+        for (var i = 0; i < xs.length; i += step) pts.push(xs[i]);
+        if (pts[pts.length - 1] !== xs[xs.length - 1]) pts.push(xs[xs.length - 1]);
+        var cur = (r.getAttribute("data-spark") || "").split(",").filter(Boolean).map(Number);   /* 已经来了的实时点接在后面 */
+        pts = pts.concat(cur).slice(-MAXPTS);
+        r.setAttribute("data-spark", pts.join(","));
+        r.querySelector(".mk-s path").setAttribute("d", path(pts));
+      }).catch(function () {});
+    });
+  }
+
   /* ---------- 只在看得见的时候刷新 ---------- */
   var onScreen = false;
   function sync() {
     var go = onScreen && document.visibilityState === "visible";
-    if (go) { start(); wsOpen(); } else { stop(); wsClose(); }
+    if (go) { seed(); start(); wsOpen(); } else { stop(); wsClose(); }
   }
   if ("IntersectionObserver" in window) {
     new IntersectionObserver(function (es) { onScreen = es[0].isIntersecting; sync(); }, { rootMargin: "200px" }).observe(card);
