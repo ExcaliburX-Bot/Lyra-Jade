@@ -1,0 +1,736 @@
+{
+  "slug": "muon-optimizer",
+  "category": "paper",
+  "publisher": "Moonshot AI",
+  "date": "2025-02-24",
+  "title": "精读《Muon is Scalable》：把更新矩阵“正交化”的优化器，怎样放大到 16B 的模型",
+  "summary": "月之暗面找到让 Muon 优化器在大模型上稳定工作的两个改动：加权重衰减、按矩阵形状对齐 AdamW 的更新幅度，并用它训练了 16B 混合专家模型 Moonlight。我们按论文自己的扩展律公式复算，发现“只需 52% 算力”这个比例会随规模上升，到 Moonlight 的规模约为六成。",
+  "ai_summary": "《Muon is Scalable for LLM Training》（月之暗面、UCLA，2025）研究如何把 Muon 优化器用于大模型训练。Muon 用 Newton–Schulz 迭代把动量矩阵正交化后更新权重。作者发现必须加入权重衰减，并按矩阵形状把更新 RMS 调到约 0.2，使其与 AdamW 一致、可直接沿用 AdamW 的超参数；还实现了基于 ZeRO-1 的分布式版本。扩展律实验显示 Muon 约需 AdamW 52% 的算力；用它训练 5.7T token 的混合专家模型 Moonlight（激活 3B、总 16B）在同规模模型中表现领先。",
+  "brief": [
+    "问题：在小模型上表现很好的 Muon 优化器，能否用于几十亿参数、几万亿 token 的大模型训练？",
+    "方法：加入权重衰减，按矩阵形状把更新幅度对齐 AdamW；实现分布式 Muon；做扩展律对比，并训练 16B 混合专家模型 Moonlight。",
+    "结果：达到同样损失约需 AdamW 52% 的算力；同条件下代码和数学提升最明显；Moonlight 在同规模模型中领先。",
+    "细节：按论文公式，算力比例随规模上升，到 Moonlight 规模约六成；用 Muon 微调 Qwen2.5-7B 四项全部略低于 AdamW；BBH 反而下降。"
+  ],
+  "paper": {
+    "title": "Muon is Scalable for LLM Training",
+    "authors": "Jingyuan Liu, Jianlin Su（苏剑林）, Xingcheng Yao 等（月之暗面、UCLA）",
+    "org": "Moonshot AI",
+    "venue": "技术报告",
+    "year": 2025,
+    "arxiv": "2502.16982",
+    "url": "https://arxiv.org/abs/2502.16982"
+  },
+  "cover": {
+    "headline": "Muon：正交化的更新",
+    "highlight": "加权重衰减、对齐 AdamW，放大到 16B",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "动量矩阵"
+        },
+        {
+          "label": "正交化",
+          "tone": "hi"
+        },
+        {
+          "label": "更新权重"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇论文到底做了什么",
+      "blocks": [
+        {
+          "p": "《Muon is Scalable for LLM Training》（Muon 可以扩展到大模型训练）是月之暗面（Moonshot AI）和 UCLA 的研究者在 2025 年 2 月发布的技术报告，作者包括苏剑林、杨植麟等。Muon 是 Keller Jordan 等人 2024 年底在博客里提出的优化器，在小模型的训练速度竞赛里表现很好，但没人证明它能用在几十亿参数、几万亿 token 的大规模训练上。这篇报告就是要回答这个问题。"
+        },
+        {
+          "p": "训练大模型时，几乎所有人都用 AdamW 优化器。优化器决定每一步怎样根据梯度更新权重，换一个更高效的优化器，意味着用更少的算力训出同样好的模型。月之暗面找出了让 Muon 在大规模下稳定工作的两个关键改动，并用它训练了一个 16B 参数的混合专家模型 Moonlight，权重、中间检查点和分布式实现都开源了。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "Muon 不像 AdamW 那样逐个元素调整更新，而是把整个权重矩阵的更新“正交化”，让每个方向的更新幅度差不多。作者发现，要扩展到大模型，必须加上权重衰减，并按矩阵形状调整更新幅度，使它和 AdamW 一致，这样就能直接沿用 AdamW 的学习率和权重衰减。扩展律实验显示，Muon 达到同样损失只需 AdamW 约 52% 的算力；用它训练 5.7T token 的 Moonlight 在同规模模型中领先。本站按论文自己拟合的公式复算发现，这个比例随规模变大而上升，到 Moonlight 的规模约为六成；另外，用 Muon 微调现成的 Qwen2.5-7B，四项指标全部略低于 AdamW。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**优化器**：决定每一步怎样用梯度更新模型权重。AdamW 给每个参数单独估计一个合适的步长，需要额外存两份和模型一样大的状态。",
+              "**奇异值分解**：任何矩阵都能拆成“旋转 × 拉伸 × 旋转”，拉伸的倍数就是奇异值。奇异值差别大，说明更新几乎只朝少数几个方向走。",
+              "**正交化**：把一个矩阵的奇异值都变成 1，只保留方向、去掉“偏科”的拉伸。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Muon 怎么工作",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "W ← W − η·NS(M)",
+            "parts": [
+              {
+                "sym": "M",
+                "desc": "梯度的动量：M ← μ·M + 梯度，μ 取 0.95"
+              },
+              {
+                "sym": "NS",
+                "desc": "Newton–Schulz 迭代，近似地把 M 正交化，得到更新方向"
+              },
+              {
+                "sym": "η",
+                "desc": "学习率"
+              }
+            ],
+            "note": "实际实现用的是 Nesterov 式动量；Muon 只用于二维的权重矩阵，词嵌入、输出层和 RMSNorm 等参数仍用 AdamW。"
+          }
+        },
+        {
+          "p": "**正交化更新**：普通的梯度更新矩阵，奇异值往往差别很大，权重主要沿少数几个方向变化。Muon 把动量矩阵 M 做奇异值分解 UΣVᵀ，只保留 UVᵀ，相当于把所有奇异值都设成 1。直接做奇异值分解太慢，所以 Muon 用 Newton–Schulz 迭代来近似：先把矩阵除以自身的范数，再反复做 aX + b(XXᵀ)X + c(XXᵀ)²X。论文沿用 Keller Jordan 的系数 a = 3.4445、b = −4.7750、c = 2.0315，迭代 5 步；作者试过 10 步，结果更精确但训练效果没有更好。",
+          "plain": {
+            "title": "让每个方向都动一动",
+            "text": "左边是普通更新：少数几个方向占了大头。Muon 把它们拉平，让每个方向的步子差不多大。这张图按论文系数模拟了 5 步迭代：结果并不是精确的 1，而是落在 0.7 到 1.1 左右。",
+            "pic": "muo-ortho"
+          }
+        },
+        {
+          "p": "**从“范数”看 Muon**：作者引用 Bernstein 等人的观点，把优化器看成“在某种范数约束下沿最陡方向下降”。Adam 对应的是逐元素的最大值范数，Muon 对应的是矩阵的谱范数。神经网络的权重矩阵是作用在向量上的线性变换，用谱范数来约束更新更自然。"
+        }
+      ]
+    },
+    {
+      "h": "放大到大模型的两个关键改动",
+      "blocks": [
+        {
+          "p": "**加上权重衰减**：Muon 在小规模上比 AdamW 好很多，但作者发现模型变大、数据变多后，优势会缩小：权重和每层输出的数值一直在长，最终超出 bf16 能精确表示的范围。解决办法是加上 AdamW 式的权重衰减。在一个 800M 参数、训练 100B token（约为最优数据量的 5 倍）的实验里，不加权重衰减的 Muon 前期收敛更快，第 24,000 步时验证损失领先 0.023；加了权重衰减的版本后来居上，第 66,000 步时反超 0.017，也优于 AdamW。",
+          "plain": {
+            "title": "前期跑得快，后期要刹车",
+            "text": "不加权重衰减，Muon 一开始学得更快，但权重越长越大，后面就被加了衰减的版本超过。",
+            "pic": "muo-wd"
+          }
+        },
+        {
+          "p": "**按形状调整更新幅度**：正交化之后，一个 A × B 矩阵的更新的均方根（RMS）是 1/√max(A, B)，与形状有关：大矩阵（如稠密 MLP）的更新太小，小矩阵（如把每个 KV 头单独当一个矩阵）的更新又太大，都会出问题。作者把每个矩阵的更新乘以 0.2·√max(A, B)，让所有矩阵的更新 RMS 都在 0.2 左右，正好落在 AdamW 通常的 0.2 到 0.4 之间。这样 Muon 可以直接沿用为 AdamW 调好的学习率和权重衰减，不用重新调参。",
+          "plain": {
+            "title": "大矩阵、小矩阵，步子一样大",
+            "text": "原始的 Muon，矩阵越大，每一步的更新越小。乘上一个和大小有关的系数，所有矩阵就以同样的幅度更新，和 AdamW 对齐。",
+            "pic": "muo-rms"
+          }
+        },
+        {
+          "p": "**两组验证**：附录的实验把 Muon 的更新 RMS 设为 0.05 到 0.8 共五档，0.2 和 0.4 效果相近且最好，都明显优于 AdamW；正文的实验比较了三种控制方法，“按形状调学习率”和“直接把更新归一化”效果一样好，都优于只按隐藏维度统一缩放，作者选了计算更便宜的前者。"
+        },
+        {
+          "p": "**分布式实现**：大模型训练常用 ZeRO-1 把优化器状态切分到各个数据并行的卡上，AdamW 是逐元素计算，切开就能算；Muon 需要完整的矩阵才能正交化。作者的做法是多加一步，把切开的动量在数据并行组内收集回完整矩阵，算完更新后只保留自己那一份。Muon 只需一份动量（AdamW 要两份），额外显存是 AdamW 的一半；额外通信用 bf16，总通信量是 AdamW 的 1 到 1.25 倍；优化器这一步通常只占一次训练迭代的 1% 到 3%。",
+          "plain": {
+            "title": "多一次收集，换来完整矩阵",
+            "text": "每张卡先把自己那一小块凑成完整矩阵，算完正交化再各取所需。多出的通信不多，最多是 AdamW 的 1.25 倍。",
+            "pic": "muo-comm"
+          }
+        }
+      ]
+    },
+    {
+      "h": "扩展律：省多少算力",
+      "blocks": [
+        {
+          "p": "**公平的对比**：作者先为 AdamW 认真做了网格搜索，在每个算力预算下找出最优的模型大小、数据量、学习率和批量，然后训练 399M 到 1.5B 的五个 Llama 结构稠密模型。Muon 直接沿用 AdamW 的最优超参数，不再单独调。拟合出的损失公式是：Muon 为 2.506 × C^−0.052，AdamW 为 2.608 × C^−0.054（C 的单位是 PFLOP/s-day）。作者据此说，Muon 只需要约 52% 的训练算力就能达到 AdamW 的表现，也就是约 2 倍的效率。"
+        },
+        {
+          "p": "**这个比例不是常数**：两条公式的指数不同（0.052 对 0.054），所以 Muon 相对 AdamW 省下的算力会随规模变化。按论文的公式本站复算：在他们实际训练的五个模型的规模上，Muon 只需 AdamW 的约四成四到四成九；约 52% 对应的是大约 19 PFLOP/s-day，比他们最大的实验大几倍；到 Moonlight 的训练规模（约 890 PFLOP/s-day），比例升到约六成，效率约 1.66×。指数只给到三位小数，这类外推对它很敏感，不宜当成精确值，但趋势是：规模越大，优势越小。",
+          "plain": {
+            "title": "规模越大，省得越少",
+            "text": "横轴是训练算力，纵轴是 Muon 要达到同样损失所需的算力占 AdamW 的比例。按论文自己的公式，这个比例随规模上升。",
+            "pic": "muo-ratio"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Moonlight：用 Muon 训一个 16B 的模型",
+      "blocks": [
+        {
+          "p": "**模型和训练**：Moonlight 沿用 DeepSeek-V3-Small 的结构，是一个混合专家模型：不含词嵌入时激活 2.24B、总共 15.29B 参数（含词嵌入约 3B/16B）。训练分三个阶段：前 33B token 学习率升到 4.2e-4；之后到 5.2T token 余弦衰减到 4.2e-5；最后 500B token 用最高质量的数学、代码和推理数据把学习率降到 0。作者没有用多 token 预测；为了让混合专家层的输出幅度和稠密模型相近，把门控缩放系数设为 2.446。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "1.2T token 时，同样的模型和数据，只换优化器",
+            "subtitle": "摘自论文表 4",
+            "columns": [
+              "测试",
+              "AdamW",
+              "Muon",
+              "差"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "60.2",
+                "60.4",
+                "+0.2"
+              ],
+              [
+                "MMLU-pro",
+                "26.8",
+                "28.1",
+                "+1.3"
+              ],
+              [
+                "BBH",
+                "45.3",
+                "43.2",
+                "−2.1"
+              ],
+              [
+                "HumanEval",
+                "29.3",
+                "37.2",
+                "+7.9"
+              ],
+              [
+                "MBPP",
+                "49.2",
+                "52.9",
+                "+3.7"
+              ],
+              [
+                "GSM8K",
+                "43.8",
+                "45.0",
+                "+1.2"
+              ],
+              [
+                "MATH",
+                "16.1",
+                "19.8",
+                "+3.7"
+              ],
+              [
+                "C-Eval",
+                "57.2",
+                "59.9",
+                "+2.7"
+              ]
+            ],
+            "note": "都是训练到 1.2T token、学习率还没降下来时的中间检查点。表中另有 TriviaQA、CMath、CMMLU 三项，Muon 分别高 0.7、2.4、0.6。"
+          }
+        },
+        {
+          "p": "**同等条件的对比**：训练到 1.2T token 时，用 AdamW 训练的对照模型 Moonlight-A 本身就比 DeepSeek-V3-Small（1.33T token）强；换成 Muon 后，11 项里有 10 项更高，提升最大的是代码（HumanEval 高 7.9 分）和数学，作者也说 Muon 在数学和代码上特别突出。不过 BBH 反而低了 2.1 分，MMLU 只高 0.2 分。",
+          "plain": {
+            "title": "代码和数学涨得最多",
+            "text": "同一个模型、同样的数据，只换优化器。绿色是 Muon 更好的项目，红色是更差的。",
+            "pic": "muo-moonlight"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "训练完 5.7T token 后，与同规模模型对比（节选）",
+            "subtitle": "摘自论文表 5",
+            "columns": [
+              "测试",
+              "Llama",
+              "Qwen",
+              "本文"
+            ],
+            "rows": [
+              [
+                "token",
+                "9T",
+                "18T",
+                "5.7T"
+              ],
+              [
+                "MMLU",
+                "54.7",
+                "65.6",
+                "70.0"
+              ],
+              [
+                "MMLU-pro",
+                "25.0",
+                "34.6",
+                "42.4"
+              ],
+              [
+                "BBH",
+                "46.8",
+                "56.3",
+                "65.2"
+              ],
+              [
+                "HumanEval",
+                "28.0",
+                "42.1",
+                "48.1"
+              ],
+              [
+                "GSM8K",
+                "34.0",
+                "79.1",
+                "77.4"
+              ],
+              [
+                "MATH",
+                "8.5",
+                "42.6",
+                "45.3"
+              ]
+            ],
+            "note": "Llama 指 Llama3.2-3B，Qwen 指 Qwen2.5-3B，本文指 Moonlight；token 行是训练 token 数。同为 5.7T token、同结构的 DeepSeek-V2-Lite（AdamW）的 MMLU 是 58.3。Moonlight 是混合专家模型，总参数 15.29B，比两个稠密模型多得多，只是每个词激活的参数相近。"
+          }
+        },
+        {
+          "p": "**完整训练后**：Moonlight 训练完 5.7T token，在多数测试上超过同样激活参数量的 Llama3.2-3B 和 Qwen2.5-3B，尽管后两者用了 9T 和 18T token；GSM8K 上略低于 Qwen2.5-3B。作者还把它放在“MMLU 对训练算力”的图上，显示它推进了这条帕累托前沿。"
+        }
+      ]
+    },
+    {
+      "h": "其他发现",
+      "blocks": [
+        {
+          "p": "**权重的“方向”更丰富**：作者计算权重矩阵奇异值的熵（衡量奇异值分布得有多均匀）。在训练 1.2T token 的过程中，各类权重矩阵的熵都是 Muon 高于 AdamW，路由器的差别最明显；超过 90% 的矩阵都是 Muon 更高。作者认为这印证了 Muon 能让权重朝更多方向更新，混合专家模型可能因此更受益。",
+          "plain": {
+            "title": "奇异值更平，方向更多",
+            "text": "把一个训练好的权重矩阵的奇异值从大到小排开：AdamW 训出来的掉得快，Muon 的更平，说明更多方向都在发挥作用。",
+            "pic": "muo-spectrum"
+          }
+        },
+        {
+          "p": "**预训练和微调最好用同一个优化器**：用 Tulu 3 的数据对两个 1.2T 检查点做指令微调，Muon 预训练加 Muon 微调的组合最好（GSM8K 68.0）；但 Muon 预训练后改用 AdamW 微调，或 AdamW 预训练后改用 Muon 微调，都没有明显优势。用 Muon 微调现成的 Qwen2.5-7B，结果与 AdamW 微调“相当”。作者的结论是 Muon 最好在预训练阶段就用上。",
+          "plain": {
+            "title": "前后要用同一把钥匙",
+            "text": "预训练和微调都用 Muon 效果最好；一前一后换着用，就没有优势了。",
+            "pic": "muo-sft"
+          }
+        },
+        {
+          "p": "**训练稳定性**：Moonlight 的训练过程中没有出现损失或梯度范数的尖峰。但作者在附录里提到，训练初期某些层的最大注意力分数持续上升，超过了 100，AdamW 在这方面控制得更好；超过 100 的分数只占约万分之一，并随训练逐渐回落。对 RMSNorm 的缩放参数也做权重衰减，对稳定训练很关键。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "按表 3 的公式，Muon 需要 AdamW 多少比例的算力",
+            "subtitle": "计算由本站完成；C 单位为 PFLOP/s-day",
+            "columns": [
+              "训练算力 C",
+              "对应规模",
+              "比例",
+              "效率"
+            ],
+            "rows": [
+              [
+                "0.25",
+                "399M × 8.92B",
+                "44%",
+                "2.27×"
+              ],
+              [
+                "4.05",
+                "1.5B × 38.91B",
+                "49%",
+                "2.04×"
+              ],
+              [
+                "约 19",
+                "—",
+                "52%",
+                "1.92×"
+              ],
+              [
+                "约 887",
+                "Moonlight：2.24B × 5.7T",
+                "60%",
+                "1.66×"
+              ]
+            ],
+            "note": "算法：给定 AdamW 的算力，求 Muon 达到同样损失所需的算力。两条公式的指数只差 0.002，但在对数坐标下会累积，所以比例随规模上升。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "其他能复算的数字",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "数值"
+            ],
+            "rows": [
+              [
+                "A × B 正交矩阵的更新 RMS",
+                "√(1/max(A, B))；乘 0.2·√max(A, B) 后为 0.2"
+              ],
+              [
+                "门控缩放系数（64 个专家选 6 个）",
+                "按论文附录的代码模拟约 2.446，与正文一致"
+              ],
+              [
+                "通信量：(4 + 2 + 4) ÷ (4 + 4)",
+                "1.25，与正文上限一致"
+              ],
+              [
+                "前 33B token：2k 步 × 2048 条 × 8K",
+                "约 33.6B，与正文一致"
+              ],
+              [
+                "表 9：N(C) 系数 × D(C) 系数",
+                "0.0483359 × 3.4480927 ≈ 1/6，与 C = 6ND 一致"
+              ],
+              [
+                "800M 模型的最优数据量（按表 9）",
+                "约 20.8B；100B 约为它的 4.8 倍，与“约 5 倍”一致"
+              ]
+            ],
+            "note": "Newton–Schulz 迭代用论文的系数模拟 5 步：初始奇异值在 0.05 到 1 之间的，最终落在约 0.7 到 1.1；只有 0.001 这样极小的奇异值，5 步后只到约 0.47。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**Kimi K2 用上了改进版**：2025 年 7 月，月之暗面发布约一万亿参数、激活 32B 的混合专家模型 Kimi K2，用 Muon 的改进版 MuonClip 预训练了 15.5T 个 token，全程没有出现损失尖峰。MuonClip 加入的 QK-Clip，正是为了解决本文附录提到的注意力分数过大问题：在每次 Muon 更新后检查注意力分数，过大时缩小查询和键的权重。",
+            "**Muon 被更多团队采用**：本文之后，Muon 及其变体开始出现在其他团队的大模型训练和后续研究里，围绕它的分析和改进论文也越来越多。",
+            "**两个开放问题**：作者在讨论里提出，Muon 目前还要和 AdamW 混用（词嵌入、输出层等仍由 AdamW 处理），以及用 AdamW 预训练的大量现成模型怎样用 Muon 微调，仍需研究。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“52%”只在一个规模上成立**：表 3 两条公式的指数不同，Muon 相对 AdamW 所需的算力比例会随规模上升。按论文公式，他们实际实验的规模上约为四成四到四成九，Moonlight 的规模上约为六成。摘要里的“约 2 倍效率”，到 Moonlight 这个规模大约是 1.66×。",
+            "**“相当”其实是全面略低**：正文说用 Muon 微调 Qwen2.5-7B 与 AdamW 微调“相当”，但表 7 的四项全部是 Muon 更低：MMLU 70.8 对 71.4，HumanEval 77.4 对 79.3，MBPP 71.6 对 71.9，GSM8K 85.8 对 89.8。",
+            "**“显著更好”有一项反过来**：1.2T token 的对比中，Muon 在 BBH 上低 2.1 分，MMLU 只高 0.2 分；而且这只是一次训练的对比，没有给出多次训练的波动范围。",
+            "**引用的是 Kaplan，做法更像 Chinchilla**：正文说扩展律实验“按 Kaplan 等人的算力最优设置”，但附录表 9 拟合出的最优模型大小随算力的指数约为 0.51，每个参数约 22 到 26 个 token，更接近 Chinchilla 的结论；Kaplan 原文的指数约为 0.73。",
+            "**比较的对象不完全对等**：Moonlight 是总参数 15.29B 的混合专家模型，表 5 和表 10 比较的 Llama、Qwen 多是 3B 到 8B 的稠密模型；按激活参数看相近，但存储和总参数差很多。表 10 中，Qwen2.5-7B 在 8 项里有 7 项高于 Moonlight，只有 TriviaQA 更低。",
+            "**最大注意力分数的隐患**：附录提到 Muon 训练初期部分层的最大注意力分数超过 100，AdamW 控制得更好。作者认为影响有限，但团队后来在 Kimi K2 里专门为此加了 QK-Clip，说明在更大规模上这是个真问题。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "表 9 中最优模型大小和最优数据量两个公式的系数相乘约为六分之一，指数相加为 1，与 C = 6ND 一致。",
+              "表 2 中 545M、822M 两档模型和数据量与表 9 的公式完全吻合，其余三档相差在一成以内。",
+              "用附录的代码模拟 64 个专家选 6 个，门控缩放系数约为 2.446，与正文一致。",
+              "第一阶段 2k 步 × 2048 条 × 8K 长度约 33.6B token，与“前 33B token”一致；Distributed Muon 的通信上限 1.25 倍也能还原。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Muon 和 AdamW 最大的区别是什么？",
+            "options": [
+              "Muon 不用梯度",
+              "Muon 把整个权重矩阵的更新正交化，让各个方向的步子差不多大；AdamW 逐个元素调整",
+              "Muon 只用于词嵌入",
+              "Muon 不需要学习率"
+            ],
+            "answer": 1,
+            "why": "正交化用 Newton–Schulz 迭代近似完成。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "把 Muon 扩展到大模型，作者认为最关键的两个改动是什么？",
+            "options": [
+              "加大批量和加长预热",
+              "加上权重衰减，并按矩阵形状调整更新幅度、对齐 AdamW",
+              "去掉动量和换用 fp32",
+              "只训练路由器"
+            ],
+            "answer": 1,
+            "why": "这样还能直接沿用 AdamW 的学习率和权重衰减。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "按论文自己的扩展律公式，规模越大，Muon 相对 AdamW 的优势会怎样？",
+            "options": [
+              "越来越大",
+              "逐渐变小，比例从约四成四升到 Moonlight 规模的约六成",
+              "保持 52% 不变",
+              "变成 AdamW 更好"
+            ],
+            "answer": 1,
+            "why": "因为 Muon 公式的指数略小于 AdamW。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "作者对微调阶段的建议是什么？",
+            "options": [
+              "微调一律用 Muon",
+              "Muon 最好从预训练就用上；预训练和微调用不同的优化器没有优势",
+              "微调一律用 AdamW",
+              "微调不需要优化器"
+            ],
+            "answer": 1,
+            "why": "用 Muon 微调现成的 Qwen2.5-7B，四项都略低于 AdamW。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么让每个方向的更新幅度差不多，可能对训练有帮助？",
+            "为什么不加权重衰减的 Muon，前期更快、后期反而落后？",
+            "“约 2 倍效率”这个说法，在什么规模下成立？",
+            "如果你手上有一个用 AdamW 预训练的模型，要不要换成 Muon 来微调？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Muon is Scalable for LLM Training（arXiv:2502.16982v1）",
+      "publisher": "arXiv",
+      "date": "2025-02-24",
+      "url": "https://arxiv.org/abs/2502.16982"
+    },
+    "note": "本文依据 arXiv 第一版。扩展律比例随规模变化的复算、Newton–Schulz 迭代模拟、门控缩放系数模拟、表 9 与表 2 的核对由本站完成。Kimi K2 与 MuonClip 等后续情况来自公开资料，不在本文里。"
+  },
+  "claims": [
+    {
+      "text": "约 2 倍效率。",
+      "value": "2×",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Muon achieves ∼ 2× computational efficiency compared to AdamW with compute",
+      "as_written": "2 倍"
+    },
+    {
+      "text": "约 52%。",
+      "value": "52%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "requiring only approximately 52% of the training FLOPs",
+      "as_written": "52%"
+    },
+    {
+      "text": "Moonlight 3B/16B。",
+      "value": "3B/16B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Moonlight, a 3B/16B-parameter",
+      "as_written": "3B/16B"
+    },
+    {
+      "text": "5.7T。",
+      "value": "5.7T",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Mixture-of-Expert (MoE) model trained with 5.7T tokens using Muon",
+      "as_written": "5.7T"
+    },
+    {
+      "text": "系数 a。",
+      "value": "3.4445",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "a = 3.4445, b = −4.7750,",
+      "as_written": "3.4445"
+    },
+    {
+      "text": "系数 c。",
+      "value": "2.0315",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "c = 2.0315",
+      "as_written": "2.0315"
+    },
+    {
+      "text": "800M、100B。",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "we trained an 800M parameters model with 100B tokens",
+      "as_written": "100B"
+    },
+    {
+      "text": "约 5 倍最优数据。",
+      "value": "5×",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(∼ 5× optimal training tokens)",
+      "as_written": "5 倍"
+    },
+    {
+      "text": "24000 步领先 0.023。",
+      "value": "0.023",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "0.023 at iteration 24000",
+      "as_written": "0.023"
+    },
+    {
+      "text": "66000 步反超 0.017。",
+      "value": "0.017",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "wins 0.017 at iteration 66000",
+      "as_written": "0.017"
+    },
+    {
+      "text": "AdamW RMS 0.2 到 0.4。",
+      "value": "0.2 to 0.4",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "update RMS is usually around 0.2 to 0.4",
+      "as_written": "0.2 到 0.4"
+    },
+    {
+      "text": "动量 0.95。",
+      "value": "0.95",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "so we chose 0.95",
+      "as_written": "0.95"
+    },
+    {
+      "text": "通信 1 到 1.25 倍。",
+      "value": "1.25",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Overall, the communication workload of Distributed Muon is (1, 1.25] of that",
+      "as_written": "1.25 倍"
+    },
+    {
+      "text": "优化器占 1% 到 3%。",
+      "value": "1% to 3%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "1% 到 3%"
+    },
+    {
+      "text": "3%。",
+      "value": "3%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "3%"
+    },
+    {
+      "text": "1%。",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "1%"
+    },
+    {
+      "text": "2.24B / 15.29B。",
+      "value": "15.29B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Our pretrained model has 2.24B activated and 15.29B total parameters",
+      "as_written": "15.29B"
+    },
+    {
+      "text": "门控系数 2.446。",
+      "value": "2.446",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "We used a scaling factor of 2.446",
+      "as_written": "2.446"
+    },
+    {
+      "text": "超过 90% 的矩阵。",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "for over 90% of the weight matrices",
+      "as_written": "90%"
+    },
+    {
+      "text": "注意力分数超过 100。",
+      "value": "100",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "exceeding a threshold of",
+      "as_written": "100"
+    },
+    {
+      "text": "学习率 4.2e-4。",
+      "value": "4.2e-4",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "4.2e-4"
+    },
+    {
+      "text": "Muon 公式。",
+      "value": "2.506 × C",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "2.506 × C"
+    },
+    {
+      "text": "AdamW 公式。",
+      "value": "2.608 × C",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "2.608 × C"
+    },
+    {
+      "text": "HumanEval 37.2 对 29.3。",
+      "value": "37.2",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "37.2"
+    },
+    {
+      "text": "BBH 43.2 对 45.3。",
+      "value": "43.2",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "43.2"
+    },
+    {
+      "text": "Moonlight MMLU 70.0。",
+      "value": "70.0",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "70.0"
+    },
+    {
+      "text": "Qwen2.5-3B GSM8K 79.1。",
+      "value": "79.1",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "79.1"
+    },
+    {
+      "text": "SFT GSM8K 68.0。",
+      "value": "68.0",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "68.0"
+    },
+    {
+      "text": "Qwen2.5-7B SFT GSM8K 85.8 对 89.8。",
+      "value": "85.8",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "85.8"
+    },
+    {
+      "text": "89.8。",
+      "value": "89.8",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "89.8"
+    },
+    {
+      "text": "表 9 系数。",
+      "value": "0.0483359",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "0.0483359"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
