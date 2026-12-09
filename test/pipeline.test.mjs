@@ -99,3 +99,14 @@ test("仓库里已发布的文章都能通过校验", () => {
   const v = spawnSync(process.execPath, ["scripts/validate.mjs"], { cwd: ROOT, encoding: "utf8" });
   assert.equal(v.status, 0, v.stdout);
 });
+
+test("时间轴：ticks 写成数字时校验拦下，渲染仍按等分点出图", async () => {
+  const { renderArticleBody } = await import("../site/assets/components.js");
+  const fig = { type: "timeline", title: "t", axis: { from: 0, to: 4, ticks: 5, unit: "秒" }, lanes: [{ label: "a", segments: [{ from: 0, to: 2, label: "x" }] }] };
+  const a = JSON.parse(read("llm-article.json"));
+  a.sections[0].blocks.push({ fig });
+  const r = validateArticle(a, { sourceTexts: { [a.claims[0].source_url]: read("pages/source.html") } });
+  assert.ok(r.errors.some(e => /ticks/.test(e)));
+  const html = renderArticleBody({ ...a, sections: [{ h: "s", blocks: [{ fig }] }] });
+  for (const t of ["0 秒", "1 秒", "4 秒"]) assert.ok(html.includes(t), t);
+});

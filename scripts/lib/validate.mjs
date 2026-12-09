@@ -68,6 +68,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     if (SCHEMATIC.includes(f.type) && f.subtitle && !f.subtitle.includes("示意")) warnings.push(`${where} 是示意类图型，副标题里应写「示意」`);
     if (f.type === "capacity") (f.items || []).forEach(it => need(typeof it.value === "number" && it.value >= 0 && it.value <= f.max, `${where}：${it.label} 的数值不在 0 到 max 之间`));
     if (f.type === "bars") (f.groups || []).flatMap(g => g.items || []).forEach(it => need(typeof it.value === "number" || it.status, `${where}：${it.label} 既没有数值也没有状态说明`));
+    if (f.type === "timeline") need(f.axis?.ticks === undefined || Array.isArray(f.axis.ticks), `${where}：时间轴的 ticks 要写成数组，比如 [0, 1, 2]`);
     if (f.type === "timeline") (f.lanes || []).flatMap(l => l.segments || []).forEach(s => need(s.from < s.to && s.from >= f.axis.from && s.to <= f.axis.to, `${where}：时间段 ${s.from}–${s.to} 超出坐标轴`));
     /* 示意小图零件：零件名要认识、必填参数要有 */
     const glyphs = [f.glyph, ...(f.items || []).map(x => x?.glyph), ...(f.panels || []).map(x => x?.glyph)].filter(Boolean);
