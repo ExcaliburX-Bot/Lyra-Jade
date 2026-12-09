@@ -1,0 +1,1122 @@
+{
+  "slug": "olmoe",
+  "category": "paper",
+  "publisher": "AI2",
+  "date": "2024-09-03",
+  "title": "Inside OLMoE: 64 small experts, 8 per token, and a fully open mixture-of-experts model from data to logs",
+  "summary": "AI2 trained OLMoE, a mixture-of-experts model with 6.9B total parameters that uses only 1.3B per token, released its data, code, logs, and checkpoints, and ran dozens of controlled experiments to explain the trade-offs in expert granularity, shared experts, routing, and sparse upcycling. We checked the parameter counts and throughput ourselves and found that the appendix and main text contradict each other on the fine-tuning settings.",
+  "ai_summary": "OLMoE (AI2 et al., 2024; ICLR 2025) introduces a fully open mixture-of-experts language model, OLMoE-1B-7B: 6.9B total parameters, 1.3B active, with 64 small experts per layer and 8 selected per token, trained from scratch on 5.1 trillion tokens. It leads models with under 2B active parameters, with MMLU of 54.1; its instruction-tuned version averages slightly above Qwen1.5-3B-14B Chat. The paper's controlled experiments show that fine-grained experts help but with diminishing returns, a shared expert is slightly worse, token-choice routing beats expert-choice routing, and sparse upcycling pays off only under small compute budgets. Routing analysis finds that expert specialization is set early in training.",
+  "brief": [
+    "Question: How should the design choices for mixture-of-experts models be made? And can such a model be released with its data, code, and logs?",
+    "Method: 64 small experts with 8 selected per token, no shared expert, load-balancing and z losses, pretraining from scratch on 5.1 trillion tokens, and dozens of controlled experiments.",
+    "Result: 1.3B active parameters, MMLU 54.1, leading among models in its class; the MoE needs two-thirds less data than a dense model with the same active parameters and trains about twice as fast in practice.",
+    "Details: the appendix says the load-balancing loss was used during fine-tuning, while the main text and tables say it was not; the changelog entry that changes the learning rate is itself wrong; and the 'first 1%' of training is actually about 0.4%."
+  ],
+  "paper": {
+    "title": "OLMoE: Open Mixture-of-Experts Language Models",
+    "authors": "Niklas Muennighoff, Luca Soldaini, Dirk Groeneveld, et al. (AI2, Contextual AI, University of Washington, Princeton University)",
+    "org": "AI2",
+    "venue": "ICLR 2025",
+    "year": 2024,
+    "arxiv": "2409.02060",
+    "url": "https://arxiv.org/abs/2409.02060"
+  },
+  "cover": {
+    "headline": "1.3B active · 6.9B total parameters",
+    "highlight": "64 experts, 8 active per token, fully open",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Router"
+        },
+        {
+          "label": "64 choose 8",
+          "tone": "hi"
+        },
+        {
+          "label": "Fully open"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually did",
+      "blocks": [
+        {
+          "p": "OLMoE is a technical report released in September 2024 by the Allen Institute for AI (AI2) with Contextual AI, the University of Washington, and Princeton University; it later appeared as an oral presentation at ICLR 2025. OLMoE is a mixture-of-experts (MoE) language model: 6.9B total parameters, but only 1.3B are used for each token. The paper sets out to answer two questions: how should the many new MoE design decisions—expert size, whether to include a shared expert, how to route tokens, whether to upcycle a dense model—actually be made? And can such a model be released along with its data, code, and training logs?"
+        },
+        {
+          "p": "Before it, MoE models such as Mixtral, DeepSeekMoE, and Qwen1.5-MoE at most released weights, with training data and code mostly kept private; the fully open OpenMoE performed poorly. OLMoE released weights, data, code, logs, and 244 intermediate checkpoints, and uses dozens of controlled experiments to show how each design decision was made."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "AI2 trained a model from scratch on 5.1 trillion tokens with 64 small experts and 8 chosen per token, activating only 1.3B parameters. It leads models with comparable active parameters, with MMLU 54.1, and its instruction-tuned version averages slightly above Qwen1.5 Chat, which has twice the parameters. The more valuable part of the paper is its dozens of controlled experiments: finer-grained experts help but with diminishing returns, a shared expert is slightly worse, and upcycling a dense model pays off only when compute is scarce. Our checks found that the appendix and the main text contradict each other on whether the load-balancing loss was used during fine-tuning, and the changelog entry that changes the learning rate is itself wrong."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to read this paper",
+            "list": [
+              "**Mixture of experts (MoE)**: the feedforward network (FFN) in a Transformer is split into many small networks (experts), and each token is handled by only a few of them. Total parameters can be large, but the active parameters used for each token are small; compute cost is driven by active parameters.",
+              "**Router**: a small linear layer that scores each token and decides which experts handle it.",
+              "**Load-balancing loss**: if the router keeps sending tokens to the same few experts, the others sit idle while still occupying memory. This extra loss term penalizes uneven assignment."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Model: 64 small experts, 8 active per token",
+      "blocks": [
+        {
+          "p": "**Architecture**: OLMoE-1B-7B has 16 layers and hidden dimension 2,048. In each layer, the single large feedforward network is replaced by 64 small experts, each with an intermediate dimension of only 1,024. The router selects 8 experts for each token and combines them weighted by routing probability. There is no shared expert (an expert every token must pass through). It uses dropless token-choice routing: each token chooses 8 experts and is never dropped because an expert is busy.",
+          "plain": {
+            "title": "Many parameters stored, few active at once",
+            "text": "At comparable per-token compute, a dense model uses the entire feedforward layer for every token; OLMoE splits it into 64 small experts and calls on only 8 for each token, multiplying total parameters several times over while keeping per-token compute about the same.",
+            "pic": "omoe-arch"
+          }
+        },
+        {
+          "formula": {
+            "expr": "L = L_CE + α·L_LB + β·L_RZ",
+            "parts": [
+              {
+                "sym": "L_CE",
+                "desc": "Standard cross-entropy loss: next-token prediction"
+              },
+              {
+                "sym": "L_LB",
+                "desc": "Load-balancing loss, weight α = 0.01"
+              },
+              {
+                "sym": "L_RZ",
+                "desc": "Router z-loss: penalizes overly large router logits to prevent instability, weight β = 0.001"
+              }
+            ],
+            "note": "Both auxiliary losses use weights commonly used in prior work; the authors did not tune them."
+          }
+        },
+        {
+          "p": "**Data**: the pretraining data OLMoE-Mix is built mainly from DCLM-Baseline, a quality-filtered web corpus, plus code, academic papers, math, and Wikipedia from Dolma 1.7, totaling 4,060B tokens. The model trains on 5.133T tokens, about 1.3 epochs; for the final 100B tokens the data is reshuffled and the learning rate is linearly decayed to zero ('annealing')."
+        },
+        {
+          "p": "**Stability settings**: weights are initialized from a truncated normal distribution (values beyond three standard deviations are clipped); a normalization layer is added after the attention queries and keys (QK-Norm); OLMo's original parameter-free normalization is replaced with RMSNorm; and AdamW's ε is reduced from 1E-05 to 1E-08. Most of these slow down training—RMSNorm cuts throughput by 15%, QK-Norm by nearly 10%, and the router z-loss by about 2%—but the authors consider each worth it."
+        },
+        {
+          "p": "**Adaptation**: the model is first instruction-tuned on data mainly from Tulu 2, with extra code and math data, then trained with DPO on UltraFeedback preference data to produce OLMoE-1B-7B-Instruct."
+        }
+      ]
+    },
+    {
+      "h": "Controlled experiments: how each design decision was made",
+      "blocks": [
+        {
+          "p": "**MoE vs dense**: an MoE and a dense model with the same 1.3B active parameters are each trained for 130B tokens. The MoE reaches the dense model's final level using only about a third of the tokens—and thus about a third of the compute. But it has to store 7B parameters in memory and processes only 23,600 tokens per GPU per second, versus 37,500 for the dense model, so in wall-clock training time it is only about 2× faster.",
+          "plain": {
+            "title": "Two-thirds less data, but only about twice as fast",
+            "text": "The MoE learns faster, matching the dense model with a third of the data; but it is heavier, each step is slower, and that eats into the gain, leaving only about half the wall-clock time.",
+            "pic": "omoe-dense"
+          }
+        },
+        {
+          "p": "**How fine-grained should experts be?** Holding active and total parameters fixed, more and smaller experts mean more possible combinations. With 8 experts and 1 active there are only 8 combinations; 32 choose 4 gives 35,960; 64 choose 8 exceeds 4.4 billion. Moving from 8 experts to 32 improves HellaSwag and MMLU by about 10%, but going to 64 adds only 1–2% more. According to the formula from Krajewski et al., the optimal number of experts at this compute scale is 256, but the authors argue that formula targets compute-optimal training, whereas OLMoE trains far beyond that point; combined with diminishing returns, they stop at 64.",
+          "plain": {
+            "title": "Finer-grained experts help, but the gains shrink",
+            "text": "Smaller and more numerous experts give more combinations and a more flexible model; but from 32 to 64, the benefit is already small.",
+            "pic": "omoe-combo"
+          }
+        },
+        {
+          "p": "**Shared expert or not?** DeepSeekMoE proposed including a shared expert that every token must pass through, to learn common knowledge. The authors compare 32 routed experts with 4 active against 1 shared expert plus 31 routed experts with 3 active, keeping compute the same; the latter is slightly worse. Their explanation: the shared expert cuts the number of possible combinations from 35,960 to 4,495—a drop of nearly 90%—and that loss of flexibility cancels out the benefit.",
+          "plain": {
+            "title": "Locking in one expert cuts the choices by 90%",
+            "text": "The expert every token must pass through effectively removes one freely chosen slot, and the number of combinations falls sharply.",
+            "pic": "omoe-shared"
+          }
+        },
+        {
+          "p": "**Token choice or expert choice?** The alternative is expert-choice routing: each expert picks a fixed number of tokens from a batch, which gives natural load balancing and runs about 20% faster (29,400 vs 24,400 tokens per GPU per second). But it is awkward for token-by-token generation and can leave some tokens unassigned. In the authors' setup, token-choice routing is better on all tasks."
+        },
+        {
+          "p": "**Sparse upcycling from a dense model**: the pretrained OLMo-1B (already trained on 2T tokens) has its feedforward layer copied into 8 experts and then continues training; the control group trains the same MoE architecture from scratch. The from-scratch model catches up after 500B tokens and begins to overtake around 600B, equivalent to 25% of the original dense model's compute. Earlier work by Komatsuzaki et al. had found the upcycling advantage could last up to 120%. In addition, upcycling inherits the original model's initialization and other settings, and since OLMoE is meant to train for two and a half times as much as OLMo-1B, the authors do not use it.",
+          "plain": {
+            "title": "The upcycling head start doesn't last",
+            "text": "Upcycled from a dense model, it starts ahead; but the from-scratch model catches up quickly—after about a quarter of the original model's compute—and then overtakes it.",
+            "pic": "omoe-upcycle"
+          }
+        },
+        {
+          "p": "**Load-balancing loss**: without it, nearly all tokens in the first layer crowd into one or two experts; the rest are almost unused and become 'dead weights' that only occupy memory, and both training and validation loss worsen. The authors also note that the loss forces experts to split work evenly and may limit specialization, and they suggest future work on removing it.",
+          "plain": {
+            "title": "Without balancing, the work piles onto one or two experts",
+            "text": "Without the balancing constraint, the router lazily sends tokens to the same one or two experts, while the rest simply occupy memory.",
+            "pic": "omoe-lbl"
+          }
+        },
+        {
+          "p": "**General settings**: the DCLM + Dolma mix is clearly better than the original Dolma 1.7, with the largest gain on MMLU; standard normal initialization starts to diverge after about 450B tokens, while truncated normal stays stable. Applying weight decay to the RMSNorm and embedding parameters also helps slightly, so all parameters are decayed. The authors note that initialization differences only become visible after hundreds of billions of tokens, which is exactly what makes pretraining ablations hard."
+        }
+      ]
+    },
+    {
+      "h": "Evaluation results",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Pretrained base model (selected)",
+            "subtitle": "From Table 4; 5-shot, evaluated by the authors under a uniform setup",
+            "columns": [
+              "Model",
+              "Active parameters",
+              "MMLU",
+              "HellaSwag"
+            ],
+            "rows": [
+              [
+                "OLMoE-1B-7B",
+                "1.3B",
+                "54.1",
+                "80.0"
+              ],
+              [
+                "DCLM-1B",
+                "1.4B",
+                "48.5",
+                "75.1"
+              ],
+              [
+                "Llama3.2-1B",
+                "1.2B",
+                "38.2",
+                "67.3"
+              ],
+              [
+                "OLMo-1B (0724)",
+                "1.3B",
+                "32.1",
+                "67.5"
+              ],
+              [
+                "JetMoE-2B-9B",
+                "2.2B",
+                "49.1",
+                "81.7"
+              ],
+              [
+                "Qwen1.5-3B-14B",
+                "2.7B",
+                "62.4",
+                "80.0"
+              ],
+              [
+                "Llama2-7B",
+                "6.7B",
+                "46.2",
+                "78.9"
+              ],
+              [
+                "OLMo-7B (0724)",
+                "6.9B",
+                "54.9",
+                "80.5"
+              ],
+              [
+                "Llama3.1-8B",
+                "8.0B",
+                "66.9",
+                "81.6"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            },
+            "note": "Table 4 also includes ARC, PIQA, and WinoGrande. Among models with under 2B active parameters, OLMoE ranks first on all six benchmarks; Qwen1.5-3B-14B, with twice the active parameters, is stronger."
+          }
+        },
+        {
+          "p": "**Base model**: OLMoE leads all models with under 2B active parameters, with MMLU 54.1, more than five points ahead of second-place DCLM-1B. It also beats Llama2-7B, which has about five times the active parameters, but trails Llama3.1-8B. The authors describe it as requiring roughly 6–7× less compute per forward pass.",
+          "plain": {
+            "title": "Best in the low-cost class",
+            "text": "The x-axis shows the parameters computed per token (further right is more expensive), and the y-axis is MMLU. OLMoE sits highest in the cheapest column; everything above it is more expensive.",
+            "pic": "omoe-mmlu"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Fine-tuned models (selected)",
+            "subtitle": "From Table 5; average of 7 benchmarks",
+            "columns": [
+              "Model",
+              "GSM8k",
+              "Alpaca",
+              "Average"
+            ],
+            "rows": [
+              [
+                "OLMoE base",
+                "3.0",
+                "-",
+                "-"
+              ],
+              [
+                "OLMoE +SFT",
+                "40.5",
+                "69.2",
+                "54.0"
+              ],
+              [
+                "OLMoE +DPO",
+                "45.5",
+                "84.0",
+                "57.7"
+              ],
+              [
+                "Qwen1.5 Chat",
+                "55.5",
+                "83.9",
+                "57.3"
+              ],
+              [
+                "DeepSeek Chat",
+                "46.5",
+                "74.8",
+                "57.0"
+              ],
+              [
+                "OLMo-7B +DPO",
+                "9.0",
+                "83.5",
+                "49.1"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "Qwen1.5 refers to Qwen1.5-3B-14B, DeepSeek to DeepSeekMoE-3B-16B, and Alpaca to AlpacaEval 1.0. The seven benchmarks are MMLU, GSM8k, BBH, HumanEval, AlpacaEval 1.0, XSTest, and IFEval. For OLMo-7B, DPO drops GSM8k from 25.0 to 9.0 and BBH from 35.7 to 16.6."
+          }
+        },
+        {
+          "p": "**Fine-tuned model**: instruction tuning improves every task; GSM8k jumps from 3.0 to 40.5, which the authors call more than a 10× improvement and attribute to the added math data. DPO mainly improves AlpacaEval, reaching 84.0. The final 7-benchmark average is 57.7, slightly above Qwen1.5-3B-14B Chat's 57.3, even though that model has about twice OLMoE's total and active parameters."
+        },
+        {
+          "p": "**Small adaptation experiments**: during fine-tuning, removing the load-balancing loss is actually better (54.0 vs 52.8 after instruction tuning, 57.7 vs 57.1 after DPO). The authors also note that the load-balancing loss itself falls slightly during fine-tuning (12.16 vs 12.22), suggesting expert assignments are already set early in pretraining. Fine-tuning from the annealed checkpoint is better than before annealing; KTO and DPO tie on average, and DPO is chosen because it scores higher on AlpacaEval."
+        }
+      ]
+    },
+    {
+      "h": "Routing analysis: what the experts specialize in",
+      "blocks": [
+        {
+          "p": "**Routing saturates early**: the authors define 'router saturation' as the share of the 8 expert choices made by an intermediate checkpoint that match the final model. Under random selection, that would be 12.5%. At the first 1% of training—5,000 steps, about 20B tokens—about 60% of choices already match the final model; by 40% of training, it reaches about 80%. Later layers saturate earlier; layer 0 is the exception and saturates much more slowly, which may explain why DeepSeekMoE avoids MoE in its first layer.",
+          "plain": {
+            "title": "Specialization is mostly set from the start",
+            "text": "A little way into training, most tokens already use the same experts they will use at the end; after that, the model mostly adjusts the proportions.",
+            "pic": "omoe-sat"
+          }
+        },
+        {
+          "p": "**Experts rarely co-occur**: measuring how often two experts in the same layer are selected together, most expert pairs almost never co-occur, suggesting little redundancy. In layers 7 and 15, a few groups of two or three experts are often selected together; for example, experts 48 and 23 have a co-activation rate of 60% and both specialize in connectives like 'Then' and 'Therefore'."
+        },
+        {
+          "p": "**Domain specialization**: in layer 0, almost all arXiv paper tokens—close to 100%—go to a single expert; in layer 7, GitHub and arXiv often share several experts. C4-style mixed web data is spread very evenly, showing the load-balancing loss at work. The same analysis on Mixtral-8x7B shows every expert close to average, with almost no specialization. The authors suspect this is because Mixtral was upcycled from the dense Mistral model, so all experts start from the same point.",
+          "plain": {
+            "title": "OLMoE's experts specialize; Mixtral's don't",
+            "text": "In OLMoE, one expert handles nearly all academic paper text; Mixtral's eight experts respond to all content about equally, more like copies of one another.",
+            "pic": "omoe-domain"
+          }
+        },
+        {
+          "p": "**Vocabulary specialization**: in later layers, experts specialize increasingly by the next token to be output, rather than by the input token. In layer 7, expert 27 handles about 90% of Cyrillic, Devanagari, and other non-Latin scripts; expert 43 handles place names; expert 4 handles units like sq and GHz, which is why it is often selected for papers and code; expert 3 handles family terms like 'mother' and 'brother', which is why it is often selected for books."
+        }
+      ]
+    },
+    {
+      "h": "Our own calculations and checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter counts check out",
+            "subtitle": "Estimated from the architecture in Appendix Table 10; our calculations",
+            "columns": [
+              "Component",
+              "Parameter count"
+            ],
+            "rows": [
+              [
+                "Attention per layer: 4 × 2,048²",
+                "≈ 16.78M"
+              ],
+              [
+                "Per expert: 3 × 2,048 × 1,024",
+                "≈ 6.29M"
+              ],
+              [
+                "64 experts + router per layer",
+                "≈ 403M"
+              ],
+              [
+                "Token embedding + output layer (not tied)",
+                "2 × 103M ≈ 206M"
+              ],
+              [
+                "Total parameters: 16 layers + vocabulary",
+                "≈ 6.92B, matching the paper's 6.9B"
+              ],
+              [
+                "Active parameters: 8 experts per layer",
+                "≈ 1.28B, matching 1.3B"
+              ],
+              [
+                "Active parameters excluding the embedding and output layer",
+                "≈ 1.08B, i.e. the '1B' in the model name."
+              ]
+            ],
+            "note": "The 8 active experts together equal a dense feedforward layer with an intermediate dimension of 8,192 (8 × 1,024), so per-token compute is the same as OLMo-1B."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Combinations and speed",
+            "subtitle": "Our calculations",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "C(8,2) / C(16,4) / C(32,4)",
+                "28 / 1,820 / 35,960"
+              ],
+              [
+                "C(64,8)",
+                "4,426,165,368"
+              ],
+              [
+                "Shared expert: C(31,3) ÷ C(32,4)",
+                "4,495 ÷ 35,960 = 0.125, a drop of 87.5%"
+              ],
+              [
+                "Dense ÷ MoE throughput: 37,500 ÷ 23,600",
+                "≈ 1.59"
+              ],
+              [
+                "3× token savings ÷ 1.59",
+                "≈ 1.9, i.e. \"about 2× faster\""
+              ],
+              [
+                "Expert-choice speedup: 29,400 ÷ 24,400",
+                "≈ 1.20, matching \"about 20% faster\""
+              ],
+              [
+                "Full training run: 5.133T ÷ (256 GPUs × 10 days)",
+                "≈ 23,200 tokens per GPU per second"
+              ]
+            ],
+            "note": "The last line roughly matches the 23,600 tokens per GPU per second measured in the controlled experiment, so the claim of \"about 10 days on 256 H100s\" is credible; it works out to about 61,000 H100-hours."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Data volume and training steps",
+            "subtitle": "Calculated from Tables 2 and 10; our calculations",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "5.133T ÷ 4,060B",
+                "≈ 1.26 epochs, matching \"1.3 epochs\""
+              ],
+              [
+                "Pretraining 5,033B + annealing 100B",
+                "5,133B, matching the main text"
+              ],
+              [
+                "Per step: 1,024 sequences × 4,096",
+                "≈ 4.19M tokens"
+              ],
+              [
+                "Total steps",
+                "≈ 1.22M steps"
+              ],
+              [
+                "One checkpoint every 5,000 steps",
+                "≈ 245, matching the 244 released"
+              ],
+              [
+                "Sum of the seven token rows in Table 2",
+                "4,068B; the table says 4,060B"
+              ]
+            ],
+            "note": "The sums of the token and byte counts in Table 2 are about 3,542B and 17,480 GB respectively; the table says 3,530B and 17,400 GB. The differences all come from rounding the largest DCLM row to three significant figures."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers that check out",
+            "subtitle": "Our calculations",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "Table 5, OLMoE + DPO, 7-benchmark average",
+                "57.70"
+              ],
+              [
+                "Table 5, Qwen1.5 Chat, 7-benchmark average",
+                "57.30"
+              ],
+              [
+                "GSM8k: 40.5 ÷ 3.0",
+                "13.5×"
+              ],
+              [
+                "Upgrade to the 0125 version: Table 16, 10-benchmark average",
+                "71.1 → 72.7"
+              ],
+              [
+                "Table 17 average: 0924 DPO → 0125 RLVR",
+                "39.8 → 49.8, exactly 10 points"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Publication**: The paper appeared as an oral at ICLR 2025.",
+            "**Molmo uses it as a backbone**: In the Molmo multimodal release the same month, the smallest model, MolmoE-1B, uses OLMoE-1B-7B as its language model (see our Molmo and PixMo close read).",
+            "**The 0125 version and a mobile app**: In January 2025, AI2 released an improved OLMoE-1B-7B-0125, switching the annealing phase to the Dolmino data used by OLMo 2 and the fine-tuning to the Tülu 3 recipe, which adds reinforcement learning with verifiable rewards. In February it released an open-source app that runs the model offline on iPhone. The second version of the paper adds this model in an appendix.",
+            "**FlexOlmo**: In July 2025, AI2 released FlexOlmo, applying the MoE structure to collaborative training where data never leaves each institution: different institutions each train one expert on their own data, the experts are then merged into a single model, and any expert can be dropped at inference time. The paper was published at NeurIPS 2025, with several OLMoE authors among its authors."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The appendix and main text disagree on the fine-tuning setup**: Section 4.3 and the Table 6 caption say the load-balancing loss is not used during fine-tuning, because leaving it out is better; Appendix B says it is \"added in both SFT and DPO\", citing Section 4.3's experiments. According to Table 7, the released model is the one without the load-balancing loss.",
+            "**The changelog fixes the learning rate, then gets it wrong**: The v2 changelog says Table 10's maximum learning rate is changed \"from 5.0E-04 to 4.0E-05\", but the peak learning rate in Table 10 is 4.0E-04; 4.0E-05 is the minimum. Appendix B still says the learning rate drops \"from 5.0E-04 to 0\" during annealing. At least one of the three is wrong.",
+            "**The \"first 1%\" of training is actually under half a percent**: The router saturation section says the first 1% of training is \"5,000 steps, about 20B tokens\". At about 4.19 million tokens per step and 5.133T tokens total, the full run is about 1.22 million steps, so 5,000 steps is only about 0.4%; the true 1% is more than 12,000 steps, or about 51B tokens. This does not weaken the \"routing saturates early\" conclusion—it means saturation happens even earlier.",
+            "**Two claims about OLMo-7B don't match**: The main text says OLMoE \"matches or surpasses\" OLMo-7B by the end of training, based on in-training evaluation curves, but in Table 4's uniform evaluation, OLMo-7B scores higher on five of six benchmarks, with OLMoE ahead only on PIQA.",
+            "**The \"1B\" and \"5T\" are both rounded**: The paper computes \"5T ÷ 1B\" to get about 5,000 tokens per parameter, then applies a compute scale of 3×10²². With the actual 1.3B active parameters and 5.133T tokens, the figures are about 3,900 tokens and 4.0×10²². Similarly, \"more than 7× fewer parameters than Llama3.1-8B\" and \"6–7× less compute per forward pass\" are based on 1B; using 1.3B gives about 6.2× versus Llama3.1-8B and about 5.2× versus Llama2-7B.",
+            "**The average lead is tiny**: OLMoE-Instruct is \"the highest on average among all compared models\", but it leads Qwen1.5-3B-14B Chat by only 0.4 points. Qwen is clearly stronger on MMLU (58.9 vs 51.9) and GSM8k (55.5 vs 45.5); OLMoE's edge comes from BBH, IFEval, and a few other benchmarks.",
+            "**Same number, two evaluation setups**: Table 5 says BBH is 3-shot; Table 7 says 0-shot. Yet the BBH scores for OLMoE are identical in both tables (37.0 after DPO).",
+            "**Minor typos**: Appendix I says the 0125 version improves MMLU by \"+2.1\", but according to Table 16 (54.1 → 56.3) it is +2.2; v2 also corrects OpenMoE's active parameter count in Table 4 from 2.9B to 2.6B."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and confirmed",
+            "list": [
+              "From the Table 10 architecture, total parameters are about 6.92B and active parameters about 1.28B, matching the paper; excluding the vocabulary gives about 1.08B active parameters—the \"1B\" in the name.",
+              "The combination counts and the fraction lost with a shared expert, seven eighths, both check out.",
+              "The throughput ratio of about 1.59 matches \"one-third the tokens, only about twice as fast\"; the expert-choice speedup of about 20% also checks out.",
+              "Training on 256 H100s for about 10 days gives a per-GPU throughput consistent with the controlled experiment; a checkpoint every 5,000 steps gives about 245, matching the 244 released.",
+              "The averages in Tables 5, 16, and 17 can be reproduced from their components, and the 0125 version's \"average gain of 10 points\" after fine-tuning is accurate."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you actually get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What do the \"1B\" and \"7B\" in the model name OLMoE-1B-7B refer to?",
+            "options": [
+              "It was trained on 1B and 7B tokens.",
+              "It uses about 1B parameters per token, with about 7B total parameters.",
+              "1 shared expert and 7 routed experts.",
+              "1B is the vocabulary size."
+            ],
+            "answer": 1,
+            "why": "Total parameters: 6.9B; active parameters: 1.3B (about 1.08B excluding the vocabulary)."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does the MoE match the dense model with a third of the tokens, but only save about half the training time?",
+            "options": [
+              "Because it made a math error.",
+              "It has to store 7B parameters in memory and processes fewer tokens per GPU per second.",
+              "Because it used more GPUs.",
+              "Because it trained for more epochs."
+            ],
+            "answer": 1,
+            "why": "23,600 vs 37,500: throughput differs by about 1.59×."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why did the authors not use a shared expert?",
+            "options": [
+              "The shared expert was too large to fit.",
+              "It was slightly worse in experiments, and it cut the number of possible combinations by almost 90%.",
+              "DeepSeek does not allow it.",
+              "A shared expert cannot be trained."
+            ],
+            "answer": 1,
+            "why": "Combinations fall from 35,960 to 4,495."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In this paper's experiments, how long did the advantage of upcycling a dense model into an MoE last?",
+            "options": [
+              "Forever.",
+              "About 25% of the original model's compute; after that the from-scratch model caught up and overtook it.",
+              "120% of the original model's compute.",
+              "There was no advantage at all."
+            ],
+            "answer": 1,
+            "why": "The 120% figure is the earlier finding from Komatsuzaki et al."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Which costs do active parameters and total parameters each determine?",
+            "Why do finer-grained experts help, but splitting beyond 64 is not really worth it?",
+            "What problem does the load-balancing loss solve, and what limitation might it introduce?",
+            "Why do the authors think Mixtral's experts show no clear specialization?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "OLMoE: Open Mixture-of-Experts Language Models (arXiv:2409.02060v2)",
+      "publisher": "arXiv",
+      "date": "2025-03-03",
+      "url": "https://arxiv.org/abs/2409.02060"
+    },
+    "note": "This article is based on the second arXiv version. Parameter estimates, combination counts, throughput ratios, training step and checkpoint counts, and table average recalculations are ours. The ICLR 2025 publication, iOS app release, FlexOlmo, and other later developments come from public sources and are not in the paper."
+  },
+  "claims": [
+    {
+      "text": "6.9B total parameters.",
+      "value": "6.9B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "5.1 trillion tokens with 6.9B total parameters, of which only 1.3B are activated",
+      "as_written": "6.9B"
+    },
+    {
+      "text": "1.3B active parameters.",
+      "value": "1.3B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "5.1 trillion tokens with 6.9B total parameters, of which only 1.3B are activated",
+      "as_written": "1.3B"
+    },
+    {
+      "text": "5.1 trillion tokens.",
+      "value": "5.1 trillion",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "5.1 trillion tokens with 6.9B total parameters, of which only 1.3B are activated",
+      "as_written": "5.1 trillion"
+    },
+    {
+      "text": "64 experts, 8 selected.",
+      "value": "64",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "we employ 64 small experts in each layer with 8 be-",
+      "as_written": "64"
+    },
+    {
+      "text": "244 intermediate checkpoints.",
+      "value": "244",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "244"
+    },
+    {
+      "text": "Intermediate dimension 1,024.",
+      "value": "1,024",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "1,024"
+    },
+    {
+      "text": "Load-balancing loss weight 0.01.",
+      "value": "0.01",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "0.01"
+    },
+    {
+      "text": "z-loss weight 0.001.",
+      "value": "0.001",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "0.001"
+    },
+    {
+      "text": "Total data 4,060B.",
+      "value": "4,060",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "4,060B"
+    },
+    {
+      "text": "Training on 5.133T tokens.",
+      "value": "5.133T",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "train for a total of 5.133T tokens",
+      "as_written": "5.133T"
+    },
+    {
+      "text": "About 1.3 epochs.",
+      "value": "1.3 epochs",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "1.3 epochs"
+    },
+    {
+      "text": "Annealing: 100B tokens.",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "During our annealing phase (final 100B tokens)",
+      "as_written": "100B"
+    },
+    {
+      "text": "ε from 1E-05 to 1E-08.",
+      "value": "1E-08",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "In Figure 19, we find that decreasing eps to the recommended default of 1E-08 [83] significantly",
+      "as_written": "1E-08"
+    },
+    {
+      "text": "RMSNorm cuts throughput by 15%.",
+      "value": "15%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "put by 15%, we train our final model with RMSNorm",
+      "as_written": "15%"
+    },
+    {
+      "text": "QK-Norm cuts throughput by nearly 10%.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "despite it reducing throughput by almost 10%",
+      "as_written": "nearly 10%"
+    },
+    {
+      "text": "z-loss cuts throughput by about 2%.",
+      "value": "2%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "despite it reducing throughput by ∼2%",
+      "as_written": "about 2%"
+    },
+    {
+      "text": "Controlled experiment: 130B tokens.",
+      "value": "130B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "130B"
+    },
+    {
+      "text": "About one-third of the tokens.",
+      "value": "3× fewer",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "mance with ∼3× fewer tokens",
+      "as_written": "one-third"
+    },
+    {
+      "text": "23,600 vs 37,500 tokens per GPU per second.",
+      "value": "37,500",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "second per GPU for the MoE vs. 37,500 for dense)",
+      "as_written": "37,500"
+    },
+    {
+      "text": "23,600.",
+      "value": "23,600",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "23,600"
+    },
+    {
+      "text": "Only about 2× faster.",
+      "value": "2× faster",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "performance of the dense model only ∼2× faster",
+      "as_written": "2×"
+    },
+    {
+      "text": "35,960 combinations.",
+      "value": "35, 960",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "35,960"
+    },
+    {
+      "text": "Going from 8 to 32 experts improves by about 10%.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "improvement of around 10% on HellaSwag",
+      "as_written": "about 10%"
+    },
+    {
+      "text": "Going to 64 experts adds only 1–2%.",
+      "value": "1–2%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "binations) improves downstream metrics by a smaller amount of 1–2%",
+      "as_written": "1–2%"
+    },
+    {
+      "text": "Optimal expert count: 256.",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "256"
+    },
+    {
+      "text": "Shared expert cuts combinations by nearly 90%.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "eliminates almost 90% of possible",
+      "as_written": "nearly 90%"
+    },
+    {
+      "text": "More than 4.4 billion combinations.",
+      "value": "4, 426, 165, 368",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "4.4 billion"
+    },
+    {
+      "text": "4,495 combinations.",
+      "value": "4, 495",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "4,495"
+    },
+    {
+      "text": "Expert-choice routing is about 20% faster.",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We confirm findings that EC runs around 20% faster at 29,400 tokens",
+      "as_written": "about 20%"
+    },
+    {
+      "text": "29,400 vs 24,400.",
+      "value": "29,400",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We confirm findings that EC runs around 20% faster at 29,400 tokens",
+      "as_written": "29,400"
+    },
+    {
+      "text": "24,400.",
+      "value": "24,400",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "24,400"
+    },
+    {
+      "text": "Catches up after 500B tokens.",
+      "value": "500B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We find that after 500B tokens, an otherwise equivalent MoE trained from scratch already catches",
+      "as_written": "500B"
+    },
+    {
+      "text": "Overtakes at 600B tokens.",
+      "value": "600B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "around 600B tokens, the MoE from scratch starts outperforming the upcycled MoE",
+      "as_written": "600B"
+    },
+    {
+      "text": "About 25% of the compute, compared with 120%.",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "requires 25% of the compute budget of the original dense model to catch up as opposed to the 120%",
+      "as_written": "25%"
+    },
+    {
+      "text": "Komatsuzaki et al.: 120%.",
+      "value": "120%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "requires 25% of the compute budget of the original dense model to catch up as opposed to the 120%",
+      "as_written": "120%"
+    },
+    {
+      "text": "Normal initialization diverges after about 450B tokens.",
+      "value": "450 billion",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "tions only becomes clear at around 450 billion tokens",
+      "as_written": "450 billion"
+    },
+    {
+      "text": "OLMoE MMLU: 54.1.",
+      "value": "54.1",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "54.1"
+    },
+    {
+      "text": "DCLM-1B: 48.5.",
+      "value": "48.5",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "48.5"
+    },
+    {
+      "text": "Qwen1.5-3B-14B: 62.4.",
+      "value": "62.4",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "62.4"
+    },
+    {
+      "text": "Llama2-7B: 46.2.",
+      "value": "46.2",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "46.2"
+    },
+    {
+      "text": "6–7× less compute per forward pass.",
+      "value": "6–7×",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We find that despite requiring ∼6–7× less compute per forward pass",
+      "as_written": "6–7×"
+    },
+    {
+      "text": "More than 7× fewer parameters than Llama3.1-8B.",
+      "value": "7×",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "performance compared to models that use >7× more parameters, such as Llama3.1-8B",
+      "as_written": "7×"
+    },
+    {
+      "text": "GSM8k: 3.0 → 40.5.",
+      "value": "40.5",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "40.5"
+    },
+    {
+      "text": "GSM8k: more than 10×.",
+      "value": "10×",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We observe a >10× gain",
+      "as_written": "10×"
+    },
+    {
+      "text": "AlpacaEval: 84.0.",
+      "value": "84%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "The 84% score on AlpacaEval",
+      "as_written": "84.0"
+    },
+    {
+      "text": "7-benchmark average: 57.7.",
+      "value": "57.7",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "57.7"
+    },
+    {
+      "text": "Qwen Chat: 57.3.",
+      "value": "57.3",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "57.3"
+    },
+    {
+      "text": "Without LBL: 54.0 vs 52.8.",
+      "value": "52.8",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "52.8 after instruction tuning (SFT) and 57.7 vs.",
+      "as_written": "52.8"
+    },
+    {
+      "text": "54.0.",
+      "value": "54.0",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "using it leads to better performance (54.0 vs.",
+      "as_written": "54.0"
+    },
+    {
+      "text": "57.1.",
+      "value": "57.1",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "57.1"
+    },
+    {
+      "text": "LBL: 12.16 vs 12.22.",
+      "value": "12.16",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "data (§2), we find that the loss actually decreases slightly during SFT (12.16 vs. 12.22)",
+      "as_written": "12.16"
+    },
+    {
+      "text": "Random router saturation: 12.5%.",
+      "value": "12.5%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "experts, random routing equals a saturation of 1/64 = 1.6% for k = 1 and 8/64 = 12.5% for k = 8.",
+      "as_written": "12.5%"
+    },
+    {
+      "text": "At the \"first 1%\": 5,000 steps, 20B tokens, about 60%.",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "In Figure 20 we find that after 1% of pretraining (5000 steps or 20B tokens), up to ∼60% of routing",
+      "as_written": "about 60%"
+    },
+    {
+      "text": "First 1%.",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "In Figure 20 we find that after 1% of pretraining (5000 steps or 20B tokens), up to ∼60% of routing",
+      "as_written": "1%"
+    },
+    {
+      "text": "At 40% of training: about 80%.",
+      "value": "80%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "about 80%"
+    },
+    {
+      "text": "40%.",
+      "value": "40%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "40%"
+    },
+    {
+      "text": "Experts 48 and 23: 60% co-activation.",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "with a high co-activation of 60%",
+      "as_written": "60%"
+    },
+    {
+      "text": "arXiv: close to 100%.",
+      "value": "100%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "of scientific text, the first expert in layer 0 is nearly 100% specialized",
+      "as_written": "close to 100%"
+    },
+    {
+      "text": "Expert 27: about 90%.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "At ∼90%, expert 27 specializes the most",
+      "as_written": "about 90%"
+    },
+    {
+      "text": "Appendix B: LBL added in both SFT and DPO.",
+      "value": "SFT and DPO",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "our annealed checkpoint, and we include the load balancing loss during both SFT and DPO",
+      "as_written": "SFT and DPO"
+    },
+    {
+      "text": "Changelog: 5.0E-04 → 4.0E-05.",
+      "value": "4.0E-05",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "Corrected our max LR in Table 10 from 5.0E-04 to 4.0E-05",
+      "as_written": "4.0E-05"
+    },
+    {
+      "text": "Peak learning rate: 4.0E-04.",
+      "value": "4.0E-04",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "4.0E-04"
+    },
+    {
+      "text": "Appendix B: annealing learning rate from 5.0E-04 to 0.",
+      "value": "5.0E-04",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "For the final 100B tokens, we decay the learning rate linearly from 5.0E-04 to 0.",
+      "as_written": "5.0E-04"
+    },
+    {
+      "text": "5,000 tokens per parameter.",
+      "value": "5,000 (5T / 1B)",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "5,000 (5T / 1B). There are likely benefits to training even longer, but to what degree overtraining is",
+      "as_written": "5,000"
+    },
+    {
+      "text": "256 H100s for about 10 days.",
+      "value": "256 H100",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "We pretrain OLM O E-1B-7B on 256 H100 GPUs for approximately 10 days with NV-",
+      "as_written": "256"
+    },
+    {
+      "text": "Qwen Chat MMLU: 58.9.",
+      "value": "58.9",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "58.9"
+    },
+    {
+      "text": "Qwen Chat GSM8k: 55.5.",
+      "value": "55.5",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "55.5"
+    },
+    {
+      "text": "MMLU: +2.1.",
+      "value": "+2.1",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "datasets like MMLU (+2.1).",
+      "as_written": "+2.1"
+    },
+    {
+      "text": "0125 version MMLU: 56.3.",
+      "value": "56.3",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "56.3"
+    },
+    {
+      "text": "Average: +1.6.",
+      "value": "+1.6",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "is a notable improvement over the previous iteration being better on average (+1.6) and notable",
+      "as_written": "+1.6"
+    },
+    {
+      "text": "10-point gain.",
+      "value": "10-point",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "significantly better, with a 10-point gain on the benchmark average.",
+      "as_written": "10 points"
+    },
+    {
+      "text": "OpenMoE: 2.9B → 2.6B.",
+      "value": "2.9B",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "quote": "Corrected OpenMoE active parameters in Table 4 from 2.9B to 2.6B",
+      "as_written": "2.9B"
+    },
+    {
+      "text": "OLMo-7B GSM8k after DPO: 9.0.",
+      "value": "9.0",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "9.0"
+    },
+    {
+      "text": "BBH: 16.6.",
+      "value": "16.6",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "16.6"
+    },
+    {
+      "text": "Table 2 bytes: 17,400.",
+      "value": "17,400",
+      "source_url": "https://arxiv.org/abs/2409.02060",
+      "as_written": "17,400"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "5e0e6ac4b61513b4"
+}

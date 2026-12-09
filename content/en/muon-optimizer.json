@@ -1,0 +1,734 @@
+{
+  "slug": "muon-optimizer",
+  "category": "paper",
+  "publisher": "Moonshot AI",
+  "date": "2025-02-24",
+  "title": "Muon is Scalable, explained: the optimizer that orthogonalizes updates and reaches 16B",
+  "summary": "Moonshot AI found two changes that make Muon stable at large scale: adding weight decay and aligning update scale with AdamW by matrix shape. It then used Muon to train Moonlight, a 16B mixture-of-experts model. Our own recalculation from the paper's scaling-law formulas finds that the \"52% of the compute\" ratio grows with scale, reaching about 60% at Moonlight's size.",
+  "ai_summary": "Muon is Scalable for LLM Training (Moonshot AI, UCLA, 2025) studies how to scale the Muon optimizer to LLM training. Muon uses Newton-Schulz iterations to orthogonalize a momentum matrix before updating weights. The authors find that weight decay is necessary and that each matrix's update RMS should be adjusted to about 0.2 by shape so it matches AdamW and can reuse AdamW hyperparameters directly; they also build a distributed version based on ZeRO-1. Scaling-law experiments show Muon needs roughly 52% of AdamW's compute. A 5.7T-token mixture-of-experts model called Moonlight (3B active, 16B total) trained with Muon leads among models of comparable size.",
+  "brief": [
+    "Question: Muon performs well on small models, but can it be used for training models with billions of parameters and trillions of tokens?",
+    "Method: add weight decay; align update scale with AdamW by matrix shape; implement a distributed Muon; run scaling-law comparisons; train Moonlight, a 16B mixture-of-experts model.",
+    "Result: reaching the same loss takes about 52% of AdamW's compute; at matched settings, code and math improve the most; Moonlight leads among models of its size.",
+    "Details: by the paper's formulas, the compute ratio rises with scale, to about 60% at Moonlight's scale. Fine-tuning Qwen2.5-7B with Muon is slightly below AdamW on all four benchmarks; BBH actually drops."
+  ],
+  "paper": {
+    "title": "Muon is Scalable for LLM Training",
+    "authors": "Jingyuan Liu, Jianlin Su, Xingcheng Yao, et al. (Moonshot AI, UCLA)",
+    "org": "Moonshot AI",
+    "venue": "Technical report",
+    "year": 2025,
+    "arxiv": "2502.16982",
+    "url": "https://arxiv.org/abs/2502.16982"
+  },
+  "cover": {
+    "headline": "Muon: orthogonalized updates",
+    "highlight": "Adding weight decay, aligning with AdamW, and scaling to 16B",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Momentum matrix"
+        },
+        {
+          "label": "Orthogonalization",
+          "tone": "hi"
+        },
+        {
+          "label": "Weight update"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "Bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "Muon is Scalable for LLM Training is a February 2025 technical report by researchers at Moonshot AI and UCLA, including Jianlin Su and Zhilin Yang. Muon is an optimizer proposed by Keller Jordan and colleagues in a late-2024 blog post. It performed well in small-model training speed competitions, but no one had shown it could handle large-scale training with billions of parameters and trillions of tokens. This report sets out to answer that question."
+        },
+        {
+          "p": "Almost everyone trains large models with AdamW. The optimizer determines how weights are updated from gradients at each step; a more efficient optimizer means training an equally good model with less compute. Moonshot AI identified two key changes that make Muon stable at large scale, then used it to train Moonlight, a 16B-parameter mixture-of-experts model. The weights, intermediate checkpoints, and distributed implementation are all open source."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "Muon does not adjust updates element-by-element the way AdamW does. Instead it \"orthogonalizes\" the update to the whole weight matrix, so that every direction moves with a similar step size. The authors found that scaling it up requires adding weight decay and rescaling updates by matrix shape to match AdamW, which lets them reuse AdamW's learning rate and weight decay directly. Scaling-law experiments show Muon needs only about 52% of AdamW's compute to reach the same loss, and Moonlight, trained on 5.7T tokens with Muon, leads among models of its size. Our own recalculation from the paper's fitted formulas finds that this ratio rises with scale, reaching about 60% at Moonlight's size; fine-tuning an off-the-shelf Qwen2.5-7B with Muon is slightly below AdamW on all four metrics."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know first",
+            "list": [
+              "**Optimizer**: determines how gradients update model weights at each step. AdamW estimates an appropriate step size for each parameter individually and stores two additional states the size of the model.",
+              "**Singular value decomposition**: any matrix can be factored into \"rotation × scaling × rotation\"; the scaling factors are the singular values. Large differences among singular values mean the update travels almost entirely along a few directions.",
+              "**Orthogonalization**: set all singular values of a matrix to 1, keeping the directions and removing the uneven stretching."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "How Muon works",
+      "blocks": [
+        {
+          "formula": {
+            "expr": "W ← W − η·NS(M)",
+            "parts": [
+              {
+                "sym": "M",
+                "desc": "Gradient momentum: M ← μ·M + gradient, with μ = 0.95"
+              },
+              {
+                "sym": "NS",
+                "desc": "Newton-Schulz iterations: approximately orthogonalize M to get the update direction"
+              },
+              {
+                "sym": "η",
+                "desc": "Learning rate"
+              }
+            ],
+            "note": "The actual implementation uses Nesterov-style momentum; Muon is used only for two-dimensional weight matrices, while embeddings, the output layer, and RMSNorm parameters still use AdamW."
+          }
+        },
+        {
+          "p": "**Orthogonalized updates**: in an ordinary gradient update matrix, the singular values often differ a lot, so weights change mainly along a few directions. Muon takes the momentum matrix M, computes its SVD UΣVᵀ, and keeps only UVᵀ—equivalent to setting all singular values to 1. Exact SVD is too slow, so Muon approximates it with Newton-Schulz iterations: first divide the matrix by its norm, then repeatedly apply aX + b(XXᵀ)X + c(XXᵀ)²X. The paper follows Keller Jordan's coefficients a = 3.4445, b = -4.7750, c = 2.0315 with 5 iterations; the authors tried 10 iterations, which was more accurate but did not improve training.",
+          "plain": {
+            "title": "Let every direction move",
+            "text": "The left panel is an ordinary update: a few directions dominate. Muon flattens them so every direction takes a similar step. This figure simulates 5 iterations with the paper's coefficients: the result is not exactly 1, but roughly 0.7 to 1.1.",
+            "pic": "muo-ortho"
+          }
+        },
+        {
+          "p": "**Muon through the lens of norms**: the authors cite Bernstein et al. and view optimization as \"steepest descent under some norm constraint.\" Adam corresponds to an element-wise max norm; Muon corresponds to the matrix's spectral norm. A network's weight matrix is a linear operator on vectors, so constraining its update with the spectral norm is more natural."
+        }
+      ]
+    },
+    {
+      "h": "Two key changes for scaling up",
+      "blocks": [
+        {
+          "p": "**Adding weight decay**: Muon is much better than AdamW at small scale, but the authors found the advantage shrinks as models and data grow: the weights and per-layer output RMS keep growing, eventually exceeding the range bf16 can represent precisely. The fix is AdamW-style weight decay. In an experiment with an 800M-parameter model trained on 100B tokens (about 5× the optimal data amount), Muon without weight decay converges faster early on—at step 24,000 its validation loss is ahead by 0.023—but the weight-decayed version later overtakes it, leading by 0.017 at step 66,000, and also beats AdamW.",
+          "plain": {
+            "title": "Fast early, brakes later",
+            "text": "Without weight decay, Muon learns faster at first, but the weights keep growing and the weight-decayed version eventually overtakes it.",
+            "pic": "muo-wd"
+          }
+        },
+        {
+          "p": "**Adjusting update scale by shape**: after orthogonalization, the root-mean-square (RMS) of the update to an A × B matrix is 1/√max(A, B), so it depends on shape. Large matrices (such as dense MLP layers) get updates that are too small; small matrices (such as treating each KV head as a separate matrix) get updates that are too large—both cause problems. The authors multiply each matrix's update by 0.2·√max(A, B), making every matrix's update RMS about 0.2, inside AdamW's usual 0.2–0.4 range. Muon can then reuse learning rates and weight decay tuned for AdamW without a new hyperparameter search.",
+          "plain": {
+            "title": "Large matrix, small matrix, same step size",
+            "text": "In the original Muon, the larger the matrix, the smaller the update at each step. Multiplying by a shape-dependent factor makes all matrices update at the same scale, aligned with AdamW.",
+            "pic": "muo-rms"
+          }
+        },
+        {
+          "p": "**Two kinds of validation**: appendix experiments set Muon's update RMS to five levels from 0.05 to 0.8; 0.2 and 0.4 perform similarly and best, both clearly beating AdamW. Main-text experiments compare three control methods: \"adjust learning rate by shape\" and \"directly normalize the update\" are equally effective and both beat uniform scaling by hidden dimension. The authors choose the former because it is computationally cheaper."
+        },
+        {
+          "p": "**Distributed implementation**: large-model training commonly uses ZeRO-1 to shard optimizer state across data-parallel GPUs. AdamW is element-wise, so each shard can be computed directly; Muon needs the full matrix for orthogonalization. The authors add one step: the sharded momentum is gathered within the data-parallel group into a full matrix, and after computing the update each rank keeps only its own shard. Muon needs only one momentum state (AdamW needs two), so its optimizer-state memory is half of AdamW's. The extra communication uses bf16, and total communication is 1–1.25× AdamW's. The optimizer step usually accounts for only 1–3% of a training iteration.",
+          "plain": {
+            "title": "One extra gather, for a full matrix",
+            "text": "Each GPU first combines its shard into the full matrix, then after orthogonalization keeps only what it needs. The extra communication is small—at most 1.25× AdamW.",
+            "pic": "muo-comm"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Scaling laws: how much compute is saved",
+      "blocks": [
+        {
+          "p": "**A fair comparison**: the authors first ran a careful grid search for AdamW, choosing the best model size, data amount, learning rate, and batch size under each compute budget, then trained five dense Llama-style models from 399M to 1.5B parameters. Muon directly reuses AdamW's optimal hyperparameters without further tuning. The fitted loss formulas are: Muon, 2.506 × C^-0.052; AdamW, 2.608 × C^-0.054, where C is in PFLOP/s-day. From this, the authors say Muon needs only about 52% of AdamW's training compute to match its performance—about 2× efficiency."
+        },
+        {
+          "p": "**That ratio is not constant**: the two formulas have different exponents (0.052 vs. 0.054), so the compute saved by Muon relative to AdamW changes with scale. Our recalculation from the paper's formulas: at the scales of the five models they actually trained, Muon needs about 44–49% of AdamW's compute; the 52% figure corresponds to roughly 19 PFLOP/s-day, several times larger than their largest experiment; at Moonlight's training scale (about 890 PFLOP/s-day), the ratio rises to about 60%, or about 1.66× efficiency. The exponents are reported to only three decimal places, so this kind of extrapolation is sensitive and should not be treated as exact. The trend is clear: the larger the scale, the smaller the advantage.",
+          "plain": {
+            "title": "The bigger the scale, the smaller the savings",
+            "text": "The horizontal axis is training compute; the vertical axis is the compute Muon needs to reach the same loss, as a fraction of AdamW's compute. By the paper's own formulas, that fraction rises with scale.",
+            "pic": "muo-ratio"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Moonlight: training a 16B model with Muon",
+      "blocks": [
+        {
+          "p": "**Model and training**: Moonlight follows the DeepSeek-V3-Small architecture and is a mixture-of-experts model: excluding embeddings, it has 2.24B active and 15.29B total parameters (with embeddings, about 3B/16B). Training has three phases: the first 33B tokens raise the learning rate to 4.2e-4; from there to 5.2T tokens it cosine-decays to 4.2e-5; the final 500B tokens use the highest-quality math, code, and reasoning data while the learning rate drops to 0. The authors did not use multi-token prediction. To make the MoE layer's output magnitude similar to a dense model, they set the gating scaling factor to 2.446."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "At 1.2T tokens: same model, same data, only the optimizer changes",
+            "subtitle": "From Table 4 of the paper.",
+            "columns": [
+              "Benchmark",
+              "AdamW",
+              "Muon",
+              "Diff"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "60.2",
+                "60.4",
+                "+0.2"
+              ],
+              [
+                "MMLU-pro",
+                "26.8",
+                "28.1",
+                "+1.3"
+              ],
+              [
+                "BBH",
+                "45.3",
+                "43.2",
+                "−2.1"
+              ],
+              [
+                "HumanEval",
+                "29.3",
+                "37.2",
+                "+7.9"
+              ],
+              [
+                "MBPP",
+                "49.2",
+                "52.9",
+                "+3.7"
+              ],
+              [
+                "GSM8K",
+                "43.8",
+                "45.0",
+                "+1.2"
+              ],
+              [
+                "MATH",
+                "16.1",
+                "19.8",
+                "+3.7"
+              ],
+              [
+                "C-Eval",
+                "57.2",
+                "59.9",
+                "+2.7"
+              ]
+            ],
+            "note": "All are intermediate checkpoints at 1.2T tokens, before the learning rate has decayed. The table also includes TriviaQA, CMath, and CMMLU, where Muon is higher by 0.7, 2.4, and 0.6 points, respectively."
+          }
+        },
+        {
+          "p": "**A matched comparison**: at 1.2T tokens, the AdamW-trained control model Moonlight-A already beats DeepSeek-V3-Small (1.33T tokens). Switching to Muon makes 10 of 11 benchmarks higher, with the largest gains in code (HumanEval up 7.9 points) and math; the authors also say Muon is especially strong in math and code. However, BBH is 2.1 points lower, and MMLU is only 0.2 points higher.",
+          "plain": {
+            "title": "Code and math improve the most",
+            "text": "Same model, same data, only the optimizer changed. Green marks benchmarks where Muon is better; red marks where it is worse.",
+            "pic": "muo-moonlight"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "After 5.7T tokens: comparison with models of similar size (excerpt)",
+            "subtitle": "From Table 5 of the paper.",
+            "columns": [
+              "Benchmark",
+              "Llama",
+              "Qwen",
+              "This work"
+            ],
+            "rows": [
+              [
+                "token",
+                "9T",
+                "18T",
+                "5.7T"
+              ],
+              [
+                "MMLU",
+                "54.7",
+                "65.6",
+                "70.0"
+              ],
+              [
+                "MMLU-pro",
+                "25.0",
+                "34.6",
+                "42.4"
+              ],
+              [
+                "BBH",
+                "46.8",
+                "56.3",
+                "65.2"
+              ],
+              [
+                "HumanEval",
+                "28.0",
+                "42.1",
+                "48.1"
+              ],
+              [
+                "GSM8K",
+                "34.0",
+                "79.1",
+                "77.4"
+              ],
+              [
+                "MATH",
+                "8.5",
+                "42.6",
+                "45.3"
+              ]
+            ],
+            "note": "Llama refers to Llama3.2-3B, Qwen to Qwen2.5-3B, and This work to Moonlight; the token row shows training tokens. DeepSeek-V2-Lite (AdamW), with the same architecture and 5.7T tokens, scores 58.3 on MMLU. Moonlight is a mixture-of-experts model with 15.29B total parameters—far more than the two dense models—although its active parameters per token are similar."
+          }
+        },
+        {
+          "p": "**After full training**: trained on 5.7T tokens, Moonlight beats Llama3.2-3B and Qwen2.5-3B on most benchmarks, even though those models used 9T and 18T tokens; it is slightly below Qwen2.5-3B on GSM8K. The authors also place it on an MMLU-versus-training-compute plot, where it pushes the Pareto frontier forward."
+        }
+      ]
+    },
+    {
+      "h": "Other findings",
+      "blocks": [
+        {
+          "p": "**Richer weight \"directions\"**: the authors compute the entropy of the singular values of each weight matrix, a measure of how evenly the singular values are distributed. Across 1.2T tokens of training, entropy is higher with Muon than with AdamW for every weight-matrix type, with the largest difference in routers; more than 90% of matrices have higher entropy under Muon. The authors see this as evidence that Muon allows weights to update along more directions, which may particularly benefit mixture-of-experts models.",
+          "plain": {
+            "title": "Flatter singular values, more directions",
+            "text": "Sort the singular values of a trained weight matrix from large to small: AdamW's curve drops quickly, while Muon's is flatter, meaning more directions are doing useful work.",
+            "pic": "muo-spectrum"
+          }
+        },
+        {
+          "p": "**Use the same optimizer for pretraining and fine-tuning**: instruction-tuning the two 1.2T checkpoints on Tulu 3 data finds that Muon pretraining plus Muon fine-tuning is best (GSM8K 68.0). But Muon pretraining followed by AdamW fine-tuning, or AdamW pretraining followed by Muon fine-tuning, shows no clear advantage. Fine-tuning an off-the-shelf Qwen2.5-7B with Muon is \"comparable\" to AdamW fine-tuning. The authors conclude that Muon is best adopted from pretraining onward.",
+          "plain": {
+            "title": "The same key for both stages",
+            "text": "Using Muon for both pretraining and fine-tuning works best; switching optimizers between stages removes the advantage.",
+            "pic": "muo-sft"
+          }
+        },
+        {
+          "p": "**Training stability**: Moonlight's training showed no loss or gradient-norm spikes. But the authors note in the appendix that early in training the maximum attention scores in some layers kept rising above 100, and AdamW controlled this better; only about one in ten thousand scores exceed 100, and they gradually fall back as training continues. Applying weight decay to the RMSNorm scaling parameters is also critical for stable training."
+        }
+      ]
+    },
+    {
+      "h": "Checks and recalculations",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Given the Table 3 formulas, how much of AdamW's compute does Muon need?",
+            "subtitle": "Our calculation; C is in PFLOP/s-day.",
+            "columns": [
+              "Training compute C",
+              "Corresponding scale",
+              "Ratio",
+              "Efficiency"
+            ],
+            "rows": [
+              [
+                "0.25",
+                "399M × 8.92B",
+                "44%",
+                "2.27×"
+              ],
+              [
+                "4.05",
+                "1.5B × 38.91B",
+                "49%",
+                "2.04×"
+              ],
+              [
+                "≈ 19",
+                "—",
+                "52%",
+                "1.92×"
+              ],
+              [
+                "≈ 887",
+                "Moonlight: 2.24B × 5.7T",
+                "60%",
+                "1.66×"
+              ]
+            ],
+            "note": "Algorithm: given AdamW's compute, solve for the compute Muon needs to reach the same loss. The two formulas' exponents differ by only 0.002, but on a log scale that difference accumulates, so the ratio rises with scale."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers worth checking",
+            "subtitle": "Our calculations",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "Update RMS of an A × B orthogonal matrix",
+                "√(1/max(A, B)); after multiplying by 0.2·√max(A, B), it becomes 0.2"
+              ],
+              [
+                "Gating scaling factor (64 experts, select 6)",
+                "Simulating with the appendix code gives about 2.446, matching the main text."
+              ],
+              [
+                "Communication: (4 + 2 + 4) ÷ (4 + 4)",
+                "1.25, matching the upper bound in the main text."
+              ],
+              [
+                "First 33B tokens: 2k steps × 2,048 sequences × 8K length",
+                "About 33.6B, matching the main text."
+              ],
+              [
+                "Table 9: N(C) coefficient × D(C) coefficient",
+                "0.0483359 × 3.4480927 ≈ 1/6, consistent with C = 6ND."
+              ],
+              [
+                "Optimal data amount for the 800M model (per Table 9)",
+                "About 20.8B; 100B is about 4.8× that, matching the \"about 5×\" in the main text."
+              ]
+            ],
+            "note": "Five Newton-Schulz iterations simulated with the paper's coefficients: initial singular values between 0.05 and 1 end up around 0.7 to 1.1; only an extremely small singular value like 0.001 reaches only about 0.47 after five steps."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Kimi K2 adopted an improved version**: In July 2025, Moonshot AI released Kimi K2, a mixture-of-experts model with about one trillion total parameters and 32B active parameters, pretrained for 15.5T tokens with an improved Muon variant called MuonClip—with no loss spikes throughout training. The QK-Clip added in MuonClip directly addresses the oversized attention scores mentioned in this paper's appendix: after each Muon update, it checks attention scores and shrinks the query and key weights when they are too large.",
+            "**Muon has been adopted by more teams**: Since this paper, Muon and its variants have started appearing in other teams' large-model training and follow-up research, and a growing number of papers analyze or improve it.",
+            "**Two open questions**: The authors note in the discussion that Muon still has to be mixed with AdamW (embeddings, the output layer, etc. are still handled by AdamW), and that how to fine-tune the many existing models pretrained with AdamW using Muon still needs research."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The \"52%\" figure holds at only one scale**: The two formulas in Table 3 have different exponents, so the compute Muon needs relative to AdamW rises with scale. By the paper's formulas, it is about 44–49% at the scales they actually tested, and about 60% at Moonlight's scale. The \"about 2× efficiency\" from the abstract is roughly 1.66× at Moonlight's scale.",
+            "**\"Comparable\" actually means slightly lower across the board**: The main text says Muon fine-tuning of Qwen2.5-7B is \"comparable\" to AdamW fine-tuning, but all four benchmarks in Table 7 are lower with Muon: MMLU 70.8 vs. 71.4, HumanEval 77.4 vs. 79.3, MBPP 71.6 vs. 71.9, GSM8K 85.8 vs. 89.8.",
+            "**One benchmark goes the other way in the \"significantly better\" comparison**: In the 1.2T-token comparison, Muon is 2.1 points lower on BBH and only 0.2 points higher on MMLU. Moreover, this is a single training run; no variance across multiple runs is reported.",
+            "**They cite Kaplan, but the methodology is closer to Chinchilla**: The main text says the scaling-law experiments follow \"compute-optimal settings from Kaplan et al.\", but in Table 9 the fitted exponent for optimal model size versus compute is about 0.51, with about 22 to 26 tokens per parameter—closer to Chinchilla's conclusion; the exponent in Kaplan's original paper is about 0.73.",
+            "**The comparison is not entirely like-for-like**: Moonlight is a mixture-of-experts model with 15.29B total parameters, while the Llama and Qwen models compared in Tables 5 and 10 are mostly dense models with 3B to 8B parameters. Active parameters are similar, but storage and total parameters differ substantially. In Table 10, Qwen2.5-7B beats Moonlight on 7 of 8 benchmarks, with only TriviaQA lower.",
+            "**The maximum-attention-score warning sign**: The appendix notes that early in Muon training the maximum attention scores in some layers exceeded 100, and that AdamW controlled this better. The authors consider the impact limited, but the team later added QK-Clip specifically for this in Kimi K2, which indicates it is a real problem at larger scale."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we rechecked and found consistent",
+            "list": [
+              "In Table 9, the coefficients of the optimal-model-size and optimal-data-amount formulas multiply to about one sixth, and their exponents sum to 1, consistent with C = 6ND.",
+              "In Table 2, the 545M and 822M model sizes and data amounts match the Table 9 formulas exactly; the other three tiers differ by less than 10%.",
+              "Simulating 6-of-64 expert selection with the appendix code gives a gating scaling factor of about 2.446, matching the main text.",
+              "The first phase of 2k steps × 2,048 sequences × 8K length is about 33.6B tokens, matching the \"first 33B tokens\" claim; the 1.25× communication upper bound for Distributed Muon can also be reproduced."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Quiz: did you really understand it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What is the biggest difference between Muon and AdamW?",
+            "options": [
+              "Muon does not use gradients",
+              "Muon orthogonalizes the update to the entire weight matrix, so all directions take similar-sized steps; AdamW adjusts element by element",
+              "Muon is only used for embeddings",
+              "Muon does not need a learning rate"
+            ],
+            "answer": 1,
+            "why": "Orthogonalization is approximated with Newton-Schulz iterations."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What are the two changes the authors see as most critical for scaling Muon up to large models?",
+            "options": [
+              "Larger batch size and longer warmup",
+              "Add weight decay and adjust update scale by matrix shape to align with AdamW",
+              "Drop momentum and switch to fp32",
+              "Train only the router"
+            ],
+            "answer": 1,
+            "why": "This also lets you reuse AdamW's learning rate and weight decay directly."
+          }
+        },
+        {
+          "quiz": {
+            "q": "According to the paper's own scaling-law formulas, what happens to Muon's advantage over AdamW as scale grows?",
+            "options": [
+              "It gets larger",
+              "It gradually shrinks, with the ratio rising from about 44% to about 60% at Moonlight's scale",
+              "It stays at 52%",
+              "AdamW becomes better"
+            ],
+            "answer": 1,
+            "why": "Because the exponent in Muon's formula is slightly smaller than AdamW's."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What do the authors recommend for the fine-tuning stage?",
+            "options": [
+              "Always use Muon for fine-tuning",
+              "Muon is best adopted from pretraining onward; switching optimizers between pretraining and fine-tuning has no advantage",
+              "Always use AdamW for fine-tuning",
+              "Fine-tuning does not need an optimizer"
+            ],
+            "answer": 1,
+            "why": "Fine-tuning an off-the-shelf Qwen2.5-7B with Muon is slightly below AdamW on all four metrics."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why might it help training for every direction to move with roughly the same update magnitude?",
+            "Why does Muon without weight decay converge faster early on but fall behind later?",
+            "At what scale does the \"about 2× efficiency\" claim hold?",
+            "If you have a model pretrained with AdamW, should you switch to Muon for fine-tuning?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Muon is Scalable for LLM Training (arXiv:2502.16982v1)",
+      "publisher": "arXiv",
+      "date": "2025-02-24",
+      "url": "https://arxiv.org/abs/2502.16982"
+    },
+    "note": "This article is based on the first arXiv version. The recalculation of how the scaling-law ratio changes with scale, the Newton-Schulz iteration simulation, the gating-scaling-factor simulation, and the checks against Tables 9 and 2 were done by us. Later developments such as Kimi K2 and MuonClip come from public sources and are not in the paper."
+  },
+  "claims": [
+    {
+      "text": "About 2× efficiency.",
+      "value": "2×",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Muon achieves ∼ 2× computational efficiency compared to AdamW with compute",
+      "as_written": "2×"
+    },
+    {
+      "text": "About 52%.",
+      "value": "52%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "requiring only approximately 52% of the training FLOPs",
+      "as_written": "52%"
+    },
+    {
+      "text": "Moonlight 3B/16B.",
+      "value": "3B/16B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Moonlight, a 3B/16B-parameter",
+      "as_written": "3B/16B"
+    },
+    {
+      "text": "5.7T.",
+      "value": "5.7T",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Mixture-of-Expert (MoE) model trained with 5.7T tokens using Muon",
+      "as_written": "5.7T"
+    },
+    {
+      "text": "Coefficient a.",
+      "value": "3.4445",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "a = 3.4445, b = −4.7750,",
+      "as_written": "3.4445"
+    },
+    {
+      "text": "Coefficient c.",
+      "value": "2.0315",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "c = 2.0315",
+      "as_written": "2.0315"
+    },
+    {
+      "text": "800M, 100B.",
+      "value": "100B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "we trained an 800M parameters model with 100B tokens",
+      "as_written": "100B"
+    },
+    {
+      "text": "About 5× the optimal data amount.",
+      "value": "5×",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(∼ 5× optimal training tokens)",
+      "as_written": "5×"
+    },
+    {
+      "text": "Step 24,000 ahead by 0.023.",
+      "value": "0.023",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "0.023 at iteration 24000",
+      "as_written": "0.023"
+    },
+    {
+      "text": "Step 66,000 overtakes by 0.017.",
+      "value": "0.017",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "wins 0.017 at iteration 66000",
+      "as_written": "0.017"
+    },
+    {
+      "text": "AdamW RMS 0.2 to 0.4.",
+      "value": "0.2 to 0.4",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "update RMS is usually around 0.2 to 0.4",
+      "as_written": "0.2 to 0.4"
+    },
+    {
+      "text": "Momentum 0.95.",
+      "value": "0.95",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "so we chose 0.95",
+      "as_written": "0.95"
+    },
+    {
+      "text": "Communication 1 to 1.25×.",
+      "value": "1.25",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Overall, the communication workload of Distributed Muon is (1, 1.25] of that",
+      "as_written": "1.25×"
+    },
+    {
+      "text": "Optimizer step 1% to 3%.",
+      "value": "1% to 3%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "1% to 3%"
+    },
+    {
+      "text": "3%.",
+      "value": "3%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "3%"
+    },
+    {
+      "text": "1%.",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "(e.g. usually 1% to 3%)",
+      "as_written": "1%"
+    },
+    {
+      "text": "2.24B / 15.29B.",
+      "value": "15.29B",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "Our pretrained model has 2.24B activated and 15.29B total parameters",
+      "as_written": "15.29B"
+    },
+    {
+      "text": "Gating coefficient 2.446.",
+      "value": "2.446",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "We used a scaling factor of 2.446",
+      "as_written": "2.446"
+    },
+    {
+      "text": "More than 90% of matrices.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "for over 90% of the weight matrices",
+      "as_written": "90%"
+    },
+    {
+      "text": "Attention scores above 100.",
+      "value": "100",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "quote": "exceeding a threshold of",
+      "as_written": "100"
+    },
+    {
+      "text": "Learning rate 4.2e-4.",
+      "value": "4.2e-4",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "4.2e-4"
+    },
+    {
+      "text": "Muon formula.",
+      "value": "2.506 × C",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "2.506 × C"
+    },
+    {
+      "text": "AdamW formula.",
+      "value": "2.608 × C",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "2.608 × C"
+    },
+    {
+      "text": "HumanEval 37.2 vs. 29.3.",
+      "value": "37.2",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "37.2"
+    },
+    {
+      "text": "BBH 43.2 vs. 45.3.",
+      "value": "43.2",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "43.2"
+    },
+    {
+      "text": "Moonlight MMLU 70.0.",
+      "value": "70.0",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "70.0"
+    },
+    {
+      "text": "Qwen2.5-3B GSM8K 79.1.",
+      "value": "79.1",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "79.1"
+    },
+    {
+      "text": "SFT GSM8K 68.0.",
+      "value": "68.0",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "68.0"
+    },
+    {
+      "text": "Qwen2.5-7B SFT GSM8K 85.8 vs. 89.8.",
+      "value": "85.8",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "85.8"
+    },
+    {
+      "text": "89.8.",
+      "value": "89.8",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "89.8"
+    },
+    {
+      "text": "Table 9 coefficients.",
+      "value": "0.0483359",
+      "source_url": "https://arxiv.org/abs/2502.16982",
+      "as_written": "0.0483359"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "32047413839341cc"
+}
