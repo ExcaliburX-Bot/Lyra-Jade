@@ -1,0 +1,1182 @@
+{
+  "slug": "deepseek-v2",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-05-07",
+  "title": "DeepSeek-V2, explained: compress keys and values into a compact vector; 236B model, 21B per token",
+  "summary": "DeepSeek-V2 uses Multi-head Latent Attention to shrink the inference cache and fine-grained mixture-of-experts so a 236B model activates only 21B per token. We redid the parameter and cache math and found the 93.3% cache reduction bakes in 6-bit quantization; the architecture alone accounts for about 82%. The 42.5% cost saving is per token; the full training run is more expensive.",
+  "ai_summary": "DeepSeek-V2 (DeepSeek-AI, 2024) presents an open-source Mixture-of-Experts model with 236B total parameters, 21B active per token, and a 128K context window. It introduces Multi-head Latent Attention (MLA), which compresses keys and values into a 512-dimensional latent vector for caching, and moves rotary position encoding to a separate 64-dimensional shared key. The feed-forward layers reuse DeepSeekMoE with device-limited routing and three load-balancing losses. The model is pretrained on 8.1 trillion tokens, then supervised fine-tuning and two-stage GRPO reinforcement learning. The paper claims training cost is 42.5% lower, KV cache is reduced by 93.3%, and generation throughput rises to 5.76× compared with DeepSeek 67B.",
+  "brief": [
+    "Problem: How do you reduce both training cost and inference-time key-value cache without hurting quality?",
+    "Method: MLA compresses keys and values into a 512-dimensional latent vector, with position information carried separately by a 64-dimensional shared key; DeepSeekMoE has 2 shared plus 160 routed experts per layer, selects 6 per token, and spans at most 3 devices.",
+    "Result: 236B total parameters, 21B active, MMLU 78.5; training cost per trillion tokens is 42.5% lower than DeepSeek 67B; the chat version scores 7.91 on AlignBench and 8.97 on MT-Bench.",
+    "Detail: The 93.3% cache reduction includes 6-bit quantization; structure alone accounts for about 82%. Full-pretraining GPU hours are more than twice DeepSeek 67B's."
+  ],
+  "paper": {
+    "title": "DeepSeek-V2: A Strong, Economical, and Efficient Mixture-of-Experts Language Model",
+    "authors": "DeepSeek-AI (see author list in Appendix A of the paper)",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2405.04434",
+    "url": "https://arxiv.org/abs/2405.04434"
+  },
+  "cover": {
+    "headline": "236B · 21B active",
+    "highlight": "Keys and values compressed into a small vector, then cached",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Keys and values"
+        },
+        {
+          "label": "Compressed to 512 dims",
+          "tone": "hi"
+        },
+        {
+          "label": "Expanded on demand"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "DeepSeek-V2 is the technical report for DeepSeek's second-generation general model, released in May 2024, following our DeepSeekMoE close read. The model has 236B total parameters but activates only 21B per token, supports 128K context, is pretrained on 8.1 trillion tokens, then supervised fine-tuning and reinforcement learning. The weights are public."
+        },
+        {
+          "p": "The report's most important contribution is a new attention structure called **Multi-head Latent Attention** (MLA). When a large model generates text, it keeps each previous token's keys and values in GPU memory, and this \"KV cache\" is often the single largest part of inference. MLA compresses each token's keys and values into a very short vector before caching, then expands them when needed. Under DeepSeek-V2's configuration, each layer stores only 512 + 64 numbers per token, while standard multi-head attention stores more than 30,000 per layer.",
+          "plain": {
+            "title": "Store only a thumbnail",
+            "text": "Standard practice stores every token's keys and values as-is; MLA stores only a compressed \"thumbnail\" and reconstructs the full version when needed. With tens of times fewer numbers to store, a single GPU can serve more requests and handle longer documents at the same time.",
+            "pic": "dv2-kv"
+          }
+        },
+        {
+          "p": "The feed-forward layers reuse the design from our DeepSeekMoE close read: each layer has 2 shared experts that every token passes through, plus 160 routed experts selected on demand, and each token picks 6. To train across many machines, the authors add a routing limit of at most 3 devices per token and three load-balancing losses."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "DeepSeek-V2 uses MLA to shrink the inference-time KV cache drastically, and fine-grained mixture-of-experts to bring per-token compute down to the 21B level, producing a 236B open-source model trained on 8.1 trillion tokens. Compared with the previous dense DeepSeek 67B, it is stronger on nearly every benchmark, with per-trillion-token training cost 42.5% lower, and the paper reports a 93.3% KV-cache reduction and a 5.76× increase in maximum generation throughput. But our recalculation finds that both the 93.3% and 5.76× figures include 6-bit cache quantization and FP8 deployment; structure alone reduces the cache by about 82%."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know before you read",
+            "list": [
+              "**KV cache**: When generating each new token, attention needs the keys and values of all previous tokens. To avoid recomputing them, inference stores them in memory. The longer the context and the more concurrent requests, the larger this cache becomes.",
+              "**Grouped-query attention (GQA)**: Several attention heads share one set of keys and values, shrinking the cache at a small quality cost. See the GQA close read.",
+              "**Mixture-of-experts (MoE)**: The feed-forward layers are split into many \"experts,\" and each token uses only a few of them. Total parameters are large, but per-token computation is small. See the Switch Transformer and DeepSeekMoE close reads."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Attention: compressing keys and values into one small vector",
+      "blocks": [
+        {
+          "p": "**Where the problem is**: Standard multi-head attention (MHA) caches the keys and values of all attention heads for every token in every layer. DeepSeek-V2 has 128 heads of 128 dimensions each across 60 layers. With the standard approach, each token would require nearly two million stored values across those 60 layers. Grouped-query attention (GQA) and multi-query attention (MQA) save cache by letting multiple heads share keys and values, but the authors compare them with a 7B dense model in the appendix: on BBH, MMLU, C-Eval, and CMMLU, MHA is clearly better than both GQA and MQA. It seems you can have a smaller cache or better quality, but not both."
+        },
+        {
+          "p": "**Low-rank joint compression**: MLA first uses a \"down-projection\" matrix to compress the current token's hidden state (5,120 dimensions) into a 512-dimensional latent vector, and inference caches only that vector. When computing attention, two \"up-projection\" matrices expand it back into the keys and values for 128 heads. Better still, because matrix multiplication is associative, the key up-projection can be folded into the query matrix in advance, and the value up-projection can be folded into the output matrix. At inference, there is no expansion step at all. To save activation memory during training, the query is compressed in a similar way (1,536 dimensions), but this does not affect the inference cache.",
+          "plain": {
+            "title": "Compress to store, expand to use",
+            "text": "It is like scanning a stack of documents into a compressed archive: it takes up little space in storage, then decompresses when needed. MLA goes further and merges the \"decompression\" step into other calculations ahead of time, so it costs almost no extra time.",
+            "pic": "dv2-mla"
+          }
+        },
+        {
+          "p": "**What about rotary position encoding?** DeepSeek uses rotary position encoding throughout (see the RoPE close read), which rotates keys and queries by their token positions. The catch is that if you rotate the expanded key, the position-dependent rotation matrix sits between the query matrix and the up-projection matrix, so the two can no longer be pre-merged. Inference would have to recompute the keys for every previous token. The authors' solution is to split position information into a separate path: they generate a 64-dimensional rotary query and a single 64-dimensional key shared by all heads, then concatenate that with the position-free part when computing attention. This shared key is also cached, so each layer stores 512 + 64 numbers per token.",
+          "plain": {
+            "title": "Position information takes its own small path",
+            "text": "Content and position are stored separately: the compressed content part is not rotated, so it can be pre-merged with other matrices. The position part is a single short vector shared by all attention heads, adding very little storage.",
+            "pic": "dv2-rope"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How many numbers are cached per token",
+            "subtitle": "From the paper's Table 1 formulas with DeepSeek-V2's configuration (128 heads × 128 dims, 60 layers); substitutions are ours.",
+            "columns": [
+              "Attention method",
+              "Formula (per token)",
+              "After substitution (60-layer total)",
+              "Reported capability"
+            ],
+            "rows": [
+              [
+                "Multi-head attention (MHA)",
+                "2 × heads × head dim × layers",
+                "1,966,080",
+                "Strong"
+              ],
+              [
+                "Grouped-query attention (GQA, 8 groups)",
+                "2 × groups × head dim × layers",
+                "122,880",
+                "Moderate"
+              ],
+              [
+                "Multi-query attention (MQA)",
+                "2 × head dim × layers",
+                "15,360",
+                "Weak"
+              ],
+              [
+                "MLA",
+                "(512 + 64) × layers",
+                "34,560",
+                "Stronger"
+              ]
+            ],
+            "highlight": {
+              "row": 3
+            },
+            "note": "MLA's cache equals 4.5 times the per-head dimension, equivalent to a GQA with only 2.25 groups. The paper compares element counts and does not account for storage precision."
+          }
+        },
+        {
+          "formula": {
+            "expr": "Cache per token = (d_c + d_h^R) × l",
+            "parts": [
+              {
+                "sym": "d_c",
+                "desc": "d_c is the compressed key-value dimension; DeepSeek-V2 uses 512, or 4× the per-head dimension."
+              },
+              {
+                "sym": "d_h^R",
+                "desc": "d_h^R is the dimension of the separate position-carrying key, set to 64, or half the per-head dimension."
+              },
+              {
+                "sym": "l",
+                "desc": "l is the number of layers: 60."
+              }
+            ],
+            "note": "Standard multi-head attention is 2 × n_h × d_h × l, where n_h is the number of heads."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Feed-forward layers: DeepSeekMoE, plus three limits",
+      "blocks": [
+        {
+          "p": "**Basic structure**: Except for the first layer, every feed-forward network is replaced with a Mixture-of-Experts layer containing 2 shared experts and 160 routed experts. Each expert has an intermediate dimension of 1,536, and the router selects 6 routed experts per token. Fine-grained expert splitting and shared-expert isolation are the two ideas from the DeepSeekMoE close read; they make experts more specialized and reduce duplication of the same knowledge across experts."
+        },
+        {
+          "p": "**Limiting how many devices each token can touch**: During training, the 160 routed experts are spread evenly across 8 devices under expert parallelism, with 20 experts per device. A token must send data to every device hosting one of its selected experts, which drives up communication. DeepSeek-V2 first chooses the 3 devices with the highest expert scores for each token, then selects the top 6 experts only from those devices. The authors say performance is roughly the same as no limit as long as the allowed device count is at least 3, but the paper gives no comparison data.",
+          "plain": {
+            "title": "At most three windows",
+            "text": "It is like a rule that each person may visit at most three service windows: first pick the three most relevant windows, then find the six most suitable clerks within those windows. Trips are bounded, and the hall does not turn into a traffic jam.",
+            "pic": "dv2-moe"
+          }
+        },
+        {
+          "p": "**Three balancing losses**: If the router learns on its own, a few experts can become overloaded while others sit idle, a failure known as routing collapse. Uneven load across devices also slows training. The authors add three loss terms: expert-level balance (coefficient 0.003), device-level balance (0.05), and communication balance (0.02). They respectively manage per-expert compute, per-device compute, and the data volume each device receives."
+        },
+        {
+          "p": "**Dropping excess tokens**: Balancing losses only encourage balance; they cannot guarantee it. During training, each device sets a compute budget based on the average load (capacity factor 1.0), and any excess tokens beyond that budget are dropped, starting with the lowest-scoring ones. At the same time, about 10% of training sequences are never dropped, so that inference can choose whether to drop tokens while remaining consistent with training. Evaluation never drops tokens."
+        }
+      ]
+    },
+    {
+      "h": "Pre-training: 8.1 trillion tokens, trained at 4K, usable at 128K",
+      "blocks": [
+        {
+          "p": "**Data**: The pipeline follows DeepSeek 67B (see the DeepSeek LLM close read), but the corpus is larger and higher quality. Cleaning is improved and recovers web data that had previously been wrongly removed; more Chinese data is added; quality filtering is improved; and controversial content tied to regional or cultural stances is filtered out. The tokenizer is the same as 67B's, with a 100K vocabulary. The final corpus has 8.1 trillion tokens, with about 12% more Chinese tokens than English tokens."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Model and training settings",
+            "subtitle": "From Section 3.1.2 of the paper",
+            "columns": [
+              "Item",
+              "Setting"
+            ],
+            "rows": [
+              [
+                "Layers / hidden dimension",
+                "60 / 5,120"
+              ],
+              [
+                "Attention heads × head dimension",
+                "128 × 128"
+              ],
+              [
+                "Key-value compression dim / query compression dim",
+                "512 / 1,536"
+              ],
+              [
+                "Positional key dimension",
+                "64"
+              ],
+              [
+                "Experts per layer",
+                "2 shared + 160 routed (6 selected per token)"
+              ],
+              [
+                "Intermediate dimension per expert",
+                "1,536"
+              ],
+              [
+                "Optimizer",
+                "AdamW (β1 0.9, β2 0.95, weight decay 0.1)"
+              ],
+              [
+                "Learning rate",
+                "2,000-step warmup to 2.4e-4, then multiplied by 0.316 at about 60% and 90% of training tokens"
+              ],
+              [
+                "Batch size (sequences)",
+                "Increases from 2,304 to 9,216 over the first 225B tokens, then held constant"
+              ],
+              [
+                "Sequence length",
+                "4K"
+              ]
+            ],
+            "note": "The stagewise learning-rate drops match the approach in the DeepSeek LLM close read."
+          }
+        },
+        {
+          "p": "**Training infrastructure**: The self-developed HAI-LLM framework is used, with 16-way zero-bubble pipeline parallelism, 8-way expert parallelism, and ZeRO-1 data parallelism. Because active parameters are small and some operators are recomputed to save memory, training needs no tensor parallelism, which removes a large amount of communication. Shared-expert computation overlaps with the all-to-all communication of expert parallelism, and MLA is optimized on an improved FlashAttention-2 (see the FlashAttention close read). All experiments run on NVIDIA H800 clusters, with 8 GPUs per machine."
+        },
+        {
+          "p": "**Long context**: After pre-training, YaRN extends the context from 4K to 128K. YaRN acts only on the separate 64-dimensional position-carrying key, with a scaling factor of 40 and a target length of 160K. The authors also adjust the attention-entropy scaling coefficient for their attention structure. The model is then trained for 1,000 more steps at 32K length with 576 sequences per batch. Although it only trains on 32K, the \"needle in a haystack\" test shows the model can find inserted information at every length and position up to 128K.",
+          "plain": {
+            "title": "Trained to 32K, yet works at 128K",
+            "text": "After the position encoding is stretched by a factor of 40, the model only needs to adapt on material about 30,000 tokens long before it can find a specified sentence in documents more than 100,000 tokens long.",
+            "pic": "dv2-lc"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Results: base model and efficiency",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Base model comparison (selected rows)",
+            "subtitle": "From Table 2 of the paper; the authors re-evaluated all models with the same internal framework.",
+            "columns": [
+              "Benchmark",
+              "DS 67B",
+              "LLaMA3",
+              "V2"
+            ],
+            "rows": [
+              [
+                "Active parameters",
+                "67B",
+                "70B",
+                "21B"
+              ],
+              [
+                "MMLU",
+                "71.3",
+                "78.9",
+                "78.5"
+              ],
+              [
+                "BBH",
+                "68.7",
+                "81.0",
+                "78.9"
+              ],
+              [
+                "HumanEval",
+                "45.1",
+                "48.2",
+                "48.8"
+              ],
+              [
+                "GSM8K",
+                "63.4",
+                "83.0",
+                "79.2"
+              ],
+              [
+                "MATH",
+                "18.7",
+                "42.2",
+                "43.6"
+              ],
+              [
+                "C-Eval",
+                "66.1",
+                "67.5",
+                "81.7"
+              ],
+              [
+                "CMMLU",
+                "70.8",
+                "69.3",
+                "84.0"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "DS 67B is DeepSeek 67B, LLaMA3 is LLaMA 3 70B, and V2 has 236B total parameters. Table 2 also includes Mixtral 8x22B (39B active, 141B total, MMLU 77.6, C-Eval 59.6) and Qwen1.5 72B (C-Eval 83.7, CMMLU 84.3; its Chinese multidisciplinary multiple-choice score is slightly above DeepSeek-V2's). MMLU, C-Eval, and CMMLU are evaluated with perplexity; the rest use generation."
+          }
+        },
+        {
+          "p": "**How it compares**: DeepSeek-V2 clearly beats DeepSeek 67B on nearly every benchmark. Against Qwen1.5 72B, it largely leads on English, code, and math, but trails slightly on Chinese multidisciplinary multiple choice. Against Mixtral 8x22B, English is roughly tied or better overall, but it lags on TriviaQA, NaturalQuestions, and HellaSwag, which are closely tied to English common sense; Chinese is far ahead of Mixtral. Against LLaMA 3 70B, the authors admit a small shortfall in English fundamentals because DeepSeek-V2 trained on less than a quarter of its English tokens; code and math are roughly comparable, and Chinese is substantially ahead. The authors also note that no supervised fine-tuning data was mixed into pre-training."
+        },
+        {
+          "p": "**Training cost**: On H800 clusters, training on one trillion tokens takes 300.6K GPU hours for DeepSeek 67B but only 172.8K for DeepSeek-V2, a 42.5% saving. Using the rough estimate that per-token compute is about 6× active parameters, DeepSeek-V2's per-token compute is only about 30% of 67B's, but GPU hours drop only to nearly 60% of 67B's. That indicates meaningful communication and scheduling overhead in MoE models; effective compute utilization is only about half that of the dense model.",
+          "plain": {
+            "title": "Compute down 70%, bill down 40%",
+            "text": "The number of multiplications per token falls by about 70%, but actual GPU time only falls by about 40%: experts are spread across devices, and sending data back and forth and waiting for others to finish both take time.",
+            "pic": "dv2-cost"
+          }
+        },
+        {
+          "p": "**Inference efficiency**: For deployment, the authors first convert parameters to FP8, then quantize the KV cache to an average of 6 bits per value. On one machine with 8 H800 GPUs, using the real request-length distribution from DeepSeek 67B's online service, DeepSeek-V2 generates more than 50,000 tokens per second, which is 5.76× the maximum generation throughput of 67B. Prefill throughput exceeds 100,000 tokens per second.",
+          "plain": {
+            "title": "With a smaller cache, one machine serves more users",
+            "text": "Each request uses less memory, so the same machine can serve more concurrent requests. Most of the credit belongs to MLA; the rest comes from quantizing each cached value to an average of 6 bits.",
+            "pic": "dv2-93"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Alignment: supervised fine-tuning and GRPO",
+      "blocks": [
+        {
+          "p": "**Supervised fine-tuning**: Building on the previous release, the team compiled 1.5 million instruction samples: 1.2 million for usefulness and 300,000 for safety. Compared with the previous version, they focused on improving data quality to reduce hallucination and improve writing ability. The model is fine-tuned for 2 epochs at a learning rate of 5e-6."
+        },
+        {
+          "p": "**Reinforcement learning with GRPO**: To save training cost, the RL stage follows Group Relative Policy Optimization (GRPO), introduced in the DeepSeekMath close read. For each question, it samples a group of answers, then uses the group's mean and standard deviation to compute each answer's \"advantage,\" removing the need for a value model as large as the policy model. Training has two stages: the first does reasoning alignment only, using code and math reward models; the second does human-preference alignment, combining a usefulness reward model, a safety reward model, and a rule-based reward model by weighted sum. Code preference data comes from compiler feedback, and math preference data comes from ground-truth answers. On the engineering side, they used a \"hybrid engine\" that applies different parallelism strategies for training and inference, vLLM for sampling (see the vLLM / PagedAttention close read), and scheduling that swaps the model between CPU and GPU."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Chat model comparison (selected rows)",
+            "subtitle": "From Tables 3 and 4 of the paper",
+            "columns": [
+              "Benchmark",
+              "LLaMA3",
+              "V2 SFT",
+              "V2 RL"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "80.3",
+                "78.4",
+                "77.8"
+              ],
+              [
+                "HumanEval",
+                "76.2",
+                "76.8",
+                "81.1"
+              ],
+              [
+                "LiveCodeBench",
+                "30.5",
+                "28.7",
+                "32.5"
+              ],
+              [
+                "MATH",
+                "48.5",
+                "52.7",
+                "53.9"
+              ],
+              [
+                "IFEval",
+                "79.7",
+                "64.1",
+                "63.8"
+              ],
+              [
+                "C-Eval",
+                "67.9",
+                "80.9",
+                "78.0"
+              ],
+              [
+                "MT-Bench",
+                "8.95",
+                "8.62",
+                "8.97"
+              ],
+              [
+                "AlpacaEval 2.0",
+                "34.4",
+                "30.0",
+                "38.9"
+              ]
+            ],
+            "highlight": {
+              "col": 3
+            },
+            "note": "LLaMA3 is LLaMA 3 70B Instruct; V2 SFT and V2 RL are the supervised fine-tuned and reinforcement learning versions of DeepSeek-V2 Chat. AlpacaEval 2.0 uses length-controlled win rate; LiveCodeBench uses problems from September 1, 2023 to April 1, 2024."
+          }
+        },
+        {
+          "p": "**Open-ended conversation**: After reinforcement learning, MT-Bench rises from 8.62 to 8.97, and the AlpacaEval 2.0 length-controlled win rate rises from 30.0 to 38.9, surpassing Mixtral 8x22B Instruct and Qwen1.5 72B Chat and matching LLaMA 3 70B Instruct on MT-Bench. On the Chinese AlignBench (scored by GPT-4-0613), the RL version scores 7.91 overall, second only to GPT-4-1106-Preview at 8.01 and above ERNIE Bot 4.0 and GPT-4-0613. Its reasoning subscore, however, still trails GPT-4 and ERNIE Bot 4.0."
+        },
+        {
+          "p": "**Three points of discussion**: First, supervised data needs to be plentiful. Some research suggests that fewer than 10,000 instruction examples may be enough, but the authors found that IFEval drops noticeably when the number falls below 10,000. Second, reinforcement learning has an \"alignment tax\": open-ended conversation scores rise sharply, but standard benchmarks such as BBH drop. The authors spent considerable effort on data processing and training strategy to keep the trade-off within an acceptable range. Third, online reinforcement learning—sampling from the current model while training—is clearly better than offline methods, so they invested heavily in building an online framework.",
+          "plain": {
+            "title": "Reinforcement learning: gains and losses",
+            "text": "Compare the chat model before and after reinforcement learning: code and math scores generally rise, but several exam-style benchmarks drop. That is the \"alignment tax\" the authors describe.",
+            "pic": "dv2-rl"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Appendix experiments: Is MLA really better than MHA?",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Attention ablation (Appendix D of the paper)",
+            "subtitle": "Top: 7B dense model, trained on 1.33T tokens; bottom: the same MoE models with only the attention mechanism changed.",
+            "columns": [
+              "Model",
+              "BBH",
+              "MMLU",
+              "C-Eval",
+              "CMMLU"
+            ],
+            "rows": [
+              [
+                "7B MQA",
+                "33.2",
+                "37.9",
+                "30.0",
+                "34.6"
+              ],
+              [
+                "7B GQA",
+                "35.6",
+                "41.2",
+                "37.7",
+                "38.4"
+              ],
+              [
+                "7B MHA",
+                "37.0",
+                "45.2",
+                "42.9",
+                "43.5"
+              ],
+              [
+                "Small MHA",
+                "37.9",
+                "48.7",
+                "51.6",
+                "52.3"
+              ],
+              [
+                "Small MLA",
+                "39.0",
+                "50.0",
+                "50.9",
+                "53.4"
+              ],
+              [
+                "Large MHA",
+                "46.6",
+                "57.5",
+                "57.9",
+                "60.7"
+              ],
+              [
+                "Large MLA",
+                "50.7",
+                "59.0",
+                "59.2",
+                "62.5"
+              ]
+            ],
+            "note": "Cached elements per token: small MHA 110.6K, small MLA 15.6K; large MHA 860.2K, large MLA 34.6K. GQA uses 8 groups. \"Small\" and \"large\" refer to two MoE model sizes: the small one has about 16B total parameters and was trained on 1.33T tokens; the large one has about 250B total parameters and was trained on 420B tokens."
+          }
+        },
+        {
+          "p": "**MLA vs. MHA**: The authors trained one pair of MoE models at each of two scales, differing only in the attention structure. MLA's cache is 14% of MHA's for the small model and 4% for the large model, and 7 of the 8 benchmark scores are better; only the small model's C-Eval is slightly lower. This is the main evidence for the claim that MLA is stronger than MHA. The caveats: each pair was trained only once, the large model was trained on only 420B tokens, and the paper gives no variance across multiple runs.",
+          "plain": {
+            "title": "A cache dozens of times smaller, with scores that go up instead of down",
+            "text": "Take the same model and swap its attention from standard multi-head to MLA: the amount to store drops sharply, and most of the four exam scores even improve slightly.",
+            "pic": "dv2-abl"
+          }
+        },
+        {
+          "p": "**DeepSeek-V2-Lite**: The authors also released a small version with 15.7B total parameters and 2.4B active per token. It has 27 layers, uses MLA (without query compression) and DeepSeekMoE (2 shared plus 64 routed experts), and was trained on 5.7T tokens from the same corpus. Compared with the previous DeepSeekMoE 16B, its MMLU rises from 45.0 to 58.3, GSM8K from 18.8 to 41.1, and MATH from 4.3 to 17.1, making it easier for researchers to reproduce MLA at a small scale."
+        },
+        {
+          "p": "**The cost of debiasing**: Appendix E says that because pre-training filtered out controversial content tied to regional or cultural stances, DeepSeek-V2 trails competing models on MMLU's \"moral scenarios\" subset. The authors had three annotators independently label the 420 questions and found that inter-annotator agreement and agreement with the reference answers were only 42.1% to 69.0%. They conclude that the answers in this subset themselves carry a particular cultural bias."
+        }
+      ]
+    },
+    {
+      "h": "Our math and cross-checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter count, reconstructed from the architecture",
+            "subtitle": "Estimated from the Section 3.1.2 configuration; the first layer's dense feed-forward intermediate dimension (12,288) and vocabulary size (102,400) come from the public model config. Calculations are ours.",
+            "columns": [
+              "Component",
+              "Estimate"
+            ],
+            "rows": [
+              [
+                "MLA attention per layer",
+                "about 149M"
+              ],
+              [
+                "Per expert (SwiGLU, 3 × 5,120 × 1,536)",
+                "about 23.59M"
+              ],
+              [
+                "59 MoE layers, 162 experts each",
+                "about 225.5B"
+              ],
+              [
+                "60 attention layers",
+                "about 8.95B"
+              ],
+              [
+                "Input/output embeddings, first-layer FFN, etc.",
+                "about 1.24B"
+              ],
+              [
+                "Total parameters",
+                "about 235.7B (paper: 236B)"
+              ],
+              [
+                "Active per token (8 experts)",
+                "about 21.38B (paper: 21B)"
+              ]
+            ],
+            "note": "The 8 active experts are 2 shared plus 6 routed. 8 × 1,536 = 12,288, exactly the first layer's dense feed-forward width. In other words, each token passes through the same feed-forward \"width\" as a dense layer."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "KV cache: where the 93.3% comes from",
+            "subtitle": "DeepSeek 67B: 95 layers, 8 key-value head groups × 128 dims (see the DeepSeek LLM close read). Calculations are ours.",
+            "columns": [
+              "Scenario",
+              "Cache per token",
+              "Reduction vs. 67B"
+            ],
+            "rows": [
+              [
+                "DeepSeek 67B, GQA, 16-bit",
+                "194,560 elements ≈ 389 KB",
+                "—"
+              ],
+              [
+                "DeepSeek-V2, MLA, 16-bit",
+                "34,560 elements ≈ 69 KB",
+                "about 82.2%"
+              ],
+              [
+                "DeepSeek-V2, MLA, 6-bit average",
+                "34,560 elements ≈ 26 KB",
+                "about 93.3%"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "You get the paper's 93.3% exactly only when 6-bit cache quantization is included. In Figure 1(b), the horizontal axis is KB/token, and the 67B bar near 400 is consistent with 16-bit storage."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Training cost, recalculated",
+            "subtitle": "Compute is roughly 6 × active parameters × token count, excluding attention. Calculations are ours.",
+            "columns": [
+              "Item",
+              "DeepSeek 67B",
+              "DeepSeek-V2"
+            ],
+            "rows": [
+              [
+                "GPU hours per trillion tokens (paper)",
+                "300.6K",
+                "172.8K"
+              ],
+              [
+                "Compute per trillion tokens",
+                "about 4.0e23",
+                "about 1.26e23 (about 31%)"
+              ],
+              [
+                "Effective compute per H800 per second",
+                "about 371 trillion operations",
+                "about 203 trillion operations"
+              ],
+              [
+                "Training tokens",
+                "2T",
+                "8.1T"
+              ],
+              [
+                "Full pre-training GPU hours",
+                "about 600K",
+                "about 1.4M"
+              ]
+            ],
+            "note": "DeepSeek-V2 is 42.5% cheaper per trillion tokens, but it trains on more than four times as many tokens as 67B, so the full pre-training run uses more than twice the GPU hours of 67B. The H800 dense BF16 peak is about 989 trillion operations per second; by that estimate, 67B reaches about 38% utilization and DeepSeek-V2 about 20%."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers that check out",
+            "subtitle": "Calculations are ours.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "MLA cache per layer ÷ MHA cache per layer: 576 ÷ 32,768",
+                "about 1.8%"
+              ],
+              [
+                "MLA cache in GQA-equivalent groups: 576 ÷ (2 × 128)",
+                "2.25 groups, matching Table 1"
+              ],
+              [
+                "V2-Lite cache: 27 layers × 576",
+                "15,552, matching the 15.6K in Appendix Table 9"
+              ],
+              [
+                "Small MoE MHA cache: 110.6K ÷ 27 layers",
+                "4,096 per layer = 2 × 16 heads × 128 dims, matching V2-Lite's 16 heads"
+              ],
+              [
+                "Per-trillion-token saving: 1 − 172.8 ÷ 300.6",
+                "42.5%"
+              ],
+              [
+                "Active ratio per token: 21 ÷ 236",
+                "about 8.9%"
+              ],
+              [
+                "YaRN: 4K × 40",
+                "160K, matching the target length"
+              ],
+              [
+                "Attention entropy coefficient: 0.0707 × ln 40 + 1",
+                "about 1.26"
+              ],
+              [
+                "Long-context continued training: 1,000 steps × 576 × 32K",
+                "about 18.9B tokens"
+              ],
+              [
+                "Tokens per step: 9,216 × 4,096",
+                "about 37.75M per step, about 210K steps total"
+              ],
+              [
+                "67B generation throughput: 50,000 ÷ 5.76",
+                "about 8,700 tokens per second"
+              ],
+              [
+                "AlignBench row 25: overall score = (reasoning + language) ÷ 2; reasoning is the average of two items, and language is the average of six items.",
+                "Everything matches; only 67B Chat's language score differs by 0.01, due to rounding."
+              ]
+            ],
+            "note": "Before-and-after RL comparison (19 benchmarks in Table 3): 11 rise and 8 fall. The largest drops are C-Eval (-2.9), AGIEval (-1.8), and BBH (-1.6)."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**It sparked a price war among Chinese LLM providers**: At launch, DeepSeek-V2's API was priced at 1 yuan per million input tokens and 2 yuan per million output tokens, far below comparable models in China at the time. ByteDance, Alibaba Cloud, Baidu, Zhipu, and others then cut prices sharply; media widely described the wave of cuts as a price war triggered by DeepSeek-V2.",
+            "**DeepSeek-Coder-V2**: In June 2024, DeepSeek continued training from an intermediate checkpoint of DeepSeek-V2 on 6 trillion tokens of code, math, and natural language data, producing DeepSeek-Coder-V2 with the same architecture and parameter scale as DeepSeek-V2. That same month, the chat version also switched to this code model as its base, releasing DeepSeek-V2-Chat-0628.",
+            "**DeepSeek-V2.5**: In September 2024, the chat and code models were merged into DeepSeek-V2.5, after which DeepSeek stopped releasing the code series separately.",
+            "**MLA carries over to V3 and R1**: DeepSeek-V3, released in December 2024, kept MLA and DeepSeekMoE, scaled up to 671B total parameters and 37B active, and replaced this paper's auxiliary balancing loss with a method that does not rely on auxiliary losses; see the DeepSeek-V3 technical report close read. The reasoning model DeepSeek-R1, released in January 2025, is built on V3; see the DeepSeek-R1 close read.",
+            "**GRPO becomes common practice**: This paper extends GRPO from math models to the alignment of general chat models. Later, DeepSeek-R1 used it for large-scale reasoning reinforcement learning, and many open-source projects have adopted the algorithm."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The 93.3% is not all MLA's doing**: The abstract says the KV cache is \"reduced by 93.3%\" compared with DeepSeek 67B, but Section 3.2.3 adds that at deployment the cache is also quantized to an average of 6 bits. By our calculation using 67B's structure (95 layers, 8 key-value head groups), 67B at 16-bit storage uses about 389 KB per token. DeepSeek-V2 at 16-bit uses about 69 KB, a reduction of about 82%; quantizing to 6 bits brings it to about 26 KB, exactly a 93.3% reduction. So the figure compares \"new architecture + quantization\" with \"old architecture, no quantization.\" The architecture alone accounts for about 82%.",
+            "**The 5.76× throughput is also a whole-deployment comparison**: That figure comes from FP8 weights, a 6-bit cache, MLA, and mixture-of-experts working together, compared with 67B's \"maximum generation throughput.\" The paper does not say what precision or deployment configuration was used for 67B, nor does it break down how much each optimization contributed.",
+            "**The 42.5% saving is per trillion tokens**: DeepSeek-V2 trained on 8.1 trillion tokens, while 67B trained on only 2 trillion. Using the paper's per-trillion-token costs, DeepSeek-V2's full pre-training run takes about 1.4 million GPU hours, more than twice 67B's. The paper does not report total GPU hours or how many GPUs were used.",
+            "**The evidence that MLA beats MHA is limited**: The main evidence is two model pairs and four benchmarks in Appendix Table 9. Each pair was trained only once, and the small model's C-Eval is actually higher with MHA. The large model was trained on only 420B tokens, far from the 8.1 trillion used for the full model.",
+            "**\"Chinese understanding surpasses all models\" refers to the language total score**: On AlignBench, DeepSeek-V2 Chat (RL) does have the highest \"Chinese language\" total score at 8.36. But the table also has a column called \"Chinese understanding,\" where it scores 8.28, below ERNIE Bot 4.0 (202404) at 8.53.",
+            "**The alignment tax is broader than the discussion suggests**: The discussion only mentions BBH, but in Table 3 eight of the 19 benchmarks drop after reinforcement learning. The largest drops are C-Eval (80.9 to 78.0) and AGIEval (63.2 to 61.4).",
+            "**Several key design choices have no ablations**: The claim that limiting each token to at most 3 devices gives \"roughly equivalent\" results, the roughly 10% of sequences that never drop tokens, and the three balancing-loss coefficients are all stated as conclusions without comparison data.",
+            "**Inconsistent naming**: The same model appears as both Mixtral 8x22B and Mistral 8x22B in the text and tables; GPT-4-1106-Preview is also written as GPT-4-Turbo-1106-Preview in the body; the Chinese model ERNIE Bot 4.0 appears as both ERNIEBot 4.0 and Erniebot-4.0."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Figures we verified",
+            "list": [
+              "The total parameter estimate from the configuration is about 235.7B and active parameters about 21.4B, matching the paper's 236B and 21B.",
+              "The KV cache is equivalent to 2.25 GQA groups; the cache counts for V2-Lite and the appendix's small models can also be recovered exactly from layer and head counts.",
+              "Including 6-bit quantization, the KV-cache reduction relative to 67B is exactly 93.3%.",
+              "The 42.5% saving per trillion tokens is consistent with the 300.6K and 172.8K figures.",
+              "YaRN's 4K × 40 = 160K matches the target length.",
+              "In AlignBench row 25, the overall, reasoning, and language scores can all be derived from their sub-item averages."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: have you got it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What does MLA cache per layer per token during inference?",
+            "options": [
+              "The keys and values of all 128 heads",
+              "One 512-dimensional latent vector plus one 64-dimensional shared key carrying position information",
+              "Only the query",
+              "Keys and values shared by 8 groups"
+            ],
+            "answer": 1,
+            "why": "So each layer stores only 576 numbers per token."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why decouple rotary position encoding?",
+            "options": [
+              "Rotary position encoding is too slow",
+              "Rotating the expanded key prevents the up-projection matrix from being folded into the query ahead of time, so inference would have to recompute all previous keys",
+              "To support more languages",
+              "To reduce the number of experts"
+            ],
+            "answer": 1,
+            "why": "Splitting off a small separate key to carry position lets the content part keep merging matrices."
+          }
+        },
+        {
+          "quiz": {
+            "q": "The paper says the KV cache is reduced 93.3%. What does our recalculation find this figure includes?",
+            "options": [
+              "Only MLA's effect",
+              "MLA plus deployment-time quantization of the cache to an average of 6 bits",
+              "Parameters reduced by mixture-of-experts",
+              "128K context"
+            ],
+            "answer": 1,
+            "why": "Structure alone reduces the cache by about 82%."
+          }
+        },
+        {
+          "quiz": {
+            "q": "At most, how many devices can each token in DeepSeek-V2 send data to?",
+            "options": [
+              "1 device",
+              "3 devices",
+              "6 devices",
+              "8 devices"
+            ],
+            "answer": 1,
+            "why": "First pick the 3 devices with the highest expert scores, then choose 6 experts from those devices."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does the associativity of matrix multiplication let MLA skip expanding keys and values during inference?",
+            "MoE cuts per-token compute by about 70%. Why do GPU hours fall by only about 40%?",
+            "Training costs 42.5% less per trillion tokens. Why is the full training run actually more expensive?",
+            "Reinforcement learning improves code and math but hurts exam-style benchmarks. What might explain this?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeek-V2 (arXiv:2405.04434v5)",
+      "publisher": "arXiv",
+      "date": "2024-06-19",
+      "url": "https://arxiv.org/abs/2405.04434"
+    },
+    "note": "This article follows the fifth arXiv version. Parameter counts, KV-cache byte sizes, training compute and GPU hours, and AlignBench averages are our own calculations. DeepSeek 67B's architecture comes from the DeepSeek LLM paper; the first layer's feed-forward width and vocabulary size come from the public model config. API pricing and the price war, DeepSeek-Coder-V2, DeepSeek-V2.5, DeepSeek-V3, and R1 come from public sources and are outside the paper."
+  },
+  "claims": [
+    {
+      "text": "236B total parameters",
+      "value": "236B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "It comprises 236B total parameters, of which 21B",
+      "as_written": "236B"
+    },
+    {
+      "text": "21B active",
+      "value": "21B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "It comprises 236B total parameters, of which 21B",
+      "as_written": "21B"
+    },
+    {
+      "text": "128K context",
+      "value": "128K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "are activated for each token, and supports a context length of 128K tokens. DeepSeek-V2 adopts",
+      "as_written": "128K"
+    },
+    {
+      "text": "8.1 trillion tokens",
+      "value": "8.1",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek-V2 on a high-quality and multi-source corpus consisting of 8.1T tokens, and further",
+      "as_written": "8.1T"
+    },
+    {
+      "text": "Training cost down 42.5%",
+      "value": "42.5%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "significantly stronger performance, and meanwhile saves 42.5% of training costs, reduces the",
+      "as_written": "42.5%"
+    },
+    {
+      "text": "KV cache reduced 93.3%",
+      "value": "93.3%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "KV cache by 93.3%, and boosts the maximum generation throughput to 5.76 times. We pretrain",
+      "as_written": "93.3%"
+    },
+    {
+      "text": "5.76× throughput",
+      "value": "5.76",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "KV cache by 93.3%, and boosts the maximum generation throughput to 5.76 times. We pretrain",
+      "as_written": "5.76 times"
+    },
+    {
+      "text": "1.5M SFT samples",
+      "value": "1.5M",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "to include 1.5M instances, comprising 1.2M instances for helpfulness and 0.3M instances for",
+      "as_written": "1.5M"
+    },
+    {
+      "text": "About 12% more Chinese tokens than English",
+      "value": "12%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "training corpus contains 8.1T tokens, where Chinese tokens are approximately 12% more than",
+      "as_written": "12%"
+    },
+    {
+      "text": "About 10% of sequences never drop tokens",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the computational budget. In addition, we ensure that the tokens belonging to approximately 10%",
+      "as_written": "10%"
+    },
+    {
+      "text": "Hidden dimension 5120",
+      "value": "5120",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "dimension to 5120. All learnable parameters are randomly initialized with a standard deviation",
+      "as_written": "5120"
+    },
+    {
+      "text": "Key-value compression dim 512",
+      "value": "512",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "to 128. The KV compression dimension 𝑑 𝑐 is set to 512, and the query compression dimension",
+      "as_written": "512"
+    },
+    {
+      "text": "Query compression dim 1536",
+      "value": "1536",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "𝑑 𝑐′ is set to 1536. For the decoupled queries and key, we set the per-head dimension 𝑑ℎ𝑅 to 64.",
+      "as_written": "1536"
+    },
+    {
+      "text": "2 shared + 160 routed experts",
+      "value": "160",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Each MoE layer consists of 2 shared experts and 160 routed experts, where the intermediate",
+      "as_written": "160"
+    },
+    {
+      "text": "Learning rate 2.4e-4",
+      "value": "2.4",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "after training about 90% of tokens. The maximum learning rate is set to 2.4 × 10−4 , and the",
+      "as_written": "2.4 × 10−4"
+    },
+    {
+      "text": "First learning-rate drop at 60%",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the learning rate is multiplied by 0.316 after training about 60% of tokens, and again by 0.316",
+      "as_written": "60%"
+    },
+    {
+      "text": "Second at 90%",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "after training about 90% of tokens. The maximum learning rate is set to 2.4 × 10−4 , and the",
+      "as_written": "90%"
+    },
+    {
+      "text": "Batch size 2304 to 9216",
+      "value": "9216",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "batch size is gradually increased from 2304 to 9216 in the training of the first 225B tokens, and",
+      "as_written": "9216"
+    },
+    {
+      "text": "D=8, M=3",
+      "value": "3",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "on 8 devices ( 𝐷 = 8). As for the device-limited routing, each token will be sent to at most 3",
+      "as_written": "3"
+    },
+    {
+      "text": "Balance coefficient 0.003",
+      "value": "0.003",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "devices ( 𝑀 = 3). As for balance losses, we set 𝛼1 to 0.003, 𝛼2 to 0.05, and 𝛼3 to 0.02. We employ",
+      "as_written": "0.003"
+    },
+    {
+      "text": "YaRN scale factor 40",
+      "value": "40",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "𝑠 to 40, 𝛼 to 1, 𝛽 to 32, and the target maximum context length to 160K. Under these settings,",
+      "as_written": "40"
+    },
+    {
+      "text": "Continued training batch 576 sequences",
+      "value": "576",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "size of 576 sequences. Although the training is conducted solely at the sequence length of 32K,",
+      "as_written": "576"
+    },
+    {
+      "text": "67B: 300.6K GPU hours per trillion tokens",
+      "value": "300.6K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "training on the H800 cluster, for training on each trillion tokens, DeepSeek 67B requires 300.6K",
+      "as_written": "300.6K"
+    },
+    {
+      "text": "V2: 172.8K per trillion tokens",
+      "value": "172.8K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "GPU hours, while DeepSeek-V2 needs only 172.8K GPU hours, i.e., sparse DeepSeek-V2 can",
+      "as_written": "172.8K"
+    },
+    {
+      "text": "KV cache quantized to 6 bits",
+      "value": "6 bits",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "in its KV cache into 6 bits on average. Benefiting from MLA and these optimizations, actually",
+      "as_written": "6 bits"
+    },
+    {
+      "text": "Generation throughput over 50K",
+      "value": "50K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "exceeding 50K tokens per second, which is 5.76 times the maximum generation throughput of",
+      "as_written": "50K"
+    },
+    {
+      "text": "Input throughput over 100K",
+      "value": "100K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek 67B. In addition, the prompt input throughput of DeepSeek-V2 exceeds 100K tokens",
+      "as_written": "100K"
+    },
+    {
+      "text": "SFT learning rate 5e-6",
+      "value": "5 × 10−6",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "the learning rate is set to 5 × 10−6 . For the evaluation of DeepSeek-V2 Chat (SFT), we mainly",
+      "as_written": "5 × 10−6"
+    },
+    {
+      "text": "AlpacaEval 38.9",
+      "value": "38.9",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "38.9 length-controlled win rate on AlpacaEval 2.0 (Dubois et al., 2024), 8.97 overall score on",
+      "as_written": "38.9"
+    },
+    {
+      "text": "MT-Bench 8.97",
+      "value": "8.97",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "38.9 length-controlled win rate on AlpacaEval 2.0 (Dubois et al., 2024), 8.97 overall score on",
+      "as_written": "8.97"
+    },
+    {
+      "text": "AlignBench 7.91",
+      "value": "7.91",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MT-Bench (Zheng et al., 2023), and 7.91 overall score on AlignBench (Liu et al., 2023). The",
+      "as_written": "7.91"
+    },
+    {
+      "text": "Under 10K examples, scores drop",
+      "value": "10K",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "fewer than 10K instances. A possible explanation is that, a language model necessitates a certain",
+      "as_written": "10K"
+    },
+    {
+      "text": "V2-Lite total 15.7B",
+      "value": "15.7B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "open-source community. It has a total of 15.7B parameters, where 2.4B are activated for each",
+      "as_written": "15.7B"
+    },
+    {
+      "text": "V2-Lite active 2.4B",
+      "value": "2.4B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "open-source community. It has a total of 15.7B parameters, where 2.4B are activated for each",
+      "as_written": "2.4B"
+    },
+    {
+      "text": "V2-Lite trained on 5.7T tokens",
+      "value": "5.7T",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "length to 4K, and train DeepSeek-V2-Lite on 5.7T tokens. We leverage pipeline parallelism to",
+      "as_written": "5.7T"
+    },
+    {
+      "text": "MLA cache: 14% and 4% of MHA",
+      "value": "14%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "smaller amount of KV cache (14% for small MoE models and 4% for large MoE models) than",
+      "as_written": "14%"
+    },
+    {
+      "text": "Large model 4%",
+      "value": "4%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "smaller amount of KV cache (14% for small MoE models and 4% for large MoE models) than",
+      "as_written": "4%"
+    },
+    {
+      "text": "Small ablation 1.33T tokens",
+      "value": "1.33T",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "benchmarks in Table 8. All of these three models are trained on 1.33T tokens, and share the same",
+      "as_written": "1.33T"
+    },
+    {
+      "text": "Large ablation 420B tokens",
+      "value": "420B",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "train them on 420B tokens. Also, two small MoE models and two large MoE models respectively",
+      "as_written": "420B"
+    },
+    {
+      "text": "420 moral-scenario questions",
+      "value": "420",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "conduct independent annotations on 420 moral scenarios from the MMLU Humanity-Moral",
+      "as_written": "420"
+    },
+    {
+      "text": "Lowest agreement 42.1%",
+      "value": "42.1%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Ground-Truth Label            100.0%                66.7%           59.8%        42.1%",
+      "as_written": "42.1%"
+    },
+    {
+      "text": "Highest agreement 69.0%",
+      "value": "69.0%",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Annotator 1                    66.7%               100.0%           57.9%        69.0%",
+      "as_written": "69.0%"
+    },
+    {
+      "text": "V2-Lite MMLU 58.3",
+      "value": "58.3",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MMLU                    48.2               45.0                  58.3",
+      "as_written": "58.3"
+    },
+    {
+      "text": "V2 MMLU 78.5",
+      "value": "78.5",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "MMLU (Acc.)              5-shot      71.3      77.2      77.6     78.9         78.5",
+      "as_written": "78.5"
+    },
+    {
+      "text": "AlignBench Chinese language total 8.36",
+      "value": "8.36",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "DeepSeek-V2 Chat (RL)             7.91     7.45   7.77   7.14    8.36   8.10   8.28   8.37   8.53   8.33   8.53",
+      "as_written": "8.36"
+    },
+    {
+      "text": "ERNIE Bot 4.0 Chinese understanding 8.53",
+      "value": "8.53",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "ERNIEBot-4.0-202404*（文心一言）        7.89     7.61   7.81   7.41    8.17   7.56   8.53   8.13   8.45   8.24   8.09",
+      "as_written": "8.53"
+    },
+    {
+      "text": "C-Eval 80.9 to 78.0",
+      "value": "78.0",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "Chinese        C-Eval        5-shot      65.2     82.2      67.9    60.0          80.9     78.0",
+      "as_written": "78.0"
+    },
+    {
+      "text": "AGIEval 63.2 to 61.4",
+      "value": "61.4",
+      "source_url": "https://arxiv.org/abs/2405.04434",
+      "quote": "AGIEval         0-shot      46.4     62.8      56.6    41.4          63.2     61.4",
+      "as_written": "61.4"
+    },
+    {
+      "text": "67B: 95 layers, 8 key-value head groups (DeepSeek LLM Table 2)",
+      "value": "95",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "67B        95      8192      64         8             4096       4608        3.2e-4     2.0T",
+      "as_written": "95"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "1b3707712426625d"
+}
