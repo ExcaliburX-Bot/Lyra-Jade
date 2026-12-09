@@ -1,0 +1,994 @@
+{
+  "slug": "olmo",
+  "category": "paper",
+  "publisher": "AI2",
+  "date": "2024-02-01",
+  "title": "Inside OLMo: the 7B model with fully open weights, data, code, and training logs",
+  "summary": "OLMo doesn't win on architectural novelty; it opens up the data, code, 500+ intermediate checkpoints, and training logs, while its 7B model lands slightly below Llama 2 7B in the same tier. We recomputed the parameter count, batch size, and carbon emissions—and found a wrong hidden dimension, inconsistent warmup and batch-size numbers, and a 239 MWh figure that hasn't been multiplied by PUE.",
+  "ai_summary": "OLMo: Accelerating the Science of Language Models (AI2 et al., 2024, ACL 2024) introduced fully open 1B and 7B language models. Beyond the weights, the release includes the pretraining data Dolma, training and evaluation code, more than 500 intermediate checkpoints, training logs, and fine-tuning code and data. The models use familiar design choices such as no bias terms, non-parametric layer norm, SwiGLU, and RoPE. The 7B model was trained to 2.46T tokens, with separate runs on AMD and NVIDIA GPUs, and the results were nearly identical. It averages 69.3 on eight zero-shot tasks, in the same tier as Llama 2 7B; after supervised fine-tuning and DPO on TÜLU 2 data, dialogue and safety metrics improve substantially.",
+  "brief": [
+    "Problem: Most open models at the time released only weights, so researchers couldn't reproduce or study the training process. What could be done?",
+    "Method: Open up the whole pipeline: Dolma data and tooling, training code, 500+ checkpoints, training logs, evaluation and fine-tuning code. The architecture follows LLaMA-style improvements.",
+    "Result: OLMo-7B trains on 2.46T tokens and averages 69.3 on eight zero-shot tasks, versus Llama 2 7B at 70.5. After SFT + DPO, AlpacaEval is 69.3 and the harmful output rate drops to 1.7%.",
+    "Details: Table 1 writes 4,096 as 4,086; warmup and batch-size numbers are inconsistent; 239 MWh is before applying PUE; the Dolma total is off by 20.4 GB."
+  ],
+  "paper": {
+    "title": "OLMo: Accelerating the Science of Language Models",
+    "authors": "Dirk Groeneveld, Iz Beltagy, Pete Walsh et al. (AI2, University of Washington, Yale University, New York University, Carnegie Mellon University)",
+    "org": "AI2",
+    "venue": "ACL 2024",
+    "year": 2024,
+    "arxiv": "2402.00838",
+    "url": "https://arxiv.org/abs/2402.00838"
+  },
+  "cover": {
+    "headline": "7B · 2.46T token",
+    "highlight": "Data, code, and process—all open",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Open data"
+        },
+        {
+          "label": "Open training process",
+          "tone": "hi"
+        },
+        {
+          "label": "Open model"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "First, the bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "OLMo is an open language model report released in February 2024 by the Allen Institute for Artificial Intelligence (AI2) with the University of Washington and other institutions. It has more than 40 authors, was later published at ACL 2024, and won that conference's best theme paper award. It released models at two sizes, 1B and 7B; the 7B model trains on 2.46T tokens and performs roughly in the same tier as the contemporary Llama 2 7B, Falcon 7B, and MPT 7B."
+        },
+        {
+          "p": "The paper's point is not how strong the model is, but how open it is. At the time, most so-called open models released only weights and a short report; training data, training code, and intermediate artifacts stayed closed. OLMo opened the entire pipeline: the pretraining data Dolma and its processing tools, training code, 500+ intermediate checkpoints saved every 1,000 steps, training logs, evaluation code, and fine-tuning code and data. Code and model weights are released under the Apache 2.0 license.",
+          "plain": {
+            "title": "Not just the finished dish—the recipe and the ingredients too.",
+            "text": "Most open models are like being handed a finished dish. OLMo gives you the ingredient list, the steps, and the half-done versions along the way, so others can cook the whole thing again from scratch or study what each step contributes.",
+            "pic": "olm-open"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "OLMo is a 7B language model whose data, code, checkpoints, and training logs are all open. Architecturally, it follows familiar LLaMA-style improvements, trains on the Dolma corpus for 2.46T tokens, and averages 69.3 zero-shot on eight commonsense reasoning tasks—close to but slightly below Llama 2 7B's 70.5 and Falcon 7B's 70.3. After supervised fine-tuning and DPO on TÜLU 2 data, dialogue and safety metrics improve sharply. Its main value is that outsiders can, for the first time, fully reproduce and take apart the training process of a model in the same class as mainstream models."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts worth knowing first",
+            "list": [
+              "**Open weights vs. fully open**: open weights release only the model parameters—you can use the model but can't see how it was trained. Fully open also includes training data, code, and intermediate artifacts, so others can reproduce and study it.",
+              "**Zero-shot evaluation**: ask the model to answer directly, with no examples. A common approach is to compare the probabilities of candidate answers and pick the highest-probability one.",
+              "**Perplexity / bits per byte**: measures how unsurprised a model is by a passage; lower means the model predicts that kind of text better. Models with different vocabularies should be compared using bits per byte."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Model architecture: small tweaks along LLaMA lines",
+      "blocks": [
+        {
+          "p": "OLMo is a standard decoder-only Transformer with five changes from the vanilla architecture, mostly matching LLaMA, PaLM, and similar models: remove all bias terms to improve training stability; use layer norm without learned scale and bias (the authors say this was the most stable and fastest of the variants they tried); use SwiGLU activations, with a 7B feed-forward intermediate size of 11,008; use RoPE for positional encoding (see our RoPE close reading); and use a tokenizer modified from GPT-NeoX-20B with special tokens for masking personally identifiable information, a vocabulary of 50,280, and an embedding matrix padded to 50,304—a multiple of 128—for throughput.",
+          "plain": {
+            "title": "Five small changes",
+            "text": "These were all already validated in mainstream open models at the time. OLMo takes no architectural risks; the focus is on opening up the whole process.",
+            "pic": "olm-arch"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Settings for the two sizes",
+            "subtitle": "From paper Table 1 and Appendix Table 5.",
+            "columns": [
+              "",
+              "1B",
+              "7B"
+            ],
+            "rows": [
+              [
+                "Layers",
+                "16",
+                "32"
+              ],
+              [
+                "Hidden dimension",
+                "2,048",
+                "4,096 (Table 1 misprints it as 4,086)"
+              ],
+              [
+                "Attention heads",
+                "16",
+                "32"
+              ],
+              [
+                "Training tokens",
+                "2T",
+                "2.46T"
+              ],
+              [
+                "Peak learning rate",
+                "4.0e-4",
+                "3.0e-4"
+              ],
+              [
+                "Warmup",
+                "Table 1 says 2,000 steps",
+                "5,000 steps"
+              ],
+              [
+                "Weight tying",
+                "Yes",
+                "No"
+              ],
+              [
+                "Batch size",
+                "~4M tokens",
+                "~4M tokens"
+              ]
+            ],
+            "note": "Both use the AdamW optimizer (β1 0.9, β2 0.95, ε 1e-5). Appendix Table 5 gives weight decay 0.1 for the 7B model; sequence length is 2,048. Appendix Table 5 also lays out the equivalent-size settings of OLMo-7B, Llama 2, OpenLM, Falcon, and PaLM side by side."
+          }
+        },
+        {
+          "p": "**How hyperparameters were chosen**: the authors say they mainly optimize for two goals: maximize training throughput on their hardware while minimizing the risk of loss spikes or slow divergence. Specific choices came from \"online evaluation\" during training: every 1,000 steps (about 4B tokens), they ran evaluation on core tasks and used it to decide architecture, initialization, optimizer, learning rate schedule, and data mix."
+        }
+      ]
+    },
+    {
+      "h": "Data: Dolma",
+      "blocks": [
+        {
+          "p": "Dolma, the pretraining dataset, was released separately by the team. Its sources are all public and common in large-scale pretraining: Common Crawl web pages, GitHub code, Reddit posts, Semantic Scholar papers, Project Gutenberg books, and Wikipedia, totaling about 2.67T tokens. The pipeline has six stages: language filtering, quality filtering, content filtering, deduplication, multi-source mixing, and tokenization. Sources are kept separate during curation and release, and the team also open-sourced its data processing tools plus the analysis tool WIMBD.",
+          "plain": {
+            "title": "More than 80% from the web",
+            "text": "By token count, Common Crawl web pages make up most of the corpus, code is second, and papers, books, and encyclopedia together account for only a small slice.",
+            "pic": "olm-dolma"
+          }
+        },
+        {
+          "p": "**How the data is fed to the model**: a 2T-token sample is drawn from Dolma as the training set. An end-of-document token is added to each document, the documents are concatenated end to end, and the result is cut into 2,048-token training examples. Every training run uses the same shuffling procedure, so the exact data seen at any step can be reconstructed. All released models are trained for at least 2T tokens—one full pass over the training set—and some continue for a second pass with a different shuffle order.",
+          "plain": {
+            "title": "Joined end to end, then cut into equal-length pieces",
+            "text": "Imagine many articles joined into one long strip of paper, with a separator line between documents, then cut at fixed intervals. Because the shuffling method is fixed, you can later look up which segment the model saw at which step.",
+            "pic": "olm-batch"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Training: one codebase, two GPU vendors",
+      "blocks": [
+        {
+          "p": "**Distributed training**: PyTorch FSDP is used for ZeRO-style sharding, spreading weights and optimizer state across GPUs. For 7B, the micro-batch per GPU is 4,096 tokens. The global batch size is about 4M tokens (2,048 sequences of 2,048 tokens each). In mixed precision, each GPU's local shard of weights and optimizer state stays in full precision; bfloat16 is used only when whole-layer parameters are materialized during forward and backward passes, and gradients are reduced across GPUs in full precision."
+        },
+        {
+          "p": "**Optimizer and learning rate**: AdamW. Warm up for 5,000 steps (about 21B tokens), then decay linearly to one tenth of the peak learning rate. After warmup, the global norm of the gradients for all parameters is clipped to 1.0. After the main 7B checkpoint reached 2.46T tokens, the authors trained for another 1,000 steps on Dolma while linearly lowering the learning rate to 0; they found clear improvement in both perplexity and downstream tasks, and the evaluation curve spikes upward sharply on the final step.",
+          "plain": {
+            "title": "The final stretch drops the learning rate to zero",
+            "text": "The learning rate gradually declines throughout training; in the final stretch it is driven all the way to zero, and the model's scores jump upward at the last step.",
+            "pic": "olm-lr"
+          }
+        },
+        {
+          "p": "**Two hardware setups**: to verify that the code runs on both NVIDIA and AMD GPUs, the authors trained the 7B model separately on two clusters: the LUMI supercomputer in Finland, using up to 256 nodes with 4 AMD MI250X GPUs each (128GB of memory per GPU), and the MosaicML (now Databricks) cluster, using 27 nodes with 8 NVIDIA A100 GPUs each (40GB per GPU). Batch sizes differ slightly for throughput reasons, but by 2T tokens the evaluation results are nearly identical.",
+          "plain": {
+            "title": "Different GPUs, same results",
+            "text": "The same code trains on AMD and NVIDIA machines, and the two resulting models score nearly the same—this codebase isn't tied to one vendor's hardware.",
+            "pic": "olm-hw"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Selected zero-shot scores on the eight core tasks",
+            "subtitle": "From paper Table 3; OLMo-7B is the 2.46T-token checkpoint.",
+            "columns": [
+              "Model",
+              "ARC-C",
+              "PIQA",
+              "Average"
+            ],
+            "rows": [
+              [
+                "Falcon-7B",
+                "47.5",
+                "78.5",
+                "70.3"
+              ],
+              [
+                "LLaMA 7B",
+                "44.5",
+                "77.2",
+                "69.6"
+              ],
+              [
+                "Llama 2 7B",
+                "48.5",
+                "76.7",
+                "70.5"
+              ],
+              [
+                "MPT-7B",
+                "46.5",
+                "77.3",
+                "69.8"
+              ],
+              [
+                "Pythia 6.9B",
+                "44.1",
+                "75.1",
+                "63.0"
+              ],
+              [
+                "OLMo-7B",
+                "48.5",
+                "78.4",
+                "69.3"
+              ],
+              [
+                "TinyLlama 1.1B",
+                "34.8",
+                "71.1",
+                "59.4"
+              ],
+              [
+                "OLMo-1B",
+                "34.5",
+                "73.7",
+                "60.4"
+              ]
+            ],
+            "highlight": {
+              "row": 5
+            },
+            "note": "The eight tasks are ARC (Easy and Challenge), BoolQ, OpenBookQA, SciQ, HellaSwag, PIQA, and WinoGrande. The authors chose separate probability normalization methods for each dataset: ARC and OpenBookQA use unconditional normalization, HellaSwag, PIQA, and WinoGrande use normalization by token count, and BoolQ and SciQ use no normalization."
+          }
+        },
+        {
+          "p": "**Downstream tasks**: the authors conclude that OLMo-7B is \"competitive with all comparable models.\" Its eight-task average is 69.3, behind Llama 2 7B, Falcon 7B, MPT 7B, and LLaMA 7B, but every gap is within 1.2 points; on ARC Challenge and PIQA it ties or nearly tops the field. OLMo-1B averages 60.4, slightly above TinyLlama 1.1B's 59.4. During training, accuracy rises steadily with tokens on seven of the eight tasks—OpenBookQA is the exception.",
+          "plain": {
+            "title": "Same tier, slightly behind",
+            "text": "Rank same-size models by average score and the top five sit within a point or two of each other; OLMo ranks fifth. Its significance is being the only model in that tier with a fully open training process.",
+            "pic": "olm-core"
+          }
+        },
+        {
+          "p": "**Perplexity**: the authors use their own Paloma benchmark to compare bits per byte across 11 public sources. For fairness, they remove any training documents that overlap with Paloma test passages, and say OLMo-7B was the largest model to have undergone this kind of decontamination at the time. Overall, OLMo-7B's fit is competitive; it does best on sources dominated by Common Crawl, such as C4, and learns more slowly on sources less derived from the web, such as Wikipedia and academic papers. The authors attribute this to the high share of web data: 27% of MPT's training data is not Common Crawl, 18% for LLaMA, but only 11.2% for OLMo."
+        },
+        {
+          "p": "**After fine-tuning**: the authors follow TÜLU 2's data and recipe: first supervised fine-tuning, then DPO (see our DPO close reading) on UltraFeedback preference data. After SFT, MMLU rises from 28.3 to 47.3, AlpacaEval win rate is 57.0, and the harmful output rate falls from 81.4% to 14.4%. After adding DPO, AlpacaEval rises to 69.3, harmful output drops to 1.7%, and TruthfulQA climbs from 31.6 to 52.0. Compared with TÜLU 2, which fine-tunes Llama 2 on the same data, OLMo still trails on MMLU and AlpacaEval; the authors attribute part of the gap to Llama 2's pretraining data including MMLU test questions, and part to TÜLU data having been designed for Llama.",
+          "plain": {
+            "title": "A big shift after fine-tuning",
+            "text": "The base model barely answers questions properly and produces plenty of harmful content. After supervised fine-tuning and preference alignment on the same public data, its answers, dialogue, and safety all improve markedly.",
+            "pic": "olm-adapt"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Before and after fine-tuning (selected)",
+            "subtitle": "From paper Table 4.",
+            "columns": [
+              "Model",
+              "MMLU",
+              "AlpacaEval",
+              "Harmful ↓"
+            ],
+            "rows": [
+              [
+                "Base",
+                "28.3",
+                "—",
+                "81.4"
+              ],
+              [
+                "+SFT",
+                "47.3",
+                "57.0",
+                "14.4"
+              ],
+              [
+                "+SFT+DPO",
+                "46.2",
+                "69.3",
+                "1.7"
+              ],
+              [
+                "Llama-2-Chat",
+                "46.8",
+                "87.3",
+                "0.0"
+              ],
+              [
+                "TÜLU 2+DPO",
+                "50.7",
+                "85.1",
+                "0.5"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "The first three rows are OLMo-7B. \"Harmful\" is the share of answers classified as toxic by ToxiGen; lower is better. TruthfulQA (share of answers both truthful and informative): base 31.6, +SFT 41.2, +SFT+DPO 52.0, Llama-2-Chat 26.3."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Appendix: energy and emissions",
+      "blocks": [
+        {
+          "p": "The authors estimate pretraining carbon footprint as total power consumption × datacenter power usage effectiveness (PUE, set at 1.1) × local grid carbon intensity. They stress this is a lower bound, excluding hardware manufacturing, debugging, and hyperparameter tuning. The A100 run took place in Australia, with a grid emissions factor of 0.610 kg per kWh, for an estimated 69.78 tonnes of CO2e. The MI250X run was at LUMI, which is fully hydro-powered; using official data the authors take an emissions factor of 0, and add that with a hydro factor of 0.024 from some studies the estimate would be about 3.54 tonnes. Combined, the two training runs consumed 239 MWh.",
+          "plain": {
+            "title": "Same model size, ~20x difference in carbon footprint",
+            "text": "The two runs consumed similar amounts of electricity, but one was on Australia's grid and one on Finnish hydropower. Even assigning hydropower a small emissions factor, the two differ by about twenty times.",
+            "pic": "olm-co2"
+          }
+        },
+        {
+          "p": "**Additional tasks**: the appendix also compares models on six extra tasks. OLMo-7B averages 47.5, just above RPJ-INCITE's 47.3. But the authors caution that these tasks are unstable during training and provide limited signal, and readers should not rely on them too heavily."
+        }
+      ]
+    },
+    {
+      "h": "Hand calculations and cross-checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter counts back-calculated from the architecture",
+            "subtitle": "Estimated from Table 1; no bias terms and no parameters in layer norm. Calculations by this site.",
+            "columns": [
+              "Model",
+              "Per layer",
+              "Embedding",
+              "Total"
+            ],
+            "rows": [
+              [
+                "7B (4,096 dim, 32 layers, feed-forward 11,008, separate input/output vocabularies)",
+                "~202M",
+                "~410M",
+                "~6.89B"
+              ],
+              [
+                "1B (2,048 dim, 16 layers, feed-forward 8,192, tied vocabularies)",
+                "~67.1M",
+                "~100M",
+                "~1.18B"
+              ],
+              [
+                "1B if the feed-forward layer were ~8/3x (5,504)",
+                "~50.6M",
+                "~100M",
+                "~910M"
+              ]
+            ],
+            "note": "The paper doesn't give the 1B feed-forward width. The public model config says 8,192—four times the hidden dimension—not the \"about 8/3x\" from the main text. Using 8,192 gives about 1.18B parameters."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Batch size, steps, and checkpoints",
+            "subtitle": "Calculations by this site.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "Per step: 2,048 sequences × 2,048 tokens",
+                "4,194,304, about 4M"
+              ],
+              [
+                "Warmup: 5,000 steps × per step",
+                "About 21 billion, matching \"about 21B\""
+              ],
+              [
+                "Online evaluation interval: 1,000 steps × per step",
+                "About 4.2 billion, matching \"about 4B\""
+              ],
+              [
+                "Total steps to 2.46T tokens",
+                "About 587K steps"
+              ],
+              [
+                "One checkpoint every 1,000 steps",
+                "About 590, matching \"500+\""
+              ],
+              [
+                "Appendix Table 5's batch size: 2,160 sequences × 2,048",
+                "About 4.42M tokens"
+              ],
+              [
+                "2,160 ÷ MosaicML's 216 A100s",
+                "Exactly 10 sequences per GPU"
+              ],
+              [
+                "Training tokens per parameter: 2.46T ÷ 6.89B",
+                "About 357, far above the roughly 20 suggested by Chinchilla"
+              ]
+            ],
+            "note": "The main text gives a global batch of 2,048 sequences; Appendix Table 5 lists 2,160. 2,048 × 2,048 ÷ (216 × 4,096) doesn't divide evenly, while 2,160 × 2,048 is exactly 216 GPUs × 4,096 tokens per GPU × 5. This suggests Table 5 reflects the A100 run."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Adding up Dolma Table 2",
+            "subtitle": "Calculations by this site.",
+            "columns": [
+              "Column",
+              "Rows summed",
+              "Table total"
+            ],
+            "rows": [
+              [
+                "UTF-8 bytes (GB)",
+                "11,498.6",
+                "11,519"
+              ],
+              [
+                "Documents (millions)",
+                "About 4,366.1",
+                "4,367"
+              ],
+              [
+                "tokens (billions)",
+                "About 2,667.9",
+                "2,668"
+              ],
+              [
+                "Common Crawl share of tokens",
+                "2,180 ÷ 2,668 ≈ 81.7%",
+                "Figure 2 caption says 88.8%"
+              ]
+            ],
+            "note": "The byte column is off by 20.4 GB—exactly the value of the Project Gutenberg row—as if that row was double-counted in the total. The 88.8% figure may be based on the actual mix of the 2T-token training sample; the paper doesn't say."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Energy and emissions, recalculated",
+            "subtitle": "Emissions = power consumption × PUE × emissions factor; calculations by this site.",
+            "columns": [
+              "Model",
+              "Power consumption (MWh)",
+              "Per formula",
+              "Table 6"
+            ],
+            "rows": [
+              [
+                "OLMo A100",
+                "104",
+                "About 69.78",
+                "70 (main text: 69.78)"
+              ],
+              [
+                "OLMo MI250X",
+                "135",
+                "About 3.56",
+                "Main text: 3.54"
+              ],
+              [
+                "LLaMA 2 7B",
+                "74",
+                "About 31.3",
+                "31"
+              ],
+              [
+                "OPT-175B",
+                "324",
+                "About 82.3",
+                "82"
+              ],
+              [
+                "Gopher-280B",
+                "1,066",
+                "About 379.9",
+                "380"
+              ]
+            ],
+            "note": "Units: tonnes CO2e. For OLMo, the A100 run took place in Australia (emissions factor 0.610), and the MI250X run uses the hydro factor 0.024. The other rows in Table 6 can all be recovered with the same formula, which shows the \"power consumption\" column is before multiplying by PUE. The 239 MWh in the main text is exactly 135 + 104 from the two runs—i.e., before the PUE multiplier; with 1.1 applied it would be about 263 MWh."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers that check out",
+            "subtitle": "Calculations by this site.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "Table 3: eight-task average across all 11 rows",
+                "All match"
+              ],
+              [
+                "Table 7: six-task average across the 7 rows",
+                "All match"
+              ],
+              [
+                "Table 7: five-task average after removing WNLI",
+                "Pythia 47.2, Llama 2 46.8, OLMo 45.7—OLMo drops to third"
+              ],
+              [
+                "Conclusion's \"MMLU improves 24 points to 52%\"",
+                "28.3 + 24 ≈ 52, matching the base MMLU"
+              ],
+              [
+                "7B compute: 6 × 6.89B × 2.46T",
+                "About 1.0e23 floating-point operations"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**OLMo 1.7**: In April 2024, AI2 released a new 7B model using the improved Dolma 1.7 and two-stage training (a final stage on higher-quality data with the learning rate reduced to 0). MMLU rose from 28.3 to 52, and context length expanded from 2,048 to 4,096. This is the \"MMLU improves 24 points\" mentioned in the paper's conclusion.",
+            "**OLMoE and Molmo**: That September, AI2 released OLMoE, a fully open mixture-of-experts model, and Molmo, a multimodal model, continuing the practice of open data and code. See the separate close readings for each.",
+            "**OLMo 2**: 7B and 13B models arrived in November 2024, and a 32B model in March 2025. AI2 says OLMo 2 32B is the first fully open model to surpass GPT-3.5 Turbo and GPT-4o mini on a set of commonly used academic benchmarks; post-training follows the new Tülu 3 pipeline. AI2 later released Olmo 3 as well.",
+            "**\"Fully open\" becomes a category**: After OLMo, people increasingly distinguish open-weight models from models that also open data, code, and process. The OLMo family has become a common reference for the latter, and many studies use its intermediate checkpoints and data directly for analysis of training dynamics, memorization, and data attribution."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth flagging",
+      "blocks": [
+        {
+          "list": [
+            "**The 7B hidden dimension is wrong**: Table 1 says 4,086, but Appendix Table 5 and the public config both use 4,096; 4,086 also isn't divisible by 32 attention heads.",
+            "**Warmup steps are inconsistent**: Table 1 says the 1B model warms up for 2,000 steps, but Section 3.2 says \"all sizes\" warm up for 5,000 steps.",
+            "**Batch-size inconsistency**: the main text says the global batch is 2,048 sequences; Appendix Table 5 lists 2,160 for OLMo-7B. Our calculation shows 2,160 exactly fits the MosaicML cluster's 216 A100s, so this may be the A100 run's setting—but the paper doesn't say which run Table 5 describes.",
+            "**239 MWh is missing the PUE multiplier**: the main text describes calculating each node's total power draw and then multiplying by PUE, then says \"pretraining consumed 239 MWh in total.\" But 239 is exactly the sum of the two runs' power consumption in Table 6 (135 + 104), and Table 6's emissions are computed from those numbers multiplied by PUE. By the main text's own definition, total power consumption should be about 263 MWh. Separately, with a hydro emissions factor of 0.024, 135 × 1.1 × 0.024 is about 3.56 tonnes, while the main text gives 3.54 tonnes.",
+            "**Dolma table total is 20.4 GB too high**: Table 2's byte column sums to 11,498.6 GB, but the total is listed as 11,519 GB. The difference exactly equals the Project Gutenberg row.",
+            "**Where does the 88.8% web-data figure come from?**: Figure 2's caption and the main text both say 88.8% of OLMo's training data comes from Common Crawl, but by the token counts in Table 2 the share is only about 82%. The paper doesn't explain the discrepancy.",
+            "**The same number differs between tables**: for the DPO model, Table 4 lists MMLU 46.2, while Appendix Table 8 lists 46.1.",
+            "**\"Competitive\" is a generous framing**: on the eight-task average, OLMo-7B ranks fifth among seven 7B-class models. In the appendix's six additional tasks it has the highest average, but only 0.2 points above second place, and that lead is driven largely by WNLI—drop that task and it falls to third.",
+            "**DPO's side effects aren't discussed in the main text**: Appendix Table 8 shows that adding DPO drops TyDiQA from 35.2 to 21.7 and GSM8K from 15.5 to 11.0; the main text only reports DPO's gains.",
+            "**Base MMLU is near random**: OLMo-7B base scores only 28.3 zero-shot on MMLU, where random guessing among four choices would be 25. MMLU doesn't appear in the main results table (Table 3); it only shows up in the fine-tuning comparison.",
+            "**Table 1's caption mentions an extra item**: the caption says \"WD is weight decay,\" but the table has no such column."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and that line up",
+            "list": [
+              "The 7B parameter count estimated from Table 1 matches the \"7B\" label; the 1B estimate from the public config also matches \"1B\".",
+              "Each step is about 4M tokens; converting warmup and online-evaluation intervals to tokens matches the main text's \"about 21B\" and \"about 4B.\"",
+              "The total step count to 2.46T tokens, converted using one checkpoint per 1,000 steps, matches the \"500+\" figure.",
+              "The averages in Tables 3 and 7 all check out.",
+              "For the A100 run, power consumption × PUE × emissions factor matches the main text's 69.78 tonnes; the other models' emissions in Table 6 can also be reproduced."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Quiz: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What was OLMo's biggest difference from most \"open-source models\" of the time?",
+            "options": [
+              "Larger parameter count",
+              "Beyond weights, it also released training data, training code, intermediate checkpoints, and training logs",
+              "It was trained only on AMD GPUs",
+              "It used a brand-new architecture"
+            ],
+            "answer": 1,
+            "why": "The paper's focus is openness, not architectural innovation."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What is special about OLMo's layer norm?",
+            "options": [
+              "It uses RMSNorm",
+              "It has no learnable scale and bias",
+              "It is placed after attention",
+              "It removes layer norm entirely"
+            ],
+            "answer": 1,
+            "why": "The authors say it was the safest and fastest of the variants they tried."
+          }
+        },
+        {
+          "quiz": {
+            "q": "After training to 2.46T tokens, what did the authors do to clearly improve performance?",
+            "options": [
+              "Switched to a larger dataset",
+              "Trained for another 1,000 steps while linearly lowering the learning rate to 0",
+              "Expanded the context length to 4,096",
+              "Added instruction data"
+            ],
+            "answer": 1,
+            "why": "The evaluation curve spikes upward sharply at the last step."
+          }
+        },
+        {
+          "quiz": {
+            "q": "The paper says pretraining the two 7B models consumed 239 MWh total. What did our recalculation find this figure to be?",
+            "options": [
+              "Total power consumption after multiplying by PUE",
+              "The sum of the two runs' power consumption (135 + 104), before multiplying by PUE",
+              "Only the A100 run's power consumption",
+              "Includes fine-tuning power consumption"
+            ],
+            "answer": 1,
+            "why": "After applying PUE 1.1, it's about 263 MWh."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does it matter for research that every training run shuffles data the same way?",
+            "What might explain why OLMo fits C4 well but learns more slowly on Wikipedia?",
+            "Why do OLMo and Llama 2 fine-tuned on the same data end up with different results?",
+            "Why can models of the same size differ in carbon emissions by about twenty times?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "OLMo (arXiv:2402.00838v4)",
+      "publisher": "arXiv",
+      "date": "2024-06-07",
+      "url": "https://arxiv.org/abs/2402.00838"
+    },
+    "note": "This article is based on arXiv v4 (the ACL 2024 version). Parameter counts, batch size and step counts, the Dolma table summation, energy and emissions recalculations, and the averages in Tables 3 and 7 were computed by this site; the 1B feed-forward width comes from the public model configuration. The ACL 2024 best theme paper award, OLMo 1.7, OLMoE, Molmo, OLMo 2, and Olmo 3 come from public sources and are outside the paper."
+  },
+  "claims": [
+    {
+      "text": "2T tokens.",
+      "value": "2T",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "at the 1B scale, all trained on at least 2T tokens. We",
+      "as_written": "2T"
+    },
+    {
+      "text": "2.46T tokens.",
+      "value": "2.46T",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "trained until 2.46T tokens on the Dolma (Soldaini",
+      "as_written": "2.46T"
+    },
+    {
+      "text": "Vocabulary 50,280.",
+      "value": "50,280",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "The final vocabulary size is 50,280. However, to",
+      "as_written": "50,280"
+    },
+    {
+      "text": "Embedding matrix 50,304.",
+      "value": "50,304",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "our model to 50,304 to be a multiple of 128.",
+      "as_written": "50,304"
+    },
+    {
+      "text": "Feed-forward 11,008.",
+      "value": "11,008",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "multiple of 128 (e.g. 11,008 for our 7B model)",
+      "as_written": "11,008"
+    },
+    {
+      "text": "Dolma 2,668B tokens.",
+      "value": "2,668",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Total             11,519   4,367     2,668",
+      "as_written": "2,668"
+    },
+    {
+      "text": "About 4B tokens per 1,000 steps.",
+      "value": "4B",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "runs in-loop every 1000 training steps (or ∼4B",
+      "as_written": "4B"
+    },
+    {
+      "text": "2,048 sequences.",
+      "value": "2048",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "size of approximately 4M tokens (2048 instances,",
+      "as_written": "2048 instances"
+    },
+    {
+      "text": "4,096 tokens per GPU.",
+      "value": "4096",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "with a micro-batch size of 4096 tokens per GPU",
+      "as_written": "4096 tokens"
+    },
+    {
+      "text": "Warmup 5,000 steps, about 21B tokens.",
+      "value": "21B",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "rate over 5000 steps (∼21B tokens) and then decay",
+      "as_written": "21B"
+    },
+    {
+      "text": "LUMI 256 nodes.",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "we used up to 256 nodes on this cluster, where",
+      "as_written": "256"
+    },
+    {
+      "text": "MI250X 128GB.",
+      "value": "128GB",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "with 128GB of memory and 800Gbps of inter-",
+      "as_written": "128GB"
+    },
+    {
+      "text": "MosaicML 27 nodes.",
+      "value": "27",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "(Databricks), we used 27 nodes on this cluster,",
+      "as_written": "27"
+    },
+    {
+      "text": "A100 40GB.",
+      "value": "40GB",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "GPUs with 40GB of memory and 800Gbps",
+      "as_written": "40GB"
+    },
+    {
+      "text": "Final 1,000 steps: learning rate down to 0.",
+      "value": "1000",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "on the Dolma dataset for 1000 steps with the learn-",
+      "as_written": "1000 steps"
+    },
+    {
+      "text": "Eight core tasks.",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Our evaluation suite consists of 8 core tasks cor-",
+      "as_written": "8"
+    },
+    {
+      "text": "OLMo-7B average 69.3.",
+      "value": "69.3",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo-7B                  48.5       65.4    73.4       76.4      50.4    78.4   93.8     67.9     69.3",
+      "as_written": "69.3"
+    },
+    {
+      "text": "Llama 2 7B average 70.5.",
+      "value": "70.5",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Llama 2 7B               48.5       69.5    80.2       76.8      48.4    76.7   94.5     69.4     70.5",
+      "as_written": "70.5"
+    },
+    {
+      "text": "Falcon 70.3.",
+      "value": "70.3",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Falcon-7B                47.5       70.4    74.6       75.9      53.0    78.5   93.9     68.9     70.3",
+      "as_written": "70.3"
+    },
+    {
+      "text": "OLMo-1B 60.4.",
+      "value": "60.4",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo-1B                  34.5       58.1    60.7       62.5      46.4    73.7   88.1     58.9     60.4",
+      "as_written": "60.4"
+    },
+    {
+      "text": "TinyLlama 59.4.",
+      "value": "59.4",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "TinyLlama 1.1B           34.8       53.2    64.6       58.7      43.6    71.1   90.5     58.9     59.4",
+      "as_written": "59.4"
+    },
+    {
+      "text": "Paloma 11 sources.",
+      "value": "11",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "gregate performance over 11 of the 18 sources in",
+      "as_written": "11"
+    },
+    {
+      "text": "MPT 27% non-Common Crawl.",
+      "value": "27%",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "trains on 27% non-Common Crawl data rather than",
+      "as_written": "27%"
+    },
+    {
+      "text": "LLaMA 18%, OLMo 11.2%.",
+      "value": "11.2%",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "18% for LLaMA, 12.2% for RedPajama, and 11.2%",
+      "as_written": "11.2%"
+    },
+    {
+      "text": "LLaMA 18%.",
+      "value": "18%",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "18% for LLaMA, 12.2% for RedPajama, and 11.2%",
+      "as_written": "18%"
+    },
+    {
+      "text": "88.8% Common Crawl.",
+      "value": "88.8%",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "having 88.8% Common Crawl pretraining data.",
+      "as_written": "88.8%"
+    },
+    {
+      "text": "Base MMLU 28.3, harmful 81.4%.",
+      "value": "81.4",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo (base)       28.3     -      81.4        31.6",
+      "as_written": "81.4"
+    },
+    {
+      "text": "SFT harmful 14.4%.",
+      "value": "14.4",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo+SFT          47.3    57.0    14.4        41.2",
+      "as_written": "14.4"
+    },
+    {
+      "text": "DPO harmful 1.7%, MMLU 46.2.",
+      "value": "1.7",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo+SFT+DPO 46.2         69.3     1.7        52.0",
+      "as_written": "1.7"
+    },
+    {
+      "text": "Table 8 DPO MMLU 46.1.",
+      "value": "46.1",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "+SFT+DPO        46.1       11.0         35.8        21.7       27.8         69.3        1.7         52.0",
+      "as_written": "46.1"
+    },
+    {
+      "text": "TyDiQA 35.2.",
+      "value": "35.2",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "+SFT            47.3       15.5         36.9        35.2       28.6         57.0        14.4        41.2",
+      "as_written": "35.2"
+    },
+    {
+      "text": "500+ checkpoints.",
+      "value": "500+",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "model weights but also 500+ intermediate",
+      "as_written": "500+"
+    },
+    {
+      "text": "MMLU rises 24 points to 52%.",
+      "value": "52%",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "24 points to 52%. We look forward to bringing",
+      "as_written": "52%"
+    },
+    {
+      "text": "239 MWh.",
+      "value": "239",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "mate that pretraining our 7B models consumed 239",
+      "as_written": "239"
+    },
+    {
+      "text": "PUE 1.1.",
+      "value": "1.1",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "(PUE) factor, which we set to 1.1, representing a",
+      "as_written": "1.1"
+    },
+    {
+      "text": "Emissions factor 0.610.",
+      "value": "0.610",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "assume a carbon intensity factor of 0.610, the na-",
+      "as_written": "0.610"
+    },
+    {
+      "text": "69.78 tonnes.",
+      "value": "69.78",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "ing emissions of 69.78 tCO2 eq. In Table 6 we",
+      "as_written": "69.78"
+    },
+    {
+      "text": "3.54 tonnes.",
+      "value": "3.54",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "imply total carbon emissions of 3.54 tCO2 eq.",
+      "as_written": "3.54"
+    },
+    {
+      "text": "Hydropower 0.024.",
+      "value": "0.024",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "of hydroelectric power to be 0.024, which would",
+      "as_written": "0.024"
+    },
+    {
+      "text": "Additional tasks: OLMo 47.5.",
+      "value": "47.5",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "OLMo-7B                37.3        23.4      68.4     49.1   50.2   56.3    47.5",
+      "as_written": "47.5"
+    },
+    {
+      "text": "RPJ 47.3.",
+      "value": "47.3",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "RPJ-INCITE-7B             36.9        27.8      58.8     53.8   48.9   57.8    47.3",
+      "as_written": "47.3"
+    },
+    {
+      "text": "Table 1 says 4,086.",
+      "value": "4086",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "7B       32    4086     32     2.46T       3.0E-4      5000 steps        no                ∼4M",
+      "as_written": "4086"
+    },
+    {
+      "text": "Table 5 batch size 2,160.",
+      "value": "2160",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Batch size (instances)   2160             1024               2048          2304         512",
+      "as_written": "2160"
+    },
+    {
+      "text": "Project Gutenberg 20.4GB.",
+      "value": "20.4",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Project Gutenberg books        20.4   0.056      5.2",
+      "as_written": "20.4"
+    },
+    {
+      "text": "Total 11,519.",
+      "value": "11,519",
+      "source_url": "https://arxiv.org/abs/2402.00838",
+      "quote": "Total             11,519   4,367     2,668",
+      "as_written": "11,519"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "d9f49da055856614"
+}
