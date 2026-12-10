@@ -386,6 +386,19 @@ document.addEventListener("click",e=>{
   }
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape")$$(".share.open").forEach(s=>s.classList.remove("open"))});
+/* 复制 Markdown：先取同目录下的 <slug>.md。Safari 要求在点击里同步交出剪贴板内容，所以优先用 ClipboardItem 包住还在下载的文本 */
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-md-copy]"); if(!b) return;
+  const src=b.dataset.mdCopy, en=S.lang==="en";
+  const text=fetch(src).then(r=>{if(!r.ok)throw new Error(r.status);return r.text()});
+  const done=()=>{toast(en?"Markdown copied":"已复制 Markdown");b.closest(".share")?.classList.remove("open")};
+  const fail=()=>toast(en?"Couldn't copy. Try Download .md":"复制没成功，可以改用「下载 .md」");
+  const legacy=()=>text.then(t=>{const ta=document.createElement("textarea");ta.value=t;document.body.appendChild(ta);ta.select();const ok=document.execCommand("copy");ta.remove();if(!ok)throw 0}).then(done).catch(fail);
+  if(window.ClipboardItem&&navigator.clipboard?.write){
+    navigator.clipboard.write([new ClipboardItem({"text/plain":text.then(t=>new Blob([t],{type:"text/plain"}))})]).then(done).catch(()=>navigator.clipboard.writeText?text.then(t=>navigator.clipboard.writeText(t)).then(done).catch(legacy):legacy());
+  } else if(navigator.clipboard?.writeText) text.then(t=>navigator.clipboard.writeText(t)).then(done).catch(legacy);
+  else legacy();
+});
 
 document.addEventListener("click",e=>{
   const el=e.target.closest("[data-cat],[data-view],[data-lang],[data-theme],[data-style],[data-open-search],[data-open-login],[data-subscribe],[data-todo],[data-home],[data-fake],[data-close],[data-tab],[data-tabto],[data-scroll],[data-cat-all],[data-goto],#loadMore,.card,#themeBtn");

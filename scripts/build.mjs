@@ -16,6 +16,7 @@ import { qrSvg } from "./lib/qr.mjs";
 import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
+import { articleMarkdown } from "./lib/markdown.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
@@ -115,14 +116,16 @@ function hreflang(page) {
 /* 分享：手机上直接调系统分享面板（里面有微信、X 等）；电脑上展开菜单：分享到 X、复制链接、微信扫码 */
 function shareHtml(L, a, url, where) {
   const en = L.lang === "en";
-  const T = en ? { btn: "Share", x: "Share on X", copy: "Copy link", wx: "Scan with WeChat", wxNote: "Scan with your phone to open it in WeChat, then share", qr: "QR code for this article" }
-    : { btn: "分享", x: "分享到 X", copy: "复制链接", wx: "微信扫一扫", wxNote: "用手机微信扫码打开，再转发给朋友或朋友圈", qr: "这篇文章的二维码" };
+  const T = en ? { btn: "Share", x: "Share on X", copy: "Copy link", md: "Copy as Markdown", dl: "Download .md", wx: "Scan with WeChat", wxNote: "Scan with your phone to open it in WeChat, then share", qr: "QR code for this article" }
+    : { btn: "分享", x: "分享到 X", copy: "复制链接", md: "复制 Markdown", dl: "下载 .md", wx: "微信扫一扫", wxNote: "用手机微信扫码打开，再转发给朋友或朋友圈", qr: "这篇文章的二维码" };
   const xUrl = `https://x.com/intent/tweet?text=${encodeURIComponent(a.title)}&url=${encodeURIComponent(url)}`;
   return `<div class="share share-${where}" data-share data-title="${esc(a.title)}" data-url="${esc(url)}" data-text="${esc(a.summary)}">
       <button class="btn btn-ghost share-btn" data-share-open aria-expanded="false"><svg class="i"><use href="#i-share"/></svg><span>${T.btn}</span></button>
       <div class="share-menu" role="menu">
         <a role="menuitem" href="${esc(xUrl)}" target="_blank" rel="noopener"><b class="share-x">𝕏</b><span>${T.x}</span></a>
         <button role="menuitem" data-share-copy><svg class="i"><use href="#i-link"/></svg><span>${T.copy}</span></button>
+        <button role="menuitem" data-md-copy="${esc(a.slug)}.md"><svg class="i"><use href="#i-md"/></svg><span>${T.md}</span></button>
+        <a role="menuitem" href="${esc(a.slug)}.md" download><svg class="i"><use href="#i-download"/></svg><span>${T.dl}</span></a>
         <div class="share-qr"><div class="share-qr-h"><svg class="i"><use href="#i-qr"/></svg><span>${T.wx}</span></div>${qrSvg(url, { label: T.qr })}<p>${T.wxNote}</p></div>
       </div>
     </div>`;
@@ -240,6 +243,7 @@ function buildLang(L) {
     ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
     ${pathNav(a)}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
+    <p class="md-tools">${en ? "Take it with you:" : "带走这篇："}<button class="linkish" data-md-copy="${esc(a.slug)}.md">${en ? "Copy as Markdown" : "复制 Markdown"}</button><a href="${esc(a.slug)}.md" download>${en ? "Download .md" : "下载 .md"}</a><span>${en ? "for your notes or your own AI" : "贴进笔记，或交给你自己的 AI"}</span></p>
     <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${T.disclose}</p></aside>
     ${rel.length ? `<div class="rel"><h3>${T.more}</h3><div class="toc">${rel.map(x => `<a href="${x.slug}.html"><span>${x._day.slice(5)}</span><span>${esc(x.title)}</span><span>${esc(L.cat[x.category] || "")}</span></a>`).join("")}</div></div>` : ""}
   </article>`;
@@ -250,6 +254,8 @@ function buildLang(L) {
       fs.writeFileSync(path.join(DIST, "og/_src", `${name}.html`), ogCardHtml(a, { lang: L.lang }));
       ogImage = `${SITE_URL}/og/${name}.png`;
     }
+    fs.mkdirSync(path.join(DIST, L.dir, "a"), { recursive: true });
+    fs.writeFileSync(path.join(DIST, L.dir, "a", `${a.slug}.md`), articleMarkdown(a, { url: abs(L, `a/${a.slug}.html`), lang: L.lang, nchk: a._nchk ?? (a.claims || []).length }));
     render(L, { page: `a/${a.slug}.html`, depth: 1, title: `${esc(a.title)} · ${L.titleTail}`, desc: esc(a.summary), bodyClass: "reading", ogType: "article", main, data: a.category === "paper" ? { ...data, section: "paper" } : data, ogImage });  /* 论文文章页：侧栏高亮“论文精读”，顶栏也写“论文精读” */
   }
 
@@ -344,7 +350,7 @@ fs.writeFileSync(path.join(DIST, "robots.txt"), `User-agent: *\nAllow: /\nSitema
 const index = zh.index;
 const API = path.join(DIST, "api/v1");
 fs.mkdirSync(path.join(API, "articles"), { recursive: true });
-const pub = a => ({ slug: a.slug, url: `${SITE_URL}/a/${a.slug}.html`, api: `${SITE_URL}/api/v1/articles/${a.slug}.json`, published_at: a._pub, date: a.date,
+const pub = a => ({ slug: a.slug, url: `${SITE_URL}/a/${a.slug}.html`, api: `${SITE_URL}/api/v1/articles/${a.slug}.json`, markdown: `${SITE_URL}/a/${a.slug}.md`, published_at: a._pub, date: a.date,
   category: a.category, category_name: CAT_NAME[a.category] || a.category, publisher: a.publisher, title: a.title, summary: a.summary,
   ai_summary: a.ai_summary || null, brief: a.brief || [], verified: !!a.verified, read_minutes: index.find(x => x.slug === a.slug).min,
   source: a.sources?.main?.url || null, topics: a._topics || [] });
