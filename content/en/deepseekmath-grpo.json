@@ -1,0 +1,810 @@
+{
+  "slug": "deepseekmath-grpo",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-04-27",
+  "title": "DeepSeekMath, in depth: mining 120B math tokens from the web and dropping the value model with GRPO",
+  "summary": "DeepSeekMath 7B mined 120B tokens of math data from the web and reached 51.7% on MATH without tools. The GRPO algorithm it introduced replaces the value model with the average reward of a group of answers to the same question, and later became the core algorithm behind DeepSeek-R1. We work out the group advantages and also flag issues such as no direct PPO comparison and clipping that does nothing under the actual training setup.",
+  "ai_summary": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models (DeepSeek, 2024) iteratively filtered 120B math tokens from Common Crawl and continued training DeepSeek-Coder-v1.5 7B for 500B tokens, producing DeepSeekMath-Base; the base model reaches 36.2% on MATH. After instruction tuning and the newly proposed GRPO reinforcement learning, it reaches 51.7% on MATH without tools or voting. GRPO removes PPO's value model and uses the average reward of multiple samples for the same question as the baseline. The paper also analyzes SFT, RFT, DPO, PPO, and GRPO under a unified framework.",
+  "brief": [
+    "Problem: How can an open model approach GPT-4 on competition-level math, and how can reinforcement learning be made less resource-hungry?",
+    "Method: iteratively mine 120B math tokens from the web with fastText; continue training a code model on 500B tokens; instruction-tune; use GRPO with the group average reward instead of a value model.",
+    "Result: the base model scores 36.2% on MATH, beating Minerva 540B; after RL, 51.7% on MATH and 88.2% on GSM8K without tools; training only on English problems still lifts Chinese scores by 4-6 points.",
+    "Details: no PPO comparison; with one update per sampling round, clipping has no effect; the paper calls arXiv useless yet still includes 10% arXiv in training."
+  ],
+  "paper": {
+    "title": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+    "authors": "Zhihong Shao, Peiyi Wang, Qihao Zhu et al. (DeepSeek-AI, Tsinghua University, Peking University; 11 authors)",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2402.03300",
+    "url": "https://arxiv.org/abs/2402.03300"
+  },
+  "cover": {
+    "headline": "MATH 51.7% · 7B",
+    "highlight": "GRPO: dropping the value model",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "64 answers per question"
+        },
+        {
+          "label": "Group mean as the baseline",
+          "tone": "hi"
+        },
+        {
+          "label": "Policy update"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "DeepSeekMath appeared on arXiv in February 2024 (this article is based on the third version, from April), with 11 authors from DeepSeek, Tsinghua University, and Peking University. It does two things, and the second has had an impact far beyond math:"
+        },
+        {
+          "list": [
+            "**Data**: iteratively harvest 120B tokens of math text from Common Crawl, continue training the DeepSeek-Coder-v1.5 7B code model covered in our DeepSeek-Coder deep read for 500B tokens to get DeepSeekMath-Base 7B, then apply math instruction tuning to get the Instruct version.",
+            "**GRPO**: a PPO variant that does away with the value model. For each question, it samples a group of answers and uses their average reward as the baseline. This is the algorithm later used to train reasoning in DeepSeek-R1."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "DeepSeekMath 7B uses an iteratively retrained fastText classifier to mine 120B tokens of math data from the web. Its base model scores 36.2% on competition-level MATH, beating the 77x larger Minerva 540B. After instruction tuning and GRPO reinforcement learning, it reaches 51.7% on MATH without tools or voting, close to GPT-4 and Gemini Ultra. GRPO removes PPO's value model, which is as large as the policy, and uses the group average reward as a baseline. The authors also offer a unified framework treating SFT, RFT, DPO, PPO, and GRPO as different combinations of data source × reward × gradient coefficient, and find that RL improves the accuracy of majority voting over multiple samples, not the ceiling of having at least one correct answer among multiple samples."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts you need before reading",
+            "list": [
+              "**PPO**: the standard reinforcement-learning algorithm for fine-tuning large models. It uses a value model to estimate how much better each step is than average, and limits the size of each update; see our PPO and InstructGPT deep reads.",
+              "**Process supervision and outcome supervision**: either score every step or only judge whether the final answer is correct; see our deep read of Let's Verify Step by Step.",
+              "**Majority voting (maj@K) and pass@K**: sample K answers and judge the most frequent one as correct, or count success if any of the K answers is correct."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Math corpus: mining the web in rounds",
+      "blocks": [
+        {
+          "p": "The authors start with OpenWebMath, an existing high-quality collection of math web pages, as the seed. They randomly take 500,000 examples as positives and another 500,000 ordinary web pages as negatives, train a fastText classifier, then score and recall from 40B deduplicated pages, keeping the top-ranked ones. After the first round, many math pages are still missed because the seed isn't diverse enough. So the authors group the whole Common Crawl by domain; if more than 10% of pages under a domain are collected, they treat it as a math-related domain (e.g., mathoverflow.net), manually annotate the math URLs within it (e.g., mathoverflow.net/questions), add the missed pages back into the seed, and retrain the classifier.",
+          "plain": {
+            "title": "Grow the seed, then mine again",
+            "text": "First teach a filter from a small set of math pages, use it to filter out more math pages; then look at which sites get caught often, add their missed math pages to the seed, and train a better filter. They repeat this four times.",
+            "pic": "dsm-pipeline"
+          }
+        },
+        {
+          "p": "After four rounds, they get 35.5M math pages totaling 120B tokens. By the fourth round, nearly 98% of the data had already been collected in the third, so they stop. Decontamination follows DeepSeek-Coder: any text containing a 10-gram shared with benchmarks such as GSM8K, MATH, CMATH, and AGIEval is removed."
+        },
+        {
+          "p": "**Corpus quality comparison**: the authors take a 1.3B DeepSeek LLM, train it on each of four math corpora for 150B tokens, and test with few-shot chain-of-thought. The DeepSeekMath corpus leads on all 8 benchmarks, with 23.8% on GSM8K, versus 14.3% for Proof-Pile-2 and 11.5% for OpenWebMath. MathPile, which is mostly arXiv, is almost useless and is even worse than no math training on Chinese problems. The authors also note that the other corpora are so small that 150B tokens means many repeated passes, and models top out quickly.",
+          "plain": {
+            "title": "Same 150B tokens, very different results by corpus",
+            "text": "Each of the four math corpora is fed to the same small model. With DeepSeekMath's web corpus, it solves almost a quarter of grade-school math problems; the arXiv-dominated corpus is almost useless.",
+            "pic": "dsm-corpus"
+          }
+        },
+        {
+          "p": "**DeepSeekMath-Base 7B**: starting from DeepSeek-Coder-Base-v1.5 7B (the checkpoint before learning-rate decay), they continue training for 500B tokens. The mix is 56% math web pages, 4% AlgebraicStack math code, 10% arXiv papers, 20% GitHub code, and 10% Chinese and English web pages. Peak learning rate 4.2e-4; batch size 10M tokens.",
+          "plain": {
+            "title": "Code first, then a lot of math",
+            "text": "The starting point is a 7B model that can code, then it reads 500B tokens: more than half math web pages, with 20% code mixed in so it doesn't forget programming.",
+            "pic": "dsm-mix"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Base and instruct model scores",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Base model (few-shot chain-of-thought)",
+            "subtitle": "From Table 2 of the paper; Minerva numbers are from its original paper.",
+            "columns": [
+              "Model",
+              "GSM8K",
+              "MATH",
+              "CMATH"
+            ],
+            "rows": [
+              [
+                "Minerva 540B",
+                "58.8",
+                "33.6",
+                "—"
+              ],
+              [
+                "Mistral 7B",
+                "40.3",
+                "14.3",
+                "44.9"
+              ],
+              [
+                "Llemma 34B",
+                "54.0",
+                "25.3",
+                "56.1"
+              ],
+              [
+                "DSMath-Base 7B",
+                "64.2",
+                "36.2",
+                "71.7"
+              ]
+            ],
+            "note": "DSMath is DeepSeekMath; numbers are accuracy (%). On the other two tasks, the four models score, in order, 17.6, 9.2, 10.3, and 15.4 on OCW (MIT OpenCourseWare problems), and 63.9, 51.1, 52.9, and 56.5 on MMLU-STEM; Minerva 540B still leads on both of these."
+          }
+        },
+        {
+          "p": "The base model leads all open-source base models on all 8 benchmarks, topping other open-source base models by more than 10 points on competition-level MATH. It also beats the 77x larger Minerva 540B on GSM8K and MATH. When solving with Python programs, it scores 66.9% on GSM8K and 31.4% on MATH, beating the previous best Llemma 34B; it also leads on miniF2F formal proof (translating informal proofs into Isabelle proofs)."
+        },
+        {
+          "p": "Math training also improves general reasoning: compared with its starting point (the Coder-v1.5 checkpoint before learning-rate decay), MMLU rises from 42.9 to 54.9 and BBH from 42.9 to 59.5. Because of the 20% code mix, HumanEval and MBPP stay roughly flat."
+        },
+        {
+          "p": "**Instruction tuning**: 776,000 Chinese and English math problems with three answer formats: chain-of-thought (textual reasoning), program-of-thought (writing programs to solve), and tool-integrated reasoning (alternating text and code). The English portion includes tool-integrated solutions annotated for GSM8K and MATH problems, part of MathInstruct, and the Lila-OOD training set; the Chinese portion is K-12 math covering 76 subtopics. Training runs 500 steps with batch size 256 and a constant learning rate of 5e-5."
+        },
+        {
+          "p": "Without tools, Instruct 7B scores 46.8% on MATH, beating all open-source models (including Qwen 72B and the math-RL-trained WizardMath) and coming close to the Chinese closed-source GLM-4 and Baichuan 3, while still trailing GPT-4 and Gemini Ultra. With tools, MATH reaches 57.4%, again leading open-source models."
+        }
+      ]
+    },
+    {
+      "h": "GRPO: using a group's average score as the baseline",
+      "blocks": [
+        {
+          "p": "PPO works as follows: the policy model writes an answer, the reward model scores the whole answer, and a separate **value model** estimates how much reward each token position can expect. The two are subtracted to get the advantage (how much better this step is than expected), and the policy is updated accordingly. The value model is usually as large as the policy model, so both must be trained together, consuming lots of memory and compute. Worse, the reward is usually given only at the last token, so training a value model that is accurate at every token is not easy."
+        },
+        {
+          "p": "GRPO (Group Relative Policy Optimization) changes this directly: drop the value model. For each question, it samples a group of G answers from the old policy, has the reward model score each answer, then subtracts the group mean and divides by the group standard deviation to get each answer's advantage. Answers to the same question are compared against one another, which matches how the reward model was trained: on comparison data of the form \"for two answers to the same question, which is better.\"",
+          "plain": {
+            "title": "No more score estimator; answers to the same question compete",
+            "text": "PPO requires training an extra \"score estimator\" model to guess roughly what each problem should score. GRPO has the model write 64 answers to the same question and uses the average of those 64 scores as the reference: above-average answers are reinforced, below-average ones are suppressed.",
+            "pic": "dsm-ppo-grpo"
+          }
+        },
+        {
+          "formula": {
+            "expr": "Â_{i} = (r_{i} − mean(r)) ÷ std(r)",
+            "parts": [
+              {
+                "sym": "r_{i}",
+                "desc": "Reward for the i-th answer (G answers per group; G = 64 in DeepSeekMath)"
+              },
+              {
+                "sym": "Â_{i}",
+                "desc": "Advantage for every token in this answer (with outcome supervision, all tokens in the answer share it)"
+              },
+              {
+                "sym": "KL",
+                "desc": "Plus a β·KL(π_θ‖π_ref) penalty, β = 0.04, added directly to the loss rather than the reward"
+              }
+            ],
+            "note": "Everything else follows PPO: importance ratios, clipping, and averaging by answer length."
+          }
+        },
+        {
+          "p": "**Outcome supervision vs. process supervision**: when scoring only the final answer, every token in the answer uses the same normalized reward as its advantage. With a process reward model that scores each step, all step scores are normalized together, and each token's advantage is the sum of the normalized scores of all steps after it.",
+          "plain": {
+            "title": "The fewer correct answers, the larger the reward for the correct ones",
+            "text": "If only 1 of 64 answers is correct, its advantage is as high as +7.94 while the other 63 each lose only a little; if 56 are correct, the correct ones gain only a little and the 8 wrong ones are heavily penalized.",
+            "pic": "dsm-adv"
+          }
+        },
+        {
+          "p": "**KL penalty**: unlike PPO, GRPO does not add the KL penalty to each token's reward; it adds it directly to the loss, using an unbiased estimator: π_ref/π_θ − log(π_ref/π_θ) − 1, which is never less than 0. **Iterative GRPO**: after training for a while, retrain the reward model on fresh samples from the policy model (mixing in 10% historical data to prevent forgetting), then replace the reference model with the current policy and continue training."
+        },
+        {
+          "p": "**Actual training setup**: RL uses only about 144,000 chain-of-thought problems from the SFT data that are related to GSM8K and MATH; other problems are deliberately excluded to see whether RL helps on unseen benchmarks. The reward model is trained from Base 7B (learning rate 2e-5), policy learning rate 1e-6, KL coefficient 0.04, 64 sampled answers per problem, maximum length 1,024, batch size 1,024, and the policy is updated only once after each sampling round."
+        },
+        {
+          "p": "**Results**: after training only on those 144,000 GSM8K/MATH-style problems, DeepSeekMath-RL 7B beats Instruct on all 8 benchmarks. Without tools, GSM8K rises from 82.9% to 88.2% and MATH from 46.8% to 51.7%; Chinese MGSM-zh and CMATH also rise from 73.2% to 79.6% and 84.6% to 88.8%, respectively. The 51.7% on MATH is the first time an open-source model has crossed 50% on this competition-level benchmark without tools or voting.",
+          "plain": {
+            "title": "Trained only on English problems, Chinese scores still rise",
+            "text": "During RL, only English grade-school and competition math problems were used, yet the Chinese math problems it never trained on improved by 4-6 points.",
+            "pic": "dsm-rlgain"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Two discussions: why code, arXiv, and RL help",
+      "blocks": [
+        {
+          "p": "**Code first helps math**: in a 1.3B comparison, pretraining on 400B code tokens then 150B math tokens beats pretraining on 400B general text then the same math by 2.8 points on GSM8K without tools and 3.1 points on GSM8K solving with Python. Training code and math together in one stage avoids the \"programming forgetting\" caused by learning code before math and is better at tool use, but the no-tool score actually drops; the authors suspect the 1.3B model isn't large enough to absorb both data types at once.",
+          "plain": {
+            "title": "Learn to code first, then math, and the results improve",
+            "text": "Given the same 400B tokens of prior reading, a model that read code learns math better than one that read ordinary text, with the largest gains when solving with programs.",
+            "pic": "dsm-code"
+          }
+        },
+        {
+          "p": "**arXiv papers seem not to help**: math pretraining often uses arXiv papers, but the authors find that, for both 1.3B and 7B models, training only on arXiv corpora (MathPile or ArXiv-RedPajama) gives no clear improvement on GSM8K, MATH, miniF2F, and others, and some scores drop. They also admit limits: they didn't test tasks such as informalizing formal theorems, didn't test mixing arXiv data with other data, and didn't test larger models.",
+          "plain": {
+            "title": "Reading papers doesn't mean being able to solve problems",
+            "text": "A 7B model trained only on arXiv papers gets worse at grade-school math and formal proof, but SAT and Gaokao multiple-choice scores actually improve, so the conclusion isn't quite as blunt as the heading suggests.",
+            "pic": "dsm-arxiv"
+          }
+        },
+        {
+          "p": "**Unified framework**: the authors write the gradient of each training method as \"data source × gradient coefficient × gradient of log probability,\" where the coefficient is determined by the algorithm and reward function. SFT's coefficient is always 1; rejection-sampling fine-tuning (RFT) has coefficient 1 only when the answer is correct and 0 when it is wrong; DPO is computed from preference pairs; PPO uses the advantage computed by a value model; GRPO uses the group-normalized reward plus a KL term. Based on whether the data comes from the model being trained, the methods are divided into offline and online: RFT and DPO are offline; online RFT, PPO, and GRPO are online."
+        },
+        {
+          "p": "Comparisons on the 1.3B Instruct model show that online RFT matches RFT early on but becomes clearly better later; GRPO beats online RFT because it can treat answers differently according to reward size and penalize wrong answers; process supervision (GRPO+PS) beats outcome supervision (GRPO+OS). On 7B with two rounds of iterative RL, the first round brings the largest gain."
+        },
+        {
+          "p": "**Why RL helps**: the authors compare pass@K (at least one correct answer among K samples) and maj@K (majority vote over K samples is correct) between the Instruct and RL models. RL improves maj@K, but pass@K barely changes. Their interpretation: RL makes the output distribution more stable, pushing the correct answer that was already near the top into first place, rather than teaching the model to solve problems it couldn't before.",
+          "plain": {
+            "title": "RL makes correct answers appear more often; it doesn't teach new problems",
+            "text": "Let the model try more times: the share of 64 attempts with at least one correct answer is similar before and after training, but the answer chosen by 64-way voting is more often correct. (Illustrative; shape based on Figure 7 of the paper.)",
+            "pic": "dsm-majpass"
+          }
+        },
+        {
+          "p": "**Next steps**: the authors argue that data should include out-of-distribution problems and better sampling (such as tree search); algorithms should be robust to noisy rewards (they mention that about 20% of PRM800K annotations are wrong); and reward models should improve generalization, express uncertainty, and be built efficiently for process rewards."
+        }
+      ]
+    },
+    {
+      "h": "Our calculations and verification",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Group-normalized advantage (G = 64, reward is only correct/wrong)",
+            "subtitle": "Calculated as Â = (r − mean) / std, with population standard deviation; our calculations.",
+            "columns": [
+              "Correct out of 64",
+              "Advantage for correct answers",
+              "Advantage for wrong answers"
+            ],
+            "rows": [
+              [
+                "1",
+                "+7.94",
+                "−0.13"
+              ],
+              [
+                "8",
+                "+2.65",
+                "−0.38"
+              ],
+              [
+                "32",
+                "+1.00",
+                "−1.00"
+              ],
+              [
+                "56",
+                "+0.38",
+                "−2.65"
+              ],
+              [
+                "0 or 64",
+                "Standard deviation is 0; cannot compute",
+                "—"
+              ]
+            ],
+            "note": "Let p be the share of correct answers. The advantage for a correct answer is √((1−p)/p), and for a wrong answer it is −√(p/(1−p)); the advantages in a group always sum to 0. A question with all correct or all wrong answers produces no learning signal, and the paper does not say how such cases are handled."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Data and training volume",
+            "subtitle": "Our calculations",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "120B tokens ÷ 35.5M web pages",
+                "About 3,400 tokens/page"
+              ],
+              [
+                "DeepSeekMath corpus ÷ OpenWebMath",
+                "120.2 ÷ 13.6 ≈ 8.8x (paper says \"9x\")"
+              ],
+              [
+                "Minerva 540B ÷ 7B",
+                "About 77x"
+              ],
+              [
+                "500B × 56% ÷ 120B",
+                "Math web pages read about 2.3 times"
+              ],
+              [
+                "Mix 56 + 4 + 10 + 20 + 10",
+                "100"
+              ],
+              [
+                "Instruction tuning: 500 steps × 256 examples × 4K",
+                "About 520M tokens"
+              ]
+            ],
+            "note": "In the Table 1 corpus comparison, each corpus is trained on 150B tokens: MathPile (8.9B) is repeated about 17 times, OpenWebMath (13.6B) about 11 times, Proof-Pile-2 (51.9B) about 3 times, and DeepSeekMath (120.2B) about 1.25 times. Some of the differences come from reading the same data too many times; the authors partly address this with the comparison at 50B tokens in Figure 3."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Gains from reinforcement learning (percentage points)",
+            "subtitle": "Calculated from Table 5",
+            "columns": [
+              "",
+              "GSM8K",
+              "MATH",
+              "MGSM-zh",
+              "CMATH"
+            ],
+            "rows": [
+              [
+                "Chain-of-thought",
+                "+5.3",
+                "+4.9",
+                "+6.4",
+                "+4.2"
+              ],
+              [
+                "Tool-integrated",
+                "+3.0",
+                "+1.4",
+                "+6.4",
+                "+3.3"
+              ]
+            ],
+            "note": "All 8 metrics improve, consistent with the paper. With tools, MATH rises by only 1.4."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "A few values of the KL estimator",
+            "subtitle": "x = π_ref / π_θ, estimator = x − ln x − 1; our calculations.",
+            "columns": [
+              "x",
+              "Estimator value"
+            ],
+            "rows": [
+              [
+                "0.5",
+                "About 0.19"
+              ],
+              [
+                "1",
+                "0"
+              ],
+              [
+                "2",
+                "About 0.31"
+              ]
+            ],
+            "note": "It is 0 when the two models assign the same probability; the more they diverge, the larger it becomes, and it is never negative, matching the paper."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Since then",
+      "blocks": [
+        {
+          "list": [
+            "**GRPO becomes the default for open-source RL**: in January 2025, DeepSeek-R1 used GRPO with rule-based rewards (answer correctness, format) to train a reasoning model capable of long thinking; see our DeepSeek-R1 deep read. Since then GRPO has been widely supported by mainstream open-source training frameworks and has become one of the most common algorithms for RL on reasoning models.",
+            "**Refinements**: 2025 brought a wave of GRPO fixes. For example, Dr. GRPO points out that averaging by answer length and dividing by standard deviation introduce biases (short wrong answers are penalized more heavily; problems that are too hard or too easy get over-weighted), while DAPO and others adjust the clipping range, drop the KL term, and filter out groups where all answers are correct or all wrong.",
+            "**\"RL doesn't teach new skills\" is studied further**: this paper finds that RL improves maj@K but not pass@K. In 2025, studies comparing at larger K found that after RL, pass@K can even fall below the original model when K is large, sparking debate about whether RL can extend a model's capabilities.",
+            "**The DeepSeekMath line continues**: DeepSeek later released the DeepSeek-Prover series for formal proof and, in November 2025, DeepSeekMath-V2, built around self-verification."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**No direct comparison with PPO**: the paper's central selling point is that GRPO uses fewer resources and works better than PPO, but the experiments contain no PPO baseline: Figure 5 compares RFT, online RFT, and two supervision variants of GRPO. The paper also gives no numbers for how much memory or time is saved.",
+            "**In the actual setup, clipping does nothing**: the paper says the policy is updated only once after each sampling round. At that point the old and new policies are the same, the importance ratio is always 1, and PPO-style clipping never triggers (Appendix A.1.5 removes min and clip for this reason). So the GRPO actually trained is equivalent to policy gradient with a group baseline plus a KL penalty.",
+            "**\"Beats Minerva 540B\" is only true on two benchmarks**: the base model is better on GSM8K (64.2 vs. 58.8) and MATH (36.2 vs. 33.6), but still trails Minerva 540B on OCW (15.4 vs. 17.6) and MMLU-STEM (56.5 vs. 63.9). The contributions list says \"comparable\"; the introduction says \"outperforms.\"",
+            "**\"Beats most closed-source models by at least 9 points\" is inaccurate**: Section 3.2 says that on MATH, Instruct 7B is at least 9 points ahead of most closed-source models. Table 5 lists eight closed-source models; only four—Inflection-2, GPT-3.5, Gemini Pro, and Grok-1—are more than 9 points behind, exactly half. Baichuan 3 (49.2) and GLM-4 (47.9) are actually above its 46.8.",
+            "**arXiv is called useless, yet it still gets 10% of the mix**: Section 5.1.2 concludes that arXiv papers seem ineffective for math reasoning, but arXiv makes up 10% of DeepSeekMath-Base's training mix (about 50B tokens), and the paper doesn't explain why. Moreover, in Table 8, after training a 7B model only on arXiv, SAT rises from 40.6 to 50.0 and Gaokao-MathQA from 21.1 to 25.6, so the claim of \"no clear improvement\" is not entirely true.",
+            "**The \"out-of-domain\" tasks aren't far away**: RL used only GSM8K- and MATH-style problems. The authors treat the gains on MGSM-zh and CMATH as evidence of out-of-domain generalization, but both are Chinese grade-school word problems very close to GSM8K in format, and far easier to transfer to than truly out-of-domain tasks.",
+            "**Inconsistent comparison settings**: Table 5 notes that numbers in gray are from 32-sample majority voting (the color is lost when transcribed to text). Gemini Ultra's 94.4% on GSM8K is reported in the Gemini technical report with 32-sample voting, while DeepSeekMath's is a single-sample result. The direct comparison therefore disadvantages DeepSeekMath, but readers should know the settings differ.",
+            "**The \"code first is better\" evidence comes from a 1.3B model**: the introduction says starting from a code model beats starting from a general model, but the supporting comparison is only on 1.3B, with differences of two to three points and a single run. There is no 7B comparison using DeepSeek LLM 7B as the starting point.",
+            "**A few small errors**: Algorithm 1 says \"maximize the GRPO objective (Equation 21),\" but Equation 21 is the gradient coefficient; the objective is Equation 3. The claim that \"about 20% of PRM800K annotations are wrong\" cites a GitHub discussion, not a formally published result. And Section 4.2's \"training batch size 1,024\" doesn't say whether it counts problems or answers.",
+            "**Limits on geometry**: the authors admit the model cannot handle triangle- or ellipse-type problems, and few-shot examples barely help, suggesting the data selection may be biased."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we verified and that add up",
+            "list": [
+              "120.2B ÷ 13.6B ≈ 8.8, matching \"9x larger than OpenWebMath\"; 540 ÷ 7 ≈ 77, matching \"77x.\"",
+              "Continued pretraining mix: 56 + 4 + 10 + 20 + 10 = 100.",
+              "After RL, all 8 metrics in Table 5 improve, consistent with the table note.",
+              "The KL estimator is never negative for any value, matching the paper's claim.",
+              "After group normalization, the advantages in a group sum to 0."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What is the biggest difference between GRPO and PPO?",
+            "options": [
+              "GRPO doesn't use a reward model",
+              "GRPO doesn't use a value model; it uses the average reward of a group of answers to the same question as the baseline",
+              "GRPO doesn't use a reference model",
+              "GRPO doesn't sample"
+            ],
+            "answer": 1,
+            "why": "The value model is usually as large as the policy, so removing it saves a lot of resources."
+          }
+        },
+        {
+          "quiz": {
+            "q": "When only 1 of 64 answers is correct, roughly what is that correct answer's advantage?",
+            "options": [
+              "+1",
+              "+2.65",
+              "+7.94",
+              "+64"
+            ],
+            "answer": 2,
+            "why": "√(63/1) ≈ 7.94."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What did the paper find RL mainly improves?",
+            "options": [
+              "pass@K",
+              "maj@K (majority-vote accuracy)",
+              "Context length",
+              "Coding ability"
+            ],
+            "answer": 1,
+            "why": "pass@K barely changes, suggesting RL mostly pushes existing correct answers to the front."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Where does DeepSeekMath's math corpus come from?",
+            "options": [
+              "arXiv papers",
+              "Textbooks",
+              "Filtered from Common Crawl pages with an iteratively trained fastText classifier",
+              "Written by humans"
+            ],
+            "answer": 2,
+            "why": "Four iterations, 35.5M web pages, 120B tokens."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does GRPO learn nothing when a group of answers is all correct or all wrong?",
+            "Why does PPO clipping do nothing when the policy is updated only once after each sampling round?",
+            "How do you tell \"RL taught new abilities\" apart from \"RL made existing abilities more stable\"?",
+            "Why do repeated training passes matter when comparing different math corpora?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeekMath (arXiv:2402.03300v3)",
+      "publisher": "arXiv",
+      "date": "2024-04-27",
+      "url": "https://arxiv.org/abs/2402.03300"
+    },
+    "note": "This article is based on the third arXiv version. Group advantages, KL estimator values, training passes, improvement magnitudes, and closed-source model counts were computed by us. Gemini Ultra's voting setting, DeepSeek-R1, Dr. GRPO, DAPO, DeepSeek-Prover, DeepSeekMath-V2, and the later pass@K research come from public sources outside the paper."
+  },
+  "claims": [
+    {
+      "text": "120B math tokens.",
+      "value": "120B",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "training DeepSeek-Coder-Base-v1.5 7B with 120B math-related tokens sourced from Common",
+      "as_written": "120B"
+    },
+    {
+      "text": "MATH 51.7%.",
+      "value": "51.7%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "impressive score of 51.7% on the competition-level MATH benchmark without relying on",
+      "as_written": "51.7%"
+    },
+    {
+      "text": "Voting over 64 samples: 60.9%.",
+      "value": "60.9%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "and GPT-4. Self-consistency over 64 samples from DeepSeekMath 7B achieves 60.9% on MATH.",
+      "as_written": "60.9%"
+    },
+    {
+      "text": "Base GSM8K 64.2%.",
+      "value": "64.2%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "7B achieves 64.2% on GSM8K (Cobbe et al., 2021) and 36.2% on the competition-level MATH",
+      "as_written": "64.2%"
+    },
+    {
+      "text": "Base MATH 36.2%.",
+      "value": "36.2%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "7B achieves 64.2% on GSM8K (Cobbe et al., 2021) and 36.2% on the competition-level MATH",
+      "as_written": "36.2%"
+    },
+    {
+      "text": "GSM8K 82.9% to 88.2%.",
+      "value": "88.2%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "in-domain (GSM8K: 82.9% → 88.2%, MATH: 46.8% → 51.7%) and out-of-domain mathematical",
+      "as_written": "88.2%"
+    },
+    {
+      "text": "Instruct GSM8K 82.9%.",
+      "value": "82.9%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "in-domain (GSM8K: 82.9% → 88.2%, MATH: 46.8% → 51.7%) and out-of-domain mathematical",
+      "as_written": "82.9%"
+    },
+    {
+      "text": "Instruct MATH 46.8%.",
+      "value": "46.8%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "in-domain (GSM8K: 82.9% → 88.2%, MATH: 46.8% → 51.7%) and out-of-domain mathematical",
+      "as_written": "46.8%"
+    },
+    {
+      "text": "CMATH 84.6% to 88.8%.",
+      "value": "88.8%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "tasks (e.g., CMATH: 84.6% → 88.8%) during the reinforcement learning phase. We also provide",
+      "as_written": "88.8%"
+    },
+    {
+      "text": "CMATH 84.6%.",
+      "value": "84.6%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "tasks (e.g., CMATH: 84.6% → 88.8%) during the reinforcement learning phase. We also provide",
+      "as_written": "84.6%"
+    },
+    {
+      "text": "MGSM-zh 73.2%.",
+      "value": "73.2%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "73.2%",
+      "as_written": "73.2%"
+    },
+    {
+      "text": "MGSM-zh 79.6%.",
+      "value": "79.6%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "79.6%",
+      "as_written": "79.6%"
+    },
+    {
+      "text": "Nearly 7x the size of Minerva's math web data.",
+      "value": "7",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "which is almost 7 times the size of the math web pages used by Minerva",
+      "as_written": "7 times"
+    },
+    {
+      "text": "9x larger than OpenWebMath.",
+      "value": "9",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "(Lewkowycz et al., 2022a) and 9 times the size of the recently released OpenWebMath",
+      "as_written": "9 times"
+    },
+    {
+      "text": "500K positive examples.",
+      "value": "500,000",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "select 500,000 data points from the seed corpus as positive training examples and another",
+      "as_written": "500,000"
+    },
+    {
+      "text": "40B web pages.",
+      "value": "40B",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "deduplication and near-deduplication techniques, resulting in 40B HTML web pages. We then",
+      "as_written": "40B"
+    },
+    {
+      "text": "Over 10% flagged as math-related domain.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "Domains where over 10% of the web pages have been collected are classified as math-related",
+      "as_written": "10%"
+    },
+    {
+      "text": "35.5M web pages.",
+      "value": "35.5M",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "iterations of data collection, we end up with 35.5M mathematical web pages, totaling 120B",
+      "as_written": "35.5M"
+    },
+    {
+      "text": "98%.",
+      "value": "98%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "tokens. In the fourth iteration, we notice that nearly 98% of the data has already been collected",
+      "as_written": "98%"
+    },
+    {
+      "text": "1.3B corpus comparison: GSM8K 23.8%.",
+      "value": "23.8%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "23.8%",
+      "as_written": "23.8%"
+    },
+    {
+      "text": "Proof-Pile-2 14.3%.",
+      "value": "14.3%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "14.3%",
+      "as_written": "14.3%"
+    },
+    {
+      "text": "OpenWebMath 11.5%.",
+      "value": "11.5%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "11.5%",
+      "as_written": "11.5%"
+    },
+    {
+      "text": "Mix 56%.",
+      "value": "56%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "(Guo et al., 2024) and trained for 500B tokens. The distribution of the data is as follows: 56%",
+      "as_written": "56%"
+    },
+    {
+      "text": "Mix 4%.",
+      "value": "4%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "is from the DeepSeekMath Corpus, 4% from AlgebraicStack, 10% from arXiv, 20% is Github",
+      "as_written": "4%"
+    },
+    {
+      "text": "Mix 20%.",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "is from the DeepSeekMath Corpus, 4% from AlgebraicStack, 10% from arXiv, 20% is Github",
+      "as_written": "20%"
+    },
+    {
+      "text": "500B tokens.",
+      "value": "500B",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "(Guo et al., 2024) and trained for 500B tokens. The distribution of the data is as follows: 56%",
+      "as_written": "500B"
+    },
+    {
+      "text": "More than 10 points higher.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "level MATH dataset, DeepSeekMath-Base surpasses existing open-source base models by over",
+      "as_written": "10%"
+    },
+    {
+      "text": "77x.",
+      "value": "77",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "model 77 times larger which builds on PaLM (Lewkowycz et al., 2022b) and is further trained",
+      "as_written": "77 times"
+    },
+    {
+      "text": "Python GSM8K 66.9%.",
+      "value": "66.9%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "66.9%",
+      "as_written": "66.9%"
+    },
+    {
+      "text": "Python MATH 31.4%.",
+      "value": "31.4%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "31.4%",
+      "as_written": "31.4%"
+    },
+    {
+      "text": "776,000 examples.",
+      "value": "776K",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "of training examples is 776K.",
+      "as_written": "776K"
+    },
+    {
+      "text": "With tools, MATH 57.4%.",
+      "value": "57.4%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "57.4%",
+      "as_written": "57.4%"
+    },
+    {
+      "text": "144K problems.",
+      "value": "144K",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "of around 144K questions. We exclude other SFT questions to investigate the impact of RL",
+      "as_written": "144K"
+    },
+    {
+      "text": "KL 0.04.",
+      "value": "0.04",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "policy model as 1e-6. The KL coefficient is 0.04. For each question, we sample 64 outputs. The",
+      "as_written": "0.04"
+    },
+    {
+      "text": "64 samples.",
+      "value": "64",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "policy model as 1e-6. The KL coefficient is 0.04. For each question, we sample 64 outputs. The",
+      "as_written": "64"
+    },
+    {
+      "text": "10% historical data.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "old reward model using a replay mechanism that incorporates 10% of historical data. Then, we",
+      "as_written": "10%"
+    },
+    {
+      "text": "PRM800K about 20% wrong.",
+      "value": "20%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "which have been carefully annotated by well-trained annotators, still contain approximately 20%",
+      "as_written": "20%"
+    },
+    {
+      "text": "Baichuan 3 49.2%.",
+      "value": "49.2%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "49.2%",
+      "as_written": "49.2%"
+    },
+    {
+      "text": "GLM-4 47.9%.",
+      "value": "47.9%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "47.9%",
+      "as_written": "47.9%"
+    },
+    {
+      "text": "Gemini Ultra GSM8K 94.4%.",
+      "value": "94.4%",
+      "source_url": "https://arxiv.org/abs/2402.03300",
+      "quote": "94.4%",
+      "as_written": "94.4%"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "07912e88e3c91ebf"
+}
