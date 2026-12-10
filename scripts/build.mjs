@@ -17,6 +17,7 @@ import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
+import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadRoutes, resolveRoutes, missingRefs, listingHtml as routesListing, detailHtml as routeDetail, routeNavHtml } from "./lib/routes.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -108,7 +109,7 @@ const LANGS = {
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
 /* 只有中文版的页面：灵感引擎 */
-const zhOnly = page => page === "ideas.html" || page.startsWith("i/") || page === "routes.html" || page.startsWith("r/");
+const zhOnly = page => page === "ideas.html" || page.startsWith("i/") || page === "routes.html" || page.startsWith("r/") || page === "weekly.html" || page.startsWith("w/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
@@ -141,8 +142,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js", "ideas.css", "ideas.js", "routes.css", "routes.js", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js|ideas\.css|ideas\.js|routes\.css|routes\.js|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js", "ideas.css", "ideas.js", "routes.css", "routes.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js|ideas\.css|ideas\.js|routes\.css|routes\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -352,6 +353,17 @@ if (ROUTES.length) {
   for (const r of ROUTES) render(LANGS.zh, { page: `r/${r.k}.html`, depth: 1, title: `${esc(r.title)} · 学用路线 · ${SITE_NAME}`, desc: esc(r.goal), bodyClass: "reading", main: routeDetail(r, { routes: ROUTES }), data: rdata });
 }
 
+/* 读者周报：最新一周 weekly.html，每一周 w/<年>-W<周>.html；只有中文版 */
+const WEEKS = buildWeeks({ articles, ideas: IDEAS, today, catName: CAT_NAME, overridesDir: path.join(ROOT, "content/weekly"),
+  minOf: a => a.readMinutes || Math.max(3, Math.ceil(textLen(a) / 450)) });
+if (WEEKS.length) {
+  const wmin = a => a.readMinutes || Math.max(3, Math.ceil(textLen(a) / 450));
+  const wdata = { ...zh.data, section: "weekly" };
+  const desc = w => `${w.year} 年第 ${w.week} 周：${w.news.length} 篇解读、${w.papers.length} 篇论文精读、${w.ideas.length} 件灵感，按内容线串好，错过几天一页补完。`;
+  render(LANGS.zh, { page: "weekly.html", depth: 0, title: `周报 · ${SITE_NAME}`, desc: desc(WEEKS[0]), main: weekHtml(WEEKS[0], { weeks: WEEKS, minOf: wmin, catName: CAT_NAME, isIndex: true }), data: wdata });
+  for (const w of WEEKS) render(LANGS.zh, { page: `w/${w.id}.html`, depth: 1, title: `周报 · ${w.year} 年第 ${w.week} 周 · ${SITE_NAME}`, desc: desc(w), main: weekHtml(w, { weeks: WEEKS, minOf: wmin, catName: CAT_NAME, up: "../" }), data: wdata });
+}
+
 /* 404（GitHub Pages 只认根目录这一个） */
 const root404 = new URL(SITE_URL + "/").pathname;
 fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(Object.entries(UI.zh).map(([k, v]) => [`U_${k}`, v])), ANALYTICS, OGIMAGE, OGTYPE: "website",
@@ -366,7 +378,8 @@ const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers
   ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
   [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`],
   ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : []),
-  ...(ROUTES.length ? [[`${SITE_URL}/routes.html`], ...ROUTES.map(r => [`${SITE_URL}/r/${r.k}.html`])] : [])];
+  ...(ROUTES.length ? [[`${SITE_URL}/routes.html`], ...ROUTES.map(r => [`${SITE_URL}/r/${r.k}.html`])] : []),
+  ...(WEEKS.length ? [[`${SITE_URL}/weekly.html`], ...WEEKS.map(w => [`${SITE_URL}/w/${w.id}.html`])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([u, d]) => `<url><loc>${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}

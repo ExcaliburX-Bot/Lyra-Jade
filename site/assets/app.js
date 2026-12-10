@@ -105,11 +105,11 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nRoutes",i:"route",href:"routes.html",sec:"routes",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nRoutes",i:"route",href:"routes.html",sec:"routes",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
-const FOOT = { fDaily:[["navJiedu"],["nRoutes","routes.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
+const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nRoutes","routes.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
 
 /* =========================================================
    3. 数据：由 build.mjs 注入 window.SITE_DATA
@@ -204,6 +204,7 @@ function renderStatic(){
   if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
   if(SECTION==="routes"){const c=$(".crumb b");if(c)c.textContent=t("nRoutes")}
+  if(SECTION==="weekly"){const c=$(".crumb b");if(c)c.textContent=t("nWeekly")}
   if(SECTION==="prices"){const c=$(".crumb b");if(c)c.textContent=t("nPrices")}   /* 模型价格速查页 */
   $$("[data-ph]").forEach(el=>el.placeholder=t(el.dataset.ph));
   if(LIST)$("#q").placeholder=t("qPh");
@@ -222,7 +223,7 @@ function renderStatic(){
     (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}"><span class="tp-mark">${esc(x.name.slice(0,1))}</span><span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
-  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nRoutes")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
+  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nRoutes"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
   for(const id in FOOT) $("#"+id).innerHTML=li(FOOT[id]);
   // 栏目筛选
   const cnt=k=>POOL.filter(a=>a.cat===k).length;
