@@ -34,8 +34,26 @@ test("上手就能用必须有步骤和门槛", () => {
   assert.ok(r.errors.some(e => e.includes("上手步骤")));
   assert.ok(r.errors.some(e => e.includes("start.time")));
   /* 正在路上的条目不要求步骤 */
-  const s = { ...it, band: "soon" };
+  const s = { ...it, band: "soon", gap: "只有论文，没有代码" };
   assert.ok(!validateIdea(s).errors.some(e => e.includes("上手步骤")));
+});
+
+test("正在路上要写还差什么，卡片和详情页显示出来", () => {
+  const s = { ...base(), band: "soon" }; delete s.steps; delete s.start;
+  assert.ok(validateIdea(s).errors.some(e => e.includes("还差什么")));
+  s.gap = "这一句故意写得非常非常长，超过了二十四个字的上限，应该被拦下来";
+  assert.ok(validateIdea(s).errors.some(e => e.includes("不超过 24 字")));
+  s.gap = "只有论文，没有代码";
+  assert.deepEqual(validateIdea(s).errors, []);
+  assert.ok(cardHtml(s).includes("<b>还差</b>只有论文，没有代码"));
+  assert.ok(detailHtml(s, { list: [s] }).includes("<dt>还差</dt><dd>只有论文，没有代码</dd>"));
+  /* 远处的信号可写可不写；上手就能用写了只提醒，页面不显示 */
+  const f = { ...s, band: "far" }; delete f.gap;
+  assert.deepEqual(validateIdea(f).errors, []);
+  const n = { ...base(), gap: "多余" };
+  assert.deepEqual(validateIdea(n).errors, []);
+  assert.ok(validateIdea(n).warnings.some(w => w.includes("gap")));
+  assert.ok(!cardHtml(n).includes("还差"));
 });
 
 test("视频和图片封面必须署名、写比例，视频还要首帧图", () => {

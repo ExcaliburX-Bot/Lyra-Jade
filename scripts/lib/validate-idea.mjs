@@ -51,6 +51,13 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
   }
   if (it.start?.level) need(LEVELS.includes(it.start.level), "start.level 只能是 easy / mid / hard");
 
+  /* 还差什么：「正在路上」要写清离日常可用还差哪一步，「远处的信号」可写可不写 */
+  if (it.band === "soon") need(it.gap && len(it.gap) <= 24, "正在路上的条目要写「还差什么」（gap），不超过 24 字");
+  else if (it.gap) {
+    if (it.band === "now") warnings.push("上手就能用的条目不用写「还差什么」（gap），页面上不会显示");
+    else need(len(it.gap) <= 24, "「还差什么」（gap）不超过 24 字");
+  }
+
   /* 出处：谁说的、在哪说的 */
   need(it.who?.name, "发布者（who.name）必填");
   if (!it.who?.role) warnings.push("发布者没有写身份（who.role）：是作者本人、官方，还是转述的人？");
