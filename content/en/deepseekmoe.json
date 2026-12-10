@@ -1,0 +1,710 @@
+{
+  "slug": "deepseekmoe",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-01-11",
+  "title": "DeepSeekMoE explained: finer experts, one shared expert, and sharper specialization for the same compute",
+  "summary": "DeepSeekMoE splits experts into smaller pieces, routes each token to more of them, and keeps a shared expert that every token uses. The 16B model matches 7B dense models with about 40% of the compute, and the design later underpinned DeepSeek-V2 and V3. We checked the ratios and combinatorics, and we flag issues such as the 145B comparison being against a 67B model trained on only 245B tokens and its persistent weakness on multiple-choice tasks.",
+  "ai_summary": "DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models (DeepSeek-AI et al., 2024) proposes a mixture-of-experts architecture that splits experts into smaller pieces, activates more of them, and isolates shared experts used by every token to reduce knowledge hybridity and redundancy. At 2B scale, it clearly outperforms GShard under the same compute and comes close to a GShard model with 1.5x the expert parameters. The 16B version, trained on 2T tokens, matches DeepSeek 7B and Llama 2 7B with about 40% of the compute; a preliminary 145B version matches DeepSeek 67B trained on the same tokens using 28.5% of the compute, but is weaker on multiple-choice tasks.",
+  "brief": [
+    "Problem: conventional mixture-of-experts models have only 8 to 16 experts and route each token to 1 or 2 of them, so experts learn a mix of knowledge and duplicate each other. How can experts become more specialized?",
+    "Method: split experts into smaller pieces and activate more of them; keep shared experts that every token uses; add expert-level and device-level load-balancing losses.",
+    "Result: at 2B with equal compute, Pile loss is 1.808 versus GShard's 1.867; the 16B model matches DeepSeek 7B with 40.5% of the compute; the 145B model matches a 67B dense model trained on the same tokens with 28.5% of the compute.",
+    "Details: the 145B comparison uses a 67B model trained on only 245B tokens; multiple-choice scores trail by 5–9 points; the 7B model's attention parameters should be about 2.0B, not 2.5B; the claim of 2.5x inference speed has no measured data."
+  ],
+  "paper": {
+    "title": "DeepSeekMoE: Towards Ultimate Expert Specialization in Mixture-of-Experts Language Models",
+    "authors": "Damai Dai, Chengqi Deng, Chenggang Zhao et al. (DeepSeek-AI, Peking University, Tsinghua University, Nanjing University; 17 authors)",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2401.06066",
+    "url": "https://arxiv.org/abs/2401.06066"
+  },
+  "cover": {
+    "headline": "16B · 2.8B active",
+    "highlight": "Finer experts + shared expert",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "token"
+        },
+        {
+          "label": "Shared + fine-grained routing",
+          "tone": "hi"
+        },
+        {
+          "label": "40% compute"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What this paper actually does",
+      "blocks": [
+        {
+          "p": "DeepSeekMoE was posted to arXiv on January 11, 2024 by 17 authors from DeepSeek-AI, Peking University, Tsinghua University, and Nanjing University. It proposes a new mixture-of-experts (MoE) architecture that later became the basis for DeepSeek-V2 and DeepSeek-V3; see the DeepSeek-V3 technical report explainer."
+        },
+        {
+          "p": "Mixture-of-experts models replace the feed-forward layers in a Transformer with many \"experts,\" and each token uses only a few of them, so the model can have many parameters without much more computation; see the sparse MoE explainer and the Switch Transformer explainer. The best-known contemporary example is Mixtral: 8 experts, with 2 selected per token. The authors see two flaws in this setup: with too few experts, one expert has to learn overly mixed knowledge (knowledge hybridity); and different experts each have to learn some common basics, so they duplicate one another (knowledge redundancy)."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "DeepSeekMoE makes two changes: it splits each expert into several smaller blocks and correspondingly activates more of them (fine-grained expert segmentation), and it sets aside a few \"shared experts\" that every token uses. In a validation experiment with about 2B parameters, it clearly beats GShard at the same activated parameters and matches a GShard model with 1.5x the expert parameters and compute, coming close to a dense model with the same total parameters. Scaled to 16.4B parameters and 2 trillion tokens, it matches DeepSeek 7B and Llama 2 7B with about 40% of the compute; a preliminary 144.6B-parameter version matches DeepSeek 67B at the same training-token count with about 28.5% of the compute. However, it consistently trails dense models on multiple-choice tests."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know before reading",
+            "list": [
+              "**Gating (routing)**: For each token, the model computes an affinity with each expert, turns on only the K highest-affinity experts, and sums their outputs weighted by those affinities.",
+              "**Activated parameters**: The parameters actually used when processing a token; they determine compute. Total parameters determine how much knowledge the model can store.",
+              "**Load-balancing loss**: An extra loss term that prevents the router from always selecting the same few experts (routing collapse) and prevents some GPUs from being overloaded while others sit idle."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Two changes",
+      "blocks": [
+        {
+          "p": "**Fine-grained expert segmentation**: Keeping total parameters and compute constant, shrink each expert's feed-forward intermediate dimension to 1/m of its original size, multiply the number of experts by m, and activate m times as many experts per token. The authors use combinatorics to show the benefit: choosing 2 of 16 experts gives only 120 combinations; after splitting each expert into 4 pieces and choosing 8 of 64, there are more than 4.4 billion combinations. More flexible combinations make it easier to separate different kinds of knowledge and assign them to different experts.",
+          "plain": {
+            "title": "Same number of parts, more combinations when you cut them smaller",
+            "text": "With 16 large experts and 2 active at a time, there are only 120 possible combinations. Split them into 64 small experts and activate 8, and the compute stays the same but there are more than 4.4 billion combinations.",
+            "pic": "dmoe-fine"
+          }
+        },
+        {
+          "p": "**Shared expert isolation**: Set aside K_s experts as shared experts that every token passes through, bypassing the router. To keep compute constant, activate K_s fewer routed experts. The shared experts handle common knowledge needed across contexts, so routed experts do not each have to relearn the basics and can specialize more. The authors note that the idea of shared experts originated in Microsoft's DeepSpeed-MoE (Rajbhandari et al., 2022), but that earlier work was motivated by engineering whereas theirs is motivated by algorithm design.",
+          "plain": {
+            "title": "Create a shared expert that everyone uses",
+            "text": "Think of a team with a generalist everyone can consult for basics like grammar and common vocabulary. The other experts can then focus on their own areas instead of each learning the fundamentals.",
+            "pic": "dmoe-shared"
+          }
+        },
+        {
+          "formula": {
+            "expr": "h = Σ_{shared} FFN_{i} + Σ_{routed} g_{i} · FFN_{i} + u",
+            "parts": [
+              {
+                "sym": "u",
+                "desc": "u is the token representation produced by the attention layer; each FFN_{i} is applied to u"
+              },
+              {
+                "sym": "Shared",
+                "desc": "K_s shared experts, used by every token"
+              },
+              {
+                "sym": "Routed",
+                "desc": "From the remaining mN − K_s experts, select the top mK − K_s by affinity"
+              },
+              {
+                "sym": "g_{i}",
+                "desc": "Equal to the softmax affinity when selected; otherwise 0"
+              }
+            ],
+            "note": "Complete DeepSeekMoE: K_s shared experts, mN − K_s routed experts, and mK − K_s nonzero gates."
+          }
+        },
+        {
+          "p": "**Load balancing**: The expert-level balance loss uses a small coefficient and exists only to prevent routing collapse. The device-level balance loss is computed per GPU group and uses a larger coefficient to keep per-card compute roughly equal. The authors argue there is no need to force every expert to have exactly equal load; overly strong constraints hurt model quality. The 2B and 16B models keep all experts on a single card, so they use only the expert-level loss (coefficients 0.01 and 0.001). The 145B model spreads routed experts across 4 cards, with an expert-level coefficient of 0.003 and a device-level coefficient of 0.05.",
+          "plain": {
+            "title": "Do not aim for every expert to be equally busy; aim for every GPU to be equally busy",
+            "text": "Some variation among experts is fine, but if the experts on one GPU are especially busy, the whole training run has to wait for that GPU. So the constraint is strict at the GPU level and loose at the individual expert level.",
+            "pic": "dmoe-balance"
+          }
+        }
+      ]
+    },
+    {
+      "h": "2B validation experiments: comparing with GShard and dense models",
+      "blocks": [
+        {
+          "p": "The validation model is small: 9 layers, hidden dimension 1,280, with every feed-forward layer replaced by a mixture-of-experts layer. Total expert parameters are 16x a standard feed-forward layer, activated expert parameters are 2x, total parameters are about 2B and activated parameters about 300M, trained on 100B tokens. DeepSeekMoE uses 1 shared expert plus 63 routed experts; each expert is one quarter the size of a standard feed-forward layer; each token uses 1 shared expert and 7 routed experts."
+        },
+        {
+          "p": "**Compared with other mixture-of-experts structures**: At the same 2B total parameters and 100B tokens, Hash Layer and Switch Transformer (both select 1 expert per token) are already clearly better than a 200M dense model; GShard (selecting 2) is a bit better still. DeepSeekMoE has the same total and activated parameters as GShard, but outperforms it on all 11 metrics, reducing Pile test loss from 1.867 to 1.808.",
+          "plain": {
+            "title": "Same compute, lower loss",
+            "text": "Five models read the same data: the small dense model is worst, the three earlier expert models are progressively better, and DeepSeekMoE is best—with the same compute as GShard.",
+            "pic": "dmoe-val"
+          }
+        },
+        {
+          "p": "**Against larger models**: GShard×1.5, with 1.5x the expert parameters and compute, also reaches a Pile loss of 1.808, tying DeepSeekMoE. Dense×16—all 16 experts activated, equivalent to a dense model with the feed-forward layer scaled up 16x, and about 5.7x DeepSeekMoE's compute—reaches 1.806. The authors treat Dense×16 as the upper bound for MoE models with the same total parameters and argue that DeepSeekMoE is already close to it. In the appendix, after scaling to 13.3B total parameters, DeepSeekMoE clearly exceeds GShard×1.5.",
+          "plain": {
+            "title": "Others need half again as much compute just to tie",
+            "text": "To reach the same low loss, GShard has to scale up its experts by 1.5x, and a dense model needs nearly 6x the compute. DeepSeekMoE gets there with the least compute.",
+            "pic": "dmoe-upper"
+          }
+        },
+        {
+          "p": "**Ablations**: Adding one shared expert to GShard improves most metrics. Splitting experts into 2 or 4 pieces—32 or 64 experts total—improves results further. The shared-expert ratio matters little: with 1, 2, and 4 shared experts among 64, Pile loss is 1.808, 1.806, and 1.811, respectively. From this the authors set the shared expert to activated routed expert ratio at 1:3 when scaling up."
+        }
+      ]
+    },
+    {
+      "h": "Are the experts really more specialized?",
+      "blocks": [
+        {
+          "p": "The authors use three experiments to argue that DeepSeekMoE's experts are more specialized and less redundant:"
+        },
+        {
+          "list": [
+            "**Less redundancy**: For each token, mask out some of the highest-affinity routed experts and select from the rest. DeepSeekMoE's loss rises faster than GShard×1.5's, suggesting each of its experts is harder to replace.",
+            "**Shared experts are irreplaceable**: Turning off the shared expert and activating one more routed expert at constant compute raises Pile loss from 1.808 to 2.414.",
+            "**Fewer experts are enough**: Activating only 4 routed experts already matches GShard on Pile loss. A version trained from scratch with only 3 routed experts—half the activated expert parameters of GShard—still beats GShard."
+          ]
+        },
+        {
+          "p": "All three experiments are done only on the 2B model and mainly use Pile loss. The claim that experts are more specialized is inferred from indirect evidence; the paper does not directly analyze what each expert learns, such as routing distributions by topic or language.",
+          "plain": {
+            "title": "Remove the shared expert and the model immediately gets worse",
+            "text": "With compute held constant, replacing the shared expert with a regular expert raises loss from 1.808 to 2.414. The shared expert learns something ordinary experts cannot replace.",
+            "pic": "dmoe-sharedoff"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Scaling up to 16B and 145B",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Settings for the three sizes",
+            "subtitle": "From Table 7 of the paper's appendix",
+            "columns": [
+              "",
+              "2B",
+              "16B",
+              "145B"
+            ],
+            "rows": [
+              [
+                "Total / activated parameters",
+                "2.0B / 0.3B",
+                "16.4B / 2.8B",
+                "144.6B / 22.2B"
+              ],
+              [
+                "Layers / hidden dimension",
+                "9 / 1,280",
+                "28 / 2,048",
+                "62 / 4,096"
+              ],
+              [
+                "Shared experts",
+                "1",
+                "2",
+                "4"
+              ],
+              [
+                "Routed experts (active)",
+                "63 (7)",
+                "64 (6)",
+                "128 (12)"
+              ],
+              [
+                "Expert size (relative to standard FFN)",
+                "1/4",
+                "1/4",
+                "1/8"
+              ],
+              [
+                "Training tokens",
+                "100B",
+                "2T",
+                "245B"
+              ],
+              [
+                "Peak learning rate",
+                "1.08e-3",
+                "4.2e-4",
+                "3.0e-4"
+              ]
+            ],
+            "note": "The first layer of both the 16B and 145B models keeps a standard feed-forward layer because load balancing converges especially slowly in the first layer. The 145B model used a constant learning rate after warmup."
+          }
+        },
+        {
+          "p": "**16B vs DeepSeek 7B**: Both use the same 2T-token corpus, and the 16B model uses 40.5% of the compute of the 7B dense model. Overall they are comparable: language modeling and knowledge tasks (Pile, HellaSwag, TriviaQA, NaturalQuestions) are better, while code and math are slightly better; but multiple-choice benchmarks such as MMLU, C-Eval, and CMMLU trail by 3–5 points. The authors' explanation is that MoE models have too few attention parameters (the 16B has only about 0.5B), while the feed-forward layers handle knowledge memorization.",
+          "plain": {
+            "title": "More knowledge, worse multiple choice",
+            "text": "Compared with a 7B dense model trained on the same data, it scores 3–5 points higher on knowledge QA but 3–5 points lower on multiple choice. The authors attribute this to an attention component that is too small to fully understand the question.",
+            "pic": "dmoe-16b"
+          }
+        },
+        {
+          "p": "**16B vs Llama 2 7B**: Total parameters are 245% of Llama 2 7B, but compute is only 39.6%. Across 20 internal evaluations it wins 16, ties 1, and loses 3 (ARC-easy, DROP, MMLU). Its advantage in math, code, and Chinese comes from the corpus containing more math, code, and Chinese. On Hugging Face's Open LLM Leaderboard, it clearly beats models with similar activated parameters and is comparable to Llama 2 7B, which has about 2.5x the activated parameters."
+        },
+        {
+          "p": "**Deployment**: The 16B model can fit on a single GPU with 40GB of memory without quantization. The authors say that with proper operator optimization, inference speed is close to 2.5x that of a 7B dense model. The model weights have been released."
+        },
+        {
+          "p": "**Chat version**: Using 1.4 million Chinese-English SFT examples, the authors fine-tune Llama 2 7B, DeepSeek 7B, and DeepSeekMoE 16B with identical settings. The 16B chat model uses about 40% of the compute and matches the two 7B dense chat models on most tasks, while being clearly better at code (MBPP 46.2 vs 39.0 for DeepSeek Chat 7B). Multiple choice still trails, but the gap is smaller than for the base model. This also pushes back on the old view that MoE models fine-tune poorly."
+        },
+        {
+          "p": "**145B preliminary experiment**: Trained on only 245B tokens. It is clearly better than a structurally similar GShard 137B with comparable total parameters and compute. Against a DeepSeek 67B dense model trained on the same 245B tokens, it is broadly comparable while using 28.5% of the compute. A 142B version that activates only half its experts also roughly matches 67B using 18.2% of the compute.",
+          "plain": {
+            "title": "The bigger the model, the bigger the savings",
+            "text": "Compared with dense models trained on the same data, the 16B model uses 40% of the compute, the 145B uses under 30%, and the half-activated 142B uses under 20%, all with similar results.",
+            "pic": "dmoe-compute"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Hand calculations and verification",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Ratios and combinations",
+            "subtitle": "Calculated from the paper's tables; calculations by this site.",
+            "columns": [
+              "Item",
+              "Calculated",
+              "Paper"
+            ],
+            "rows": [
+              [
+                "Combinations of 16 choose 2 / 64 choose 8",
+                "120 / 4,426,165,368",
+                "Matches"
+              ],
+              [
+                "16B ÷ DeepSeek 7B compute",
+                "74.4T ÷ 183.5T ≈ 40.5%",
+                "40.5%"
+              ],
+              [
+                "16B ÷ Llama 2 7B compute",
+                "74.4T ÷ 187.9T ≈ 39.6%",
+                "39.6%"
+              ],
+              [
+                "16B ÷ Llama 2 7B total parameters",
+                "16.4 ÷ 6.7 ≈ 245%",
+                "245%"
+              ],
+              [
+                "145B ÷ 67B compute",
+                "585.6T ÷ 2,057.5T ≈ 28.5%",
+                "28.5%"
+              ],
+              [
+                "142B (half-active) ÷ 67B",
+                "374.6T ÷ 2,057.5T ≈ 18.2%",
+                "18.2%"
+              ],
+              [
+                "GShard×1.5 ÷ DeepSeekMoE expert parameters",
+                "2.83B ÷ 1.89B ≈ 1.50",
+                "1.5x"
+              ],
+              [
+                "Dense×16 ÷ DeepSeekMoE compute",
+                "24.6T ÷ 4.3T ≈ 5.7",
+                "—"
+              ]
+            ],
+            "note": "All ratios match the paper."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameters and training volume",
+            "subtitle": "Calculations by this site",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "2B expert parameters: 3 × 1,280 × 3,413 × 16 × 9 layers",
+                "About 1.89B, consistent with Table 2 (standard FFN estimated from a gated structure with 8/3x width)"
+              ],
+              [
+                "16B attention parameters: 28 layers × 4 × 2,048²",
+                "About 0.47B (paper says about 0.5B)"
+              ],
+              [
+                "DeepSeek 7B attention parameters: 30 layers × 4 × 4,096²",
+                "About 2.0B (paper says 2.5B)"
+              ],
+              [
+                "16B estimated from the open-source config (expert intermediate dimension 1,408; vocabulary 102,400)",
+                "About 16.4B total parameters, about 2.8B active"
+              ],
+              [
+                "16B weights stored in bf16",
+                "16.4B × 2 bytes ≈ 32.8GB, fits in a 40GB GPU"
+              ],
+              [
+                "16B training volume: 106,449 steps × 4,608 × 4,096",
+                "About 2.01T tokens."
+              ],
+              [
+                "145B training volume: 13,000 steps × 4,608 × 4,096",
+                "About 245B tokens."
+              ],
+              [
+                "SFT: 1.4 million examples × 8 epochs ÷ 1,024 per batch",
+                "About 10,900 steps."
+              ]
+            ],
+            "note": "The expert dimensions and vocabulary in the open-source config are not in the paper itself; they are used here only to cross-check the paper's stated total and activated parameters."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Per-benchmark wins and losses",
+            "subtitle": "Calculated from Tables 3, 4, and 6 of the paper (lower Pile loss is better); calculations by this site.",
+            "columns": [
+              "Comparison",
+              "Win / Tie / Loss"
+            ],
+            "rows": [
+              [
+                "16B vs DeepSeek 7B (20 benchmarks)",
+                "12 / 0 / 8"
+              ],
+              [
+                "16B vs Llama 2 7B (20 benchmarks)",
+                "16 / 1 / 3"
+              ],
+              [
+                "145B vs DeepSeek 67B (same 245B tokens, 20 benchmarks)",
+                "12 / 0 / 8"
+              ],
+              [
+                "142B (half-active) vs DeepSeek 67B (20 benchmarks)",
+                "10 / 0 / 10"
+              ]
+            ],
+            "note": "The \"comparable\" claims roughly check out; but among the losses, the multiple-choice benchmarks (MMLU, C-Eval, CMMLU) stand out: the half-active 142B trails by 7–9 points on all three."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**DeepSeek-V2**: Released in May 2024, it combines DeepSeekMoE with a new multi-head latent attention (MLA) mechanism; it has 236B total parameters and 21B active per token, using 2 shared experts plus 160 fine-grained routed experts. The 145B model from the paper was not released separately as originally planned; V2 carried its line forward.",
+            "**DeepSeek-V3**: Released in December 2024, with 671B total parameters and 37B active per token, 1 shared expert plus 256 routed experts with 8 selected per token. It replaces this paper's balance loss with a bias-based, auxiliary-loss-free method; see the DeepSeek-V3 technical report explainer.",
+            "**The fine-grained plus shared expert design has been widely adopted**: Models such as Alibaba's Qwen1.5-MoE (March 2024) adopted fine-grained experts and shared experts; some have kept fine granularity but dropped the shared expert, such as the 2025 Qwen3 mixture-of-experts models.",
+            "**The \"less attention, more experts\" trade-off**: This paper finds that MoE models are weaker on multiple-choice tasks and attributes this to having too few attention parameters. The later DeepSeek-V2 and V3 are much larger, and multiple-choice tasks are no longer a clear weakness, but the \"too few attention parameters\" explanation itself has not been independently tested."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "A few details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**The comparison against DeepSeek 67B uses a version trained on only 245B tokens**: The abstract says the 145B model \"matches DeepSeek 67B,\" but in Table 6 the DeepSeek 67B was also trained on only 245B tokens—far short of the final 2T, with the learning rate not yet decayed. It is a fair comparison at equal training volume, but it should not be read as matching the formally released DeepSeek 67B.",
+            "**The \"matching\" judgment is generous**: The half-active 142B model splits 10 wins and 10 losses against the 67B, trailing by 7.6, 7.5, and 8.7 points on MMLU, C-Eval, and CMMLU. The 145B also trails by 3.2–5.7 points on those three and by 4.3 on HumanEval. The paper's summary treats this as \"comparable\" or \"matching,\" but that hides the gaps.",
+            "**The attention-parameter numbers don't add up**: The paper says DeepSeek 7B has 2.5B attention parameters, but according to DeepSeek LLM's public architecture (30 layers, hidden dimension 4,096, standard multi-head attention), the attention parameters are about 2.0B.",
+            "**The explanation for weaker multiple-choice results is only a hypothesis**: The authors attribute it to fewer attention parameters, citing an internal MQA version of 7B that also underperformed on MMLU-style tasks, but the paper provides no data and did not run a control with more attention parameters.",
+            "**The \"upper bound\" is not literally an upper bound**: The authors call Dense×16 the \"strict upper bound\" for MoE models, but in Table 2 DeepSeekMoE scores slightly higher than Dense×16 on PIQA, ARC-challenge, HumanEval, and TriviaQA. These gaps are tiny and look like noise, so \"close to the upper bound\" is safer than \"reaching the upper bound.\"",
+            "**The 2.5x inference speed has no data**: The statement that \"with proper operator optimization, inference speed approaches 2.5x that of a 7B dense model\" is only one sentence; the paper gives no test environment, batch size, or measurements. The theoretical compute ratio is about 2.5x, but real MoE speed often depends on memory bandwidth and expert scheduling.",
+            "**The shared-expert ratio rests on weak evidence**: With 1, 2, and 4 shared experts, Pile loss is 1.808, 1.806, and 1.811—differences of a few thousandths, from a single experiment—yet the authors use this to set the 1:3 ratio.",
+            "**The chat model's drop on DROP goes unmentioned**: In Table 5, the 16B chat model scores 33.8 on DROP, while the two 7B chat models score 40.0 and 41.7—a gap of 7–8 points—but the main text does not mention it.",
+            "**Expert specialization lacks direct evidence**: The paper's title emphasizes expert specialization, but the supporting evidence is indirect metrics such as Pile loss, with no analysis showing experts dividing work by topic, language, or domain."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers this site has checked and verified",
+            "list": [
+              "16 choose 2 has 120 combinations, and 64 choose 8 has 4,426,165,368, matching the paper.",
+              "The 40.5%, 39.6%, 245%, 28.5%, and 18.2% figures can all be reproduced from the compute and parameter values in the tables.",
+              "GShard×1.5's expert parameters really are about 1.5x DeepSeekMoE's.",
+              "Multiplying steps by batch size for the 16B and 145B models gives about 2T and 245B tokens, respectively.",
+              "The 16B model's bf16 weights are about 33GB, so a single 40GB GPU can hold them."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "What does fine-grained expert segmentation do while keeping compute constant?",
+            "options": [
+              "Increase total parameters",
+              "Split experts into smaller pieces, create more of them, and route each token to more of them accordingly",
+              "Reduce the number of experts",
+              "Make the network deeper"
+            ],
+            "answer": 1,
+            "why": "The intermediate dimension shrinks to 1/m, while the number of experts and the number activated per token both multiply by m."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What is the role of shared experts?",
+            "options": [
+              "Speed up routing computation",
+              "Store common knowledge that every token needs, reducing redundancy among routed experts",
+              "Replace the attention layer",
+              "Handle load balancing"
+            ],
+            "answer": 1,
+            "why": "Turning one off and replacing it with a routed expert raises Pile loss from 1.808 to 2.414."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does 145B add a device-level balance loss while 16B does not?",
+            "options": [
+              "145B is more prone to routing collapse",
+              "145B spreads experts across 4 GPUs and needs to keep any one GPU from becoming overloaded",
+              "16B has no router",
+              "16B uses a different loss"
+            ],
+            "answer": 1,
+            "why": "In 16B, the experts in each layer sit on a single GPU."
+          }
+        },
+        {
+          "quiz": {
+            "q": "On which type of task is DeepSeekMoE 16B clearly weaker than DeepSeek 7B?",
+            "options": [
+              "Knowledge QA",
+              "Language modeling",
+              "Multiple-choice tasks (MMLU, C-Eval, CMMLU)",
+              "Code generation"
+            ],
+            "answer": 2,
+            "why": "The authors attribute it to too few attention parameters."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does fine-grained segmentation make experts more specialized? Does a larger number of combinations necessarily mean better results?",
+            "To directly prove that experts specialize more clearly, what experiment would you design?",
+            "If an MoE model uses only 40% of the compute, why isn't actual inference speed necessarily 2.5x faster?",
+            "What does a comparison with a dense model trained on only 245B tokens show, and what does it not show?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeekMoE (arXiv:2401.06066v1)",
+      "publisher": "arXiv",
+      "date": "2024-01-11",
+      "url": "https://arxiv.org/abs/2401.06066"
+    },
+    "note": "This article is based on the first arXiv version. Combination counts, compute ratios, parameter estimates, training volume, and per-benchmark win-loss records were calculated by this site; the 16B expert dimensions and vocabulary come from the public model config files and are used only for cross-checking. Details of DeepSeek-V2, DeepSeek-V3, Qwen1.5-MoE, and Qwen3 come from their respective public release materials and are outside the scope of this article."
+  },
+  "claims": [
+    {
+      "text": "GShard 2.9B, 1.5×.",
+      "value": "1.5",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "DeepSeekMoE 2B achieves comparable performance with GShard 2.9B, which has 1.5× expert",
+      "as_written": "1.5×"
+    },
+    {
+      "text": "About 40% compute.",
+      "value": "40%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "it achieves comparable performance with LLaMA2 7B, with only about 40% of computations.",
+      "as_written": "40%"
+    },
+    {
+      "text": "28.5%.",
+      "value": "28.5%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "comparable with DeepSeek 67B, using only 28.5% (maybe even 18.2%) of computations.",
+      "as_written": "28.5%"
+    },
+    {
+      "text": "18.2%.",
+      "value": "18.2%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "comparable with DeepSeek 67B, using only 28.5% (maybe even 18.2%) of computations.",
+      "as_written": "18.2%"
+    },
+    {
+      "text": "40.5%.",
+      "value": "40.5%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "or near the best. With only 40.5% of computations, DeepSeekMoE 16B achieves comparable",
+      "as_written": "40.5%"
+    },
+    {
+      "text": "39.6%.",
+      "value": "39.6%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "but only needs 39.6% of computations. The results on our internal benchmarks are presented",
+      "as_written": "39.6%"
+    },
+    {
+      "text": "245%.",
+      "value": "245%",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "trained on 2T tokens. Compared with LLaMA2 7B, DeepSeekMoE has 245% of total parameters",
+      "as_written": "245%"
+    },
+    {
+      "text": "Pile loss 1.867.",
+      "value": "1.867",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "1.867",
+      "as_written": "1.867"
+    },
+    {
+      "text": "Pile loss 1.808.",
+      "value": "1.808",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "1.808",
+      "as_written": "1.808"
+    },
+    {
+      "text": "Pile loss 1.806.",
+      "value": "1.806",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "1.806",
+      "as_written": "1.806"
+    },
+    {
+      "text": "Pile loss 1.811.",
+      "value": "1.811",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "loss of 1.808, 1.806, and 1.811, respectively. Considering that the ratio of 1:3 yields a marginally",
+      "as_written": "1.811"
+    },
+    {
+      "text": "Shared expert removed: 2.414.",
+      "value": "2.414",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "evaluation on Pile shows a significant increase in the Pile loss, rising from 1.808 to 2.414, even",
+      "as_written": "2.414"
+    },
+    {
+      "text": "16.4B total parameters.",
+      "value": "16.4B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "be employed. Under our configuration, DeepSeekMoE 16B has approximately 16.4B total",
+      "as_written": "16.4B"
+    },
+    {
+      "text": "2.8B active parameters.",
+      "value": "2.8B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "parameters, with the number of activated parameters around 2.8B.",
+      "as_written": "2.8B"
+    },
+    {
+      "text": "144.6B.",
+      "value": "144.6B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "experts. Under this configuration, DeepSeekMoE 145 has approximately 144.6B total parameters,",
+      "as_written": "144.6B"
+    },
+    {
+      "text": "22.2B active parameters.",
+      "value": "22.2B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "with the number of activated parameters around 22.2B.",
+      "as_written": "22.2B"
+    },
+    {
+      "text": "245B tokens.",
+      "value": "245B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "MoE 145B is trained on 245B tokens for an initial study.",
+      "as_written": "245B"
+    },
+    {
+      "text": "40GB.",
+      "value": "40GB",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "with 40GB of memory without the need for quantization.",
+      "as_written": "40GB"
+    },
+    {
+      "text": "2.5x inference speed.",
+      "value": "2.5",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "it can achieve nearly 2.5 times the inference speed of a 7B dense model.",
+      "as_written": "2.5 times"
+    },
+    {
+      "text": "About 0.5B attention parameters.",
+      "value": "0.5B",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "16B has only about 0.5B attention parameters, while DeepSeek 7B has 2.5B attention parameters).",
+      "as_written": "0.5B"
+    },
+    {
+      "text": "1.4 million SFT examples.",
+      "value": "1.4M",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "fine-tuning (SFT) on our in-house curated data, comprising 1.4M training examples. This dataset",
+      "as_written": "1.4M"
+    },
+    {
+      "text": "MBPP 46.2.",
+      "value": "46.2",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "46.2",
+      "as_written": "46.2"
+    },
+    {
+      "text": "Expert-level 0.01.",
+      "value": "0.01",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "balance loss. In order to prevent routing collapse, we set an expert-level balance factor of 0.01.",
+      "as_written": "0.01"
+    },
+    {
+      "text": "Expert-level 0.001.",
+      "value": "0.001",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "of 0.001 because we find that under our parallelization strategy, a higher expert-level balance",
+      "as_written": "0.001"
+    },
+    {
+      "text": "Device-level 0.05.",
+      "value": "0.05",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "the device-level balance factor to 0.05 to encourage balanced computation across devices. Also,",
+      "as_written": "0.05"
+    },
+    {
+      "text": "Expert-level 0.003.",
+      "value": "0.003",
+      "source_url": "https://arxiv.org/abs/2401.06066",
+      "quote": "we still set a small expert-level balance factor of 0.003 to prevent routing collapse.",
+      "as_written": "0.003"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "c1e8df44c658edff"
+}
