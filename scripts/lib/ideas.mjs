@@ -101,7 +101,7 @@ export function listingHtml(list) {
       <li><b>以前做不到。</b>只收「以前要很多人工、很贵或者根本做不到，现在能做」的事；同类工具多一个不算。</li>
       <li><b>回到原始出处。</b>每件都链到作者的仓库、帖子、论文或官网，写清发布者是谁。所有条目都按原帖重新整理、重新讲解。</li>
       <li><b>数字对过原文。</b>出现的数字逐条对照原文，详情页标出核对了几个；对不上的不发。</li>
-      <li><b>画面署名。</b>封面里的演示画面来自原帖或原仓库，署名并链回原处。作者不希望被收录，写信给我们就下线。</li>
+      <li><b>画面署名。</b>封面里的演示画面来自原帖或原仓库，署名并链回原处。作者不希望被收录，在详情页底部点「想修改或下线」，我们会尽快处理。</li>
       <li><b>AI 辅助撰写。</b>条目由 AI 按固定格式整理，以原始出处为准。<a href="{{HOME}}about.html#ai">关于我们的内容</a></li>
     </ul>
   </section>
@@ -110,7 +110,7 @@ export function listingHtml(list) {
 <script defer src="{{BASE}}assets/ideas.js"></script>`;
 }
 
-export function detailHtml(it, { list, contact = "", routeNav = "" }) {
+export function detailHtml(it, { list, contact = "", routeNav = "", issue = {} }) {
   const b = BAND[it.band] || BAND.now, cv = it.cover || {}, n = (it.claims || []).length;
   const i = list.findIndex(x => x.id === it.id), prev = list[i - 1], next = list[i + 1];
   const rel = list.filter(x => x.id !== it.id && x.band === it.band).slice(0, 3);
@@ -142,7 +142,7 @@ export function detailHtml(it, { list, contact = "", routeNav = "" }) {
   <div class="id-you">${(it.for_you || []).map(x => `<div><b>${esc(x.who)}</b><p>${esc(x.text)}</p></div>`).join("")}</div>
   ${(it.links || []).length ? `<div class="id-links">${it.links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.t)} ↗</a>`).join("")}</div>` : ""}
   ${routeNav}
-  <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${it.coi ? `${esc(it.coi)} ` : ""}本条由 AI 辅助整理，依据上方链接的原始出处${n ? `，${n} 个数字已逐条对照原文` : ""}；如有出入，以原文为准。${cv.credit?.name ? "封面画面版权属于原作者，作者希望下线请联系我们。" : ""}<a href="../ideas.html#how">怎么挑的</a>${contact ? ` · 联系 <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ""}</p></aside>
+  <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${it.coi ? `${esc(it.coi)} ` : ""}本条由 AI 辅助整理，依据上方链接的原始出处${n ? `，${n} 个数字已逐条对照原文` : ""}；如有出入，以原文为准。${cv.credit?.name ? "封面画面版权属于原作者。" : ""}<a href="../ideas.html#how">怎么挑的</a>${issue.err ? ` · 发现错误？<a href="${esc(issue.err)}" target="_blank" rel="noopener">提交勘误 ↗</a>` : ""}${issue.author ? ` · 你是作者？<a href="${esc(issue.author)}" target="_blank" rel="noopener">想修改或下线 ↗</a>` : ""}${contact ? ` · 联系 <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ""}</p></aside>
   ${rel.length ? `<div class="id-rel"><h3>同样${b.name}</h3><div class="ib-masonry">${rel.map(x => cardHtml(x, { base: "../" })).join("")}</div></div>` : ""}
 </article>
 <script defer src="{{BASE}}assets/ideas.js"></script>`;

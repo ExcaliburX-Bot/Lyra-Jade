@@ -28,6 +28,9 @@ const SITE_URL = (process.env.WG_SITE_URL || "https://example.com").replace(/\/$
 const CF = (process.env.WG_CF_ANALYTICS || "").trim();
 const ANALYTICS = /^[A-Za-z0-9]{16,64}$/.test(CF) ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"${CF}"}'></script>` : "";
 const CONTACT = (process.env.WG_CONTACT_EMAIL || "").trim();
+/* 勘误和作者请求：链到 GitHub Issue 表单（.github/ISSUE_TEMPLATE），网址和标题预先填好 */
+const REPO = (process.env.WG_REPO || process.env.GITHUB_REPOSITORY || "ExcaliburX-Bot/Lyra-Jade").trim();
+const issueUrl = (tpl, title, page) => `https://github.com/${REPO}/issues/new?template=${tpl}.yml&title=${encodeURIComponent(title)}${page ? `&page=${encodeURIComponent(page)}` : ""}`;
 /* 每篇单独的分享图：WG_OG=1 时构建写出卡片 HTML（dist/og/_src/），再由 scripts/og.mjs 截成 PNG。没开就都用通用图 */
 const OG = process.env.WG_OG === "1";
 const OGIMAGE = `${SITE_URL}/assets/og.png`;
@@ -236,11 +239,11 @@ function buildLang(L) {
     const T = en ? {
       back: "Back to AI Explained", verified: "Checked by an editor", chk: `${nchk} figures checked against the source`, ai: "AI-assisted", pub: `Published ${enDate(a._day)}`, src: a.paper ? `Paper: ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `Source dated ${enDate(a.date)}` : "",
       min: `${minOf(a)} min read`, from: `Source: ${a.publisher}`, more: "Keep reading", essay: "Author's view",
-      disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. ${nchk ? `All ${nchk} figures cited were checked one by one against the original` : "Key figures were checked against the original"}${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a>${CONTACT ? ` · Spotted an error? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. ${nchk ? `All ${nchk} figures cited were checked one by one against the original` : "Key figures were checked against the original"}${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a> · Spotted an error? <a href="${esc(issueUrl("erratum", `勘误：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">Report a correction ↗</a>${a.essay ? ` · Wrote the original? <a href="${esc(issueUrl("author-request", `作者请求：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">Ask us to change or remove it ↗</a>` : ""}${CONTACT ? ` or email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     } : {
       back: "返回 AI 解读", verified: "人工已核对", chk: `${nchk} 个数字已对照原文`, ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
       min: `约 ${minOf(a)} 分钟`, from: `来源 ${a.publisher}`, more: "继续读", essay: "作者观点",
-      disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，${nchk ? `文中 ${nchk} 个数字已逐条对照原文` : "关键数字已与原文核对"}${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a>${CONTACT ? ` · 发现错误请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，${nchk ? `文中 ${nchk} 个数字已逐条对照原文` : "关键数字已与原文核对"}${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a> · 发现错误？<a href="${esc(issueUrl("erratum", `勘误：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">提交勘误 ↗</a>${a.essay ? ` · 你是原文作者？<a href="${esc(issueUrl("author-request", `作者请求：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">想修改或下线 ↗</a>` : ""}${CONTACT ? `，或写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     };
     const main = `<article class="reader" id="reader">
     ${a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
@@ -295,7 +298,9 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
   </ul>
   <h2>Subscribe</h2>
   <p class="body">Follow new explainers with <a href="rss.xml">RSS</a>. Prefer Chinese? Read the <a href="../index.html">Chinese edition</a>.</p>
-  ${CONTACT ? `<h2>Contact and corrections</h2><p class="body">Spotted an error or want to work with us? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>. Confirmed errors are corrected and noted in the article.</p>` : ""}
+  <h2 id="corrections">Corrections and author requests</h2>
+  <p class="body">Spotted a fact, figure or quote that doesn't match the source? Use <b>Report a correction</b> at the end of any article, or <a href="${esc(issueUrl("erratum", "勘误：", ""))}" target="_blank" rel="noopener">open a correction form ↗</a>. Please link the original if you can. Confirmed errors are fixed and noted in the article's editor's note.</p>
+  <p class="body">If you're the author of something we explain or feature and want it changed or removed, <a href="${esc(issueUrl("author-request", "作者请求：", ""))}" target="_blank" rel="noopener">send an author request ↗</a>. Removal requests are handled promptly and need no reason. Both forms are public GitHub issues and need a GitHub account${CONTACT ? `; you can also email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}.</p>
 </article>` : `<article class="reader about" id="reader">
   <a href="index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>返回 AI 解读</a>
   <h1>关于玲珑玉</h1>
@@ -317,7 +322,9 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
   </ul>
   <h2>订阅与数据</h2>
   <p class="body">用 <a href="rss.xml">RSS</a> 订阅最新解读。全部文章也以 JSON 形式公开在 <a href="api/v1/articles.json">内容 API</a>，供 App 和工具读取。</p>
-  ${CONTACT ? `<h2>联系与勘误</h2><p class="body">发现错误或想合作，请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>。确认的错误会直接改正，并在文末「本站说明」里注明。</p>` : ""}
+  <h2 id="corrections">勘误与作者请求</h2>
+  <p class="body">发现文章里的事实、数字或引语和原文对不上，可以点每篇文末的「提交勘误」，或者直接<a href="${esc(issueUrl("erratum", "勘误：", ""))}" target="_blank" rel="noopener">打开勘误表单 ↗</a>，最好附上原文出处。核实后我们会直接改正，并在文末「本站说明」里注明改了什么。</p>
+  <p class="body">如果你是被解读或被收录内容的作者，希望修改说法、更换画面或下线，请<a href="${esc(issueUrl("author-request", "作者请求：", ""))}" target="_blank" rel="noopener">提交作者请求 ↗</a>。下线请求会尽快处理，不需要说明理由。两个表单都是公开的 GitHub Issue，需要 GitHub 账号${CONTACT ? `；也可以写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}。</p>
 </article>`;
   render(L, { page: "about.html", depth: 0, title: en ? "About · Lyra-Jade" : `关于 · ${SITE_NAME}`, desc: en ? "What Lyra-Jade is, what we cover and how we keep it accurate." : "玲珑玉是什么、写什么、怎么保证准确。", bodyClass: "reading", main: about, data });
   return { index, data, topics };
@@ -331,7 +338,7 @@ buildLang(LANGS.en);
 if (IDEAS.length) {
   const idata = { ...zh.data, section: "ideas", ideas: ideaIndex(IDEAS) };
   render(LANGS.zh, { page: "ideas.html", depth: 0, title: `灵感引擎 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
-  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT, routeNav: routeNavHtml(`i:${it.id}`, ROUTES) }), data: idata });
+  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT, routeNav: routeNavHtml(`i:${it.id}`, ROUTES), issue: { err: issueUrl("erratum", `勘误：${it.title}`, `${SITE_URL}/i/${it.id}.html`), author: issueUrl("author-request", `作者请求：${it.title}`, `${SITE_URL}/i/${it.id}.html`) } }), data: idata });
 }
 
 /* 学用路线：总览 routes.html，每条路线 r/<k>.html；下面顺带列出论文精读的主线 */
