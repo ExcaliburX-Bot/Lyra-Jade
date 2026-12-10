@@ -1,0 +1,884 @@
+{
+  "slug": "sam-2",
+  "category": "paper",
+  "publisher": "Meta",
+  "date": "2024-08-01",
+  "title": "Inside SAM 2: Meta gives “segment anything” a memory and moves from images to video",
+  "summary": "Meta's SAM 2 adds streaming memory to SAM: click a few times in any frame and it segments the object across the whole video; the companion SA-V dataset has 35.5M masks. Our appendix check found that the body text's 61.4% conflicts with the table's 61.9, and the larger model's claimed speedup contradicts the same table's speed numbers.",
+  "ai_summary": "SAM 2 (Ravi et al., Meta FAIR, 2024, ICLR 2025) extends SAM's promptable segmentation to video: the model processes frames one at a time and uses memory attention to consult past frames and prompted frames stored in a memory bank; images are treated as single-frame videos. The authors built the SA-V dataset with a three-stage data engine (annotation time dropped from 37.8 to 4.5 seconds per frame): 50.9K videos, 642.6K masklets, 35.5M masks. SAM 2 achieves higher video segmentation accuracy with a third as many interactions and outperforms SAM plus video tracker combinations across 17 zero-shot video datasets; on images it is more accurate than SAM and 6x faster.",
+  "brief": [
+    "Problem: SAM can only segment still images. In video, objects move, are occluded, and reappear.",
+    "Method: give SAM streaming memory, with each frame referring back to past frames and user-prompted frames; collect the SA-V dataset with a three-stage data engine.",
+    "Result: more than 3x fewer interactions in video and leading performance across 17 zero-shot video datasets; on images it is more accurate and 6x faster than SAM; the model and data are open source.",
+    "Details: the body text's 61.4% doesn't match the table's 61.9; Hiera-L speedup claims conflict with the same table; “mixing all data works best” holds only for some metrics; the stage-one annotations are unaccounted for."
+  ],
+  "paper": {
+    "title": "SAM 2: Segment Anything in Images and Videos",
+    "authors": "Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, et al.; project leads Nikhila Ravi, Piotr Dollár, Christoph Feichtenhofer (Meta FAIR)",
+    "org": "Meta",
+    "venue": "ICLR 2025 (oral presentation; Outstanding Paper Honorable Mention)",
+    "year": 2024,
+    "arxiv": "2408.00714",
+    "url": "https://arxiv.org/abs/2408.00714"
+  },
+  "cover": {
+    "headline": "SAM 2: segmentation that remembers",
+    "highlight": "Click a few times and the object is segmented across the whole video",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Current frame"
+        },
+        {
+          "label": "Memory reference",
+          "tone": "hi"
+        },
+        {
+          "label": "Predicted mask"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "The bottom line: what this paper actually does",
+      "blocks": [
+        {
+          "p": "SAM 2: Segment Anything in Images and Videos is a segmentation model and paper released by Meta FAIR in late July 2024, uploaded to arXiv on August 1, and updated with a second version in October. It later became an ICLR 2025 oral paper and received an Outstanding Paper Honorable Mention. It is the sequel to SAM from a year earlier (see our SAM close read): SAM can cut out an object in a single image with a click, and SAM 2 brings that to video."
+        },
+        {
+          "p": "Objects in video move, deform, get occluded, and reappear, while the frames have to be processed one by one. SAM 2's answer is to give the model a memory: after processing each frame, it stores the target object's appearance from that frame, and before processing the next frame it looks back at those memories. If you click once on any frame, the model can segment that object through the whole video; if tracking is lost, add one correction click on the frame where it went wrong. Images are treated as single-frame videos, so when the memory is empty, SAM 2 behaves like SAM."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "In one sentence",
+            "text": "SAM 2 = SAM + streaming memory + a much larger video dataset. Meta used a data engine in which model-assisted labeling and retraining on newly labeled data reinforce each other, collecting 50.9K videos and 35.5M masks in the SA-V dataset—53x more masks than the previous largest video segmentation dataset. The result: interactive video segmentation needs more than 3x fewer clicks to reach the same accuracy, and on images it is more accurate than SAM and 6x faster. The model, dataset, and training code are all open source. When we checked the appendix, we found that the body text's two mentions of 61.4% conflict with the table's 61.9, and the appendix's claim that the larger model is “3.4x faster than SAM and 1.5x faster than SAM ViT-B” contradicts the speed numbers in the same table."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three small concepts to know before reading",
+            "list": [
+              "**Segmentation and masks**: segmentation means marking every pixel of an object; the marked result is a mask. In video, the masks for the same object across frames form what the paper calls a masklet.",
+              "**Prompts**: the way you tell the model which object to segment. Prompts can be clicks (on the object for positive, outside for negative), a box, or an existing mask.",
+              "**J&F and mIoU**: video segmentation commonly uses J&F, which combines region and boundary accuracy; image segmentation often uses mIoU, the overlap between the predicted mask and ground truth. Higher is better for both."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Model: adding memory to SAM",
+      "blocks": [
+        {
+          "p": "**Frame-by-frame processing**: SAM 2 reads video in a streaming fashion. For each incoming frame, an image encoder (Hiera, a hierarchical vision transformer) first turns it into features, and this runs only once per frame. Then a memory attention module lets the current frame's features attend to past frames stored in the memory bank before a mask decoder outputs the mask for that frame. Finally, a memory encoder compresses the frame's prediction into a new memory and stores it in the memory bank.",
+          "plain": {
+            "title": "Frame by frame, watching and remembering as it goes",
+            "text": "Each frame is first encoded into features, then checked against old memories in the memory bank, and then the mask for that frame is predicted. The predicted result becomes a new memory. You can add clicks to any frame at any time.",
+            "pic": "sm2-arch"
+          }
+        },
+        {
+          "p": "**What the memory bank stores**: a FIFO queue holding memories of up to N recent frames (6 by default), and another queue for frames you prompted (up to M frames). Alongside spatial feature maps, it stores a set of object pointers: lightweight vectors from each frame's decoder output that summarize which object to track. Recent frame memories include temporal position information; prompted frame memories do not."
+        },
+        {
+          "p": "**Two video-specific changes**: first, a new prediction head judges whether the target object appears in the current frame, because objects can be fully occluded in video. Second, skip connections run from the image encoder's high-resolution layers directly to the decoder, bypassing memory attention to preserve edge detail. The prompt encoder is identical to SAM's, and the decoder largely follows SAM's design: when a single click is ambiguous, it outputs several candidate masks."
+        },
+        {
+          "p": "**How it is trained**: trained jointly on images and video. Each sample uses an 8-frame clip, with prompts given on at most 2 randomly chosen frames, and then corrective clicks are simulated at the model's mistakes. Initial prompts are half ground-truth masks, one quarter single clicks, and one quarter boxes. Finally, the model is fine-tuned on 16-frame clips from difficult videos whose annotations changed the most."
+        }
+      ]
+    },
+    {
+      "h": "Data: a three-stage data engine and SA-V",
+      "blocks": [
+        {
+          "p": "**Three-stage data engine**: in stage one, annotators used SAM to label each frame separately at 6 frames per second, averaging 37.8 seconds per frame. Stage two added SAM 2 Mask, which accepts only mask prompts and propagates the first frame's mask to later frames, lowering the time to 7.4 seconds per frame—about 5.1x faster. Stage three used the full SAM 2; annotators only had to add a few corrective clicks on frames where the model failed, at 4.5 seconds per frame, 8.4x faster than stage one. During stage two the model was retrained twice on new data, and during stage three five times.",
+          "plain": {
+            "title": "The better the model, the faster the labeling",
+            "text": "In stage one, every frame was labeled from scratch. In stage three, annotators only added clicks where the model made mistakes. Per-frame annotation time dropped from 37.8 seconds to 4.5 seconds.",
+            "pic": "sm2-engine"
+          }
+        },
+        {
+          "p": "**How quality was ensured**: another group of annotators checked each masklet to verify that it “tracked the target correctly and consistently across all frames.” Failed ones were sent back for re-labeling, and clips where the target's own boundary was unclear were dropped. For fair evaluation, SA-V's validation and test sets were labeled with the stage-one “manual + SAM” process, so they would not inherit SAM 2's own preferences."
+        },
+        {
+          "p": "**Auto-generated masklets**: human annotators tend to focus on salient objects. The authors scattered a uniform grid of points on the first frame and had SAM 2 automatically generate candidates. After human review, valid ones were added to the dataset, while invalid ones—the model's failure cases—were sent to annotators using the stage-three process."
+        },
+        {
+          "p": "**SA-V dataset**: 50.9K crowdsourced videos, averaging about 14 seconds, 54% indoor and 46% outdoor, filmed in 47 countries. It contains 642.6K masklets: 190.9K human-annotated and 451.7K auto-generated, totaling 35.5M masks. Counting only human annotations, it still has 15x more masks than the previous largest video segmentation dataset. More than 88% of masks cover less than a tenth of the frame, so there are many small objects and object parts. The dataset is released under CC BY 4.0, and Meta also used a batch of internally licensed videos for training (62.9K videos, 69.6K masklets).",
+          "plain": {
+            "title": "Video segmentation data, suddenly tens of times larger",
+            "text": "Gray shows older commonly used video segmentation datasets, blue is the human-annotated portion of SA-V, and green adds the auto-generated portion. The horizontal axis is on a log scale; each step is 10x.",
+            "pic": "sm2-dataset"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "p": "**Interactive video segmentation**: the authors simulated user interaction on 9 video datasets that were not used for training. Each interaction picked a frame and placed 3 clicks, with at most 8 frames edited. The baseline combined SAM with two strong video trackers of the time, XMem++ and Cutie. Whether annotating in one pass or going back to correct mistakes, SAM 2 was more accurate; to reach the same accuracy, SAM 2 required more than 3x fewer interactions."
+        },
+        {
+          "p": "**First-frame-only prompts**: this is the traditional semi-supervised video object segmentation setting. On 17 zero-shot video datasets, SAM 2 beat the baseline by about five percentage points or more under every prompt type. The gap was largest with a single click: SAM 2 scored 64.7, SAM + Cutie 56.7. Even when the first frame was given the ground-truth mask—the setting Cutie-style models specialize in—SAM 2 scored higher.",
+          "plain": {
+            "title": "Prompting only the first frame still beats older methods",
+            "text": "Green is SAM 2, blue is the SAM + video tracker combination. SAM 2 wins under all five prompt types; the less prompt information there is, the larger the gap.",
+            "pic": "sm2-vos"
+          }
+        },
+        {
+          "p": "**Better on images too**: on the 23 image segmentation datasets used in the SAM paper, trained only on the same SA-1B image data, SAM 2 scores 58.9 mIoU with a single click, compared with SAM's 58.1. On one A100 it processes 130.1 frames/sec, while SAM processes 21.7 frames/sec—6x faster, largely thanks to the smaller and more efficient Hiera encoder. After adding video data to training, the 23-dataset average rises to 61.9.",
+          "plain": {
+            "title": "More accurate and faster on images too",
+            "text": "Gray is SAM, blue is SAM 2 trained on the same image data, and green is SAM 2 with video data added. Left is accuracy, right is speed.",
+            "pic": "sm2-image"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "First-frame ground-truth mask: compared with previous best methods",
+            "subtitle": "From Table 6 of the paper; video segmentation J&F (G score for YouTube-VOS).",
+            "columns": [
+              "Method",
+              "MOSE",
+              "DAVIS 17",
+              "SA-V test"
+            ],
+            "rows": [
+              [
+                "XMem",
+                "59.6",
+                "86.0",
+                "62.3"
+              ],
+              [
+                "DEVA",
+                "66.0",
+                "87.0",
+                "56.2"
+              ],
+              [
+                "Cutie-base+",
+                "71.7",
+                "88.1",
+                "62.8"
+              ],
+              [
+                "SAM 2 (Hiera-B+)",
+                "76.6",
+                "90.2",
+                "77.0"
+              ],
+              [
+                "SAM 2 (Hiera-L)",
+                "77.9",
+                "90.7",
+                "78.4"
+              ]
+            ],
+            "highlight": {
+              "row": 4
+            },
+            "note": "SAM 2 with the smaller Hiera-B+ encoder runs at 43.8 frames/sec on one A100, and Hiera-L at 30.2 frames/sec; both run in real time. The large lead on the SA-V test set partly reflects that SAM 2 was trained on the SA-V training set while the others were not—an in-distribution test."
+          }
+        },
+        {
+          "p": "**The effect of data**: each time data from a new data-engine stage is added, scores improve on the SA-V validation set and on 9 zero-shot datasets. Appendix ablations show that training only on existing video datasets averages 59.7 on the 9 zero-shot datasets; adding data-engine data raises that by 12.1 percentage points. Accuracy and training data volume roughly follow a power-law relationship."
+        }
+      ]
+    },
+    {
+      "h": "Manual calculations and verification",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "What checks out",
+            "subtitle": "Calculations by Lyra-Jade",
+            "columns": [
+              "Item",
+              "Check"
+            ],
+            "rows": [
+              [
+                "Annotation speedup",
+                "37.8 ÷ 7.4 ≈ 5.1; 37.8 ÷ 4.5 = 8.4"
+              ],
+              [
+                "Mask count multiple",
+                "35.5M ÷ 667.1K ≈ 53; 10.0M ÷ 667.1K ≈ 15"
+              ],
+              [
+                "Masklets",
+                "190.9K + 451.7K = 642.6K"
+              ],
+              [
+                "Total video duration",
+                "50.9K × 13.8 sec ≈ 195 hours; table says 196"
+              ],
+              [
+                "Image speed",
+                "130.1 ÷ 21.7 ≈ 6.0"
+              ],
+              [
+                "Zero-shot gain",
+                "71.8 − 59.7 = 12.1"
+              ],
+              [
+                "Training energy",
+                "12,165.12 kWh ÷ (256 × 108) GPU-hours = 0.44 kW"
+              ]
+            ],
+            "note": "The training energy works out to exactly 0.44 kW per A100 per hour, which suggests the paper used a fixed power estimate and did not include datacenter cooling or other overhead."
+          }
+        },
+        {
+          "p": "**Reconciling the three-stage annotation counts**: §5.1 says the three stages collected 16K, 63.5K, and 197.0K masklets respectively; §5.2 says SA-V contains 190.9K human-annotated masklets and the internal dataset contains 69.6K, noted as coming from stages two and three. The latter two add up exactly to stages two and three—260.5K in both cases. The 16K masklets from stage one are not in these two figures, and the paper does not say where they went.",
+          "plain": {
+            "title": "Where the annotation counts line up",
+            "text": "Left: how many each stage collected. Right: how many landed in the two training sets. The two right-side numbers add up exactly to stage two plus stage three.",
+            "pic": "sm2-masklets"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Mismatches and overclaims",
+            "subtitle": "Calculations by Lyra-Jade",
+            "columns": [
+              "Location",
+              "Text claim",
+              "Table number"
+            ],
+            "rows": [
+              [
+                "§6.3 and Appendix F.3.2",
+                "After image-video co-training, the 23-dataset average is 61.4%",
+                "Tables 5 and 15: 61.9"
+              ],
+              [
+                "Appendix F.3.2",
+                "Hiera-L is 3.4x faster than SAM ViT-H",
+                "61.4 ÷ 21.7 ≈ 2.8"
+              ],
+              [
+                "Appendix F.3.2",
+                "Hiera-L is 1.5x faster than SAM ViT-B",
+                "61.4 vs 76.7, so actually slower"
+              ],
+              [
+                "Appendix A.1",
+                "Mixing all data (row 12) gives the best results",
+                "Not the highest on SA-V validation, internal test, or zero-shot"
+              ]
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**SAM 2.1**: in September 2024 Meta released updated weights called SAM 2.1. A footnote in the paper's second version says all results are based on this newer version, simply referred to as SAM 2 throughout; keep that in mind when comparing with the initial July release.",
+            "**ICLR 2025 honorable mention**: SAM 2 was presented orally at ICLR 2025 and received an Outstanding Paper Honorable Mention, one of three.",
+            "**SAM 3**: in November 2025 Meta released SAM 3, which builds on SAM 2's point, box, and mask prompts by letting you specify a class of concepts with a phrase or example images. For example, enter “striped cat” and it finds all striped cats in the scene and tracks them across frames. This directly addresses a SAM 2 limitation: each object was handled separately and objects did not communicate."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth paying attention to",
+      "blocks": [
+        {
+          "list": [
+            "**Body numbers haven't caught up with the tables**: §6.3 and Appendix F.3.2 both say that “after image-video co-training, the average over 23 datasets reaches 61.4%,” but Tables 5 and 15 both show 61.9. The footnote says the results were updated to SAM 2.1; the body text most likely kept the older version's number.",
+            "**Speedup claim conflicts with the table**: Appendix F.3.2 says the Hiera-L version is “3.4x faster than SAM (ViT-H) and 1.5x faster than SAM (ViT-B).” According to Table 15, Hiera-L runs at 61.4 frames/sec and SAM ViT-H at 21.7 frames/sec—less than 3x faster—while SAM ViT-B runs at 76.7 frames/sec, so Hiera-L is actually slower.",
+            "**“All data mixed works best” overstates the case**: in Appendix Table 7, row 12, which mixes all data, is only the highest on the MOSE dev set and image tasks. It is not the highest on SA-V validation (63.1 vs row 6's 63.6), internal test (73.7 vs 75.0), or the 9 zero-shot datasets (71.6 vs row 11's 71.8). The gaps are small, but they don't match the word “best.”",
+            "**Higher resolution and larger encoders are not always better**: in ablation Table 9, raising resolution from 768 to 1024 drops SA-V validation from 71.1 to 70.1, and zero-shot average also drops slightly while speed is cut in half; switching the image encoder from B+ to L drops SA-V validation from 68.3 to 66.3. The text says “higher resolution brings significant gains on both image and video tasks” and “larger encoders benefit both image and video metrics,” but that holds only for some metrics.",
+            "**The SA-V test-set lead has home-field advantage**: in Table 6, SAM 2 beats previous methods on the SA-V test set by about 15 points, but SAM 2 was trained on the SA-V training set while the others were not. The 17 zero-shot video datasets, where SAM 2 leads by about 5 points, say more about generalization.",
+            "**The fairness wording**: The introduction says there is “minimal performance discrepancy in video segmentation based on perceived gender,” but the appendix relies on self-reported gender and age from Ego-Exo4D—a different measure. With a single click, men score 81.9 and women 75.1, a gap of about seven points. After manual review, the authors argue the main issue is that a single click often leaves the model targeting part of a person, like clothing; when looking only at clips where the segmented object was correct, the gap shrinks to 94.3 vs 92.7. With three clicks or a ground-truth mask, the difference is under one point.",
+            "**Where the 16K stage-one annotations went is unclear**: As the reconciliation above shows, SA-V's human annotations plus the internal dataset sum exactly to stages two and three; the 16K masklets from stage one aren't in either figure. Table 2 shows stage-one data was used in training, but the paper doesn't say whether it ended up in the public SA-V release."
+          ]
+        },
+        {
+          "p": "**A deliberate tradeoff**: In the ablations, the higher the resolution, the faster speed drops. The authors went with 1024 resolution and clawed the speed back by removing relative position biases from the image encoder and turning on FlashAttention-2.",
+          "plain": {
+            "title": "Higher resolution isn't always better",
+            "text": "Green is SA-V validation score, yellow is relative speed. Going from 768 to 1024, the score doesn't improve and speed is cut roughly in half.",
+            "pic": "sm2-res"
+          }
+        },
+        {
+          "p": "**The fairness numbers**: With one click, men and women differ by about seven points; with three clicks or a ground-truth mask, there is almost no difference.",
+          "plain": {
+            "title": "A clear gap with one click, gone with a few more",
+            "text": "Blue is men, red is women. The gap shows up mostly with a single click.",
+            "pic": "sm2-fair"
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers Lyra-Jade re-checked and confirmed",
+            "list": [
+              "Annotation times of 37.8, 7.4, and 4.5 seconds work out to speedups of about 5.1x and 8.4x.",
+              "SA-V has 53x as many masks as the previous largest dataset, UVO-dense, or 15x counting only human annotations; human plus auto-generated masklets total 642.6K.",
+              "On images, 130.1 vs 21.7 frames/sec is about 6x, matching the “6x faster” claim.",
+              "Appendix Table 7, row 11 beats row 1 by 12.1 points on the 9 zero-shot datasets, matching the main text.",
+              "Table 2, row 1 (existing video data + SA-1B) shows 50.0 and 62.5, matching Appendix Table 7, row 7; the two experiments line up."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did it sink in?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "When SAM 2 processes a still image, what state is the memory bank in?",
+            "options": [
+              "Full of training data.",
+              "Empty, so the model behaves like SAM.",
+              "Holding the previous image.",
+              "It needs the user to fill it in first."
+            ],
+            "answer": 1,
+            "why": "The paper treats an image as a single-frame video; when the memory is empty, SAM 2 behaves like SAM."
+          }
+        },
+        {
+          "quiz": {
+            "q": "How much faster is data-engine stage three than stage one?",
+            "options": [
+              "About 2x",
+              "About 5.1x",
+              "About 8.4x",
+              "About 53x"
+            ],
+            "answer": 2,
+            "why": "Per-frame annotation time dropped from 37.8 seconds to 4.5 seconds."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why were SA-V's validation and test sets labeled using the stage-one process?",
+            "options": [
+              "Stage one was fastest.",
+              "To avoid inheriting SAM 2's own preferences and keep evaluation fair.",
+              "Stage one had more annotators.",
+              "To save money."
+            ],
+            "answer": 1,
+            "why": "Stage one used only SAM plus manual tools to label frame by frame, with no SAM 2 involvement."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What did we find when checking the appendix?",
+            "options": [
+              "SA-V doesn't have 50.9K videos.",
+              "The 61.4% in the text conflicts with 61.9 in the tables, and Hiera-L's claimed speedup also contradicts the table.",
+              "SAM 2 is slower than SAM on images.",
+              "Training used H100s."
+            ],
+            "answer": 1,
+            "why": "Most likely the body text wasn't updated after the switch to SAM 2.1."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer:"
+        },
+        {
+          "list": [
+            "Why does adding memory to a segmentation model help when objects get occluded and later reappear?",
+            "What are the benefits of a data engine where model-assisted labeling and retraining on new labels reinforce each other—and what biases might it introduce?",
+            "What does leading on a test set you built yourself tell you, versus leading on zero-shot datasets?",
+            "How would you change SAM 2 to track many similar objects in a scene at once?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "SAM 2 (arXiv:2408.00714v2)",
+      "publisher": "arXiv",
+      "date": "2024-10-28",
+      "url": "https://arxiv.org/abs/2408.00714"
+    },
+    "note": "This article is based on the second arXiv version (October 2024, results based on SAM 2.1). The annotation-count reconciliation, the comparison of Tables 5 and 15 with the body text, and the conversion of speed multiples and energy consumption were done by Lyra-Jade. The ICLR 2025 honorable mention, SAM 3, and other later developments come from public sources and are not in the paper."
+  },
+  "claims": [
+    {
+      "text": "50.9K videos.",
+      "value": "50.9K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "consists of 35.5M masks across 50.9K videos",
+      "as_written": "50.9K"
+    },
+    {
+      "text": "35.5M masks.",
+      "value": "35.5M",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "consists of 35.5M masks across 50.9K videos",
+      "as_written": "35.5M"
+    },
+    {
+      "text": "53x.",
+      "value": "53×",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "53× more masks than any existing video segmentation dataset",
+      "as_written": "53x"
+    },
+    {
+      "text": "15x.",
+      "value": "15×",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "15x"
+    },
+    {
+      "text": "3x fewer interactions.",
+      "value": "3× fewer",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "using 3× fewer interactions than prior approaches",
+      "as_written": "3x fewer"
+    },
+    {
+      "text": "6x faster.",
+      "value": "6× faster",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "6x"
+    },
+    {
+      "text": "37.8 seconds.",
+      "value": "37.8 seconds",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "an average annotation time of 37.8 seconds per frame",
+      "as_written": "37.8 seconds"
+    },
+    {
+      "text": "7.4 seconds.",
+      "value": "7.4 s/frame",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "The annotation time went down to 7.4 s/frame",
+      "as_written": "7.4 seconds"
+    },
+    {
+      "text": "5.1x.",
+      "value": "5.1x",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "a ∼5.1x speed up over Phase 1",
+      "as_written": "5.1x"
+    },
+    {
+      "text": "4.5 seconds.",
+      "value": "4.5 seconds",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "4.5 seconds, a ∼8.4x speed up over Phase 1",
+      "as_written": "4.5 seconds"
+    },
+    {
+      "text": "8.4x.",
+      "value": "8.4×",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "it is 8.4× faster than Phase 1",
+      "as_written": "8.4x"
+    },
+    {
+      "text": "16K.",
+      "value": "16K masklets",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "we collected 16K masklets across 1.4K videos",
+      "as_written": "16K"
+    },
+    {
+      "text": "63.5K.",
+      "value": "63.5K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "In Phase 2, we collected 63.5K masklets",
+      "as_written": "63.5K"
+    },
+    {
+      "text": "197.0K.",
+      "value": "197.0K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "In Phase 3, we collected 197.0K masklets",
+      "as_written": "197.0K"
+    },
+    {
+      "text": "190.9K.",
+      "value": "190.9K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "The annotations comprise 190.9K manual masklet annotations and 451.7K automatic masklets",
+      "as_written": "190.9K"
+    },
+    {
+      "text": "451.7K.",
+      "value": "451.7K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "The annotations comprise 190.9K manual masklet annotations and 451.7K automatic masklets",
+      "as_written": "451.7K"
+    },
+    {
+      "text": "642.6K.",
+      "value": "642.6K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "comprises 50.9K videos with 642.6K masklets",
+      "as_written": "642.6K"
+    },
+    {
+      "text": "62.9K.",
+      "value": "62.9K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "Our internal dataset is comprised of 62.9K videos and 69.6K masklets",
+      "as_written": "62.9K"
+    },
+    {
+      "text": "69.6K.",
+      "value": "69.6K",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "Our internal dataset is comprised of 62.9K videos and 69.6K masklets",
+      "as_written": "69.6K"
+    },
+    {
+      "text": "54%.",
+      "value": "54%",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "Videos comprise 54% indoor and 46% outdoor scenes",
+      "as_written": "54%"
+    },
+    {
+      "text": "46%.",
+      "value": "46%",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "Videos comprise 54% indoor and 46% outdoor scenes",
+      "as_written": "46%"
+    },
+    {
+      "text": "About 14 seconds.",
+      "value": "14 seconds",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "with an average duration of 14 seconds",
+      "as_written": "about 14 seconds"
+    },
+    {
+      "text": "47 countries.",
+      "value": "47 countries",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "47"
+    },
+    {
+      "text": "88%.",
+      "value": "88%",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "More than 88% of SA-V masks have a normalized mask area less than 0.1",
+      "as_written": "88%"
+    },
+    {
+      "text": "6 frames/sec.",
+      "value": "6 frames per second",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "video at 6 frames per second (FPS)",
+      "as_written": "6 frames per second"
+    },
+    {
+      "text": "N=6.",
+      "value": "6 past frames",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "We use a default value of 6 past frames",
+      "as_written": "6 frames"
+    },
+    {
+      "text": "8-frame clips.",
+      "value": "8 frames",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "We sample sequences of 8 frames",
+      "as_written": "8 frames"
+    },
+    {
+      "text": "At most 2 frames.",
+      "value": "up to 2 frames",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "randomly select up to 2 frames to prompt",
+      "as_written": "at most 2 frames"
+    },
+    {
+      "text": "16 frames.",
+      "value": "16-frame",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "16 frames"
+    },
+    {
+      "text": "9 datasets.",
+      "value": "9 densely annotated zero-shot video datasets",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "9"
+    },
+    {
+      "text": "8 frames of interaction.",
+      "value": "Nframe = 1, . . . , 8",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "8 frames"
+    },
+    {
+      "text": "17 datasets.",
+      "value": "17 video datasets",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "17"
+    },
+    {
+      "text": "23 datasets.",
+      "value": "23 datasets",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "23"
+    },
+    {
+      "text": "1 click: 64.7.",
+      "value": "64.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "64.7"
+    },
+    {
+      "text": "Cutie 56.7.",
+      "value": "56.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "56.7"
+    },
+    {
+      "text": "58.9 mIoU.",
+      "value": "58.9 mIoU",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "SAM 2 achieves higher accuracy (58.9 mIoU with 1 click) than SAM (58.1 mIoU with 1 click)",
+      "as_written": "58.9"
+    },
+    {
+      "text": "58.1.",
+      "value": "58.1 mIoU",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "58.1"
+    },
+    {
+      "text": "130.1 FPS.",
+      "value": "130.1",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "130.1"
+    },
+    {
+      "text": "21.7 FPS.",
+      "value": "21.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "21.7"
+    },
+    {
+      "text": "61.9.",
+      "value": "61.9",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "61.9"
+    },
+    {
+      "text": "61.4%.",
+      "value": "61.4%",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "can further improve accuracy to 61.4%",
+      "as_written": "61.4%"
+    },
+    {
+      "text": "43.8 / 30.2 FPS.",
+      "value": "43.8 and 30.2",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "runs at real-time speeds of 43.8 and 30.2 FPS",
+      "as_written": "43.8"
+    },
+    {
+      "text": "30.2.",
+      "value": "30.2 FPS",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "30.2"
+    },
+    {
+      "text": "59.7.",
+      "value": "59.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "59.7"
+    },
+    {
+      "text": "12.1%.",
+      "value": "+12.1%",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "including +12.1% average performance improvement on 9 zero-shot datasets",
+      "as_written": "12.1"
+    },
+    {
+      "text": "3.4x.",
+      "value": "3.4x",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "it is still 3.4x faster than SAM (ViT-H)",
+      "as_written": "3.4x"
+    },
+    {
+      "text": "1.5x.",
+      "value": "1.5x",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "and 1.5x faster than SAM (ViT-B)",
+      "as_written": "1.5x"
+    },
+    {
+      "text": "Hiera-L 61.4 FPS.",
+      "value": "61.4",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "61.4"
+    },
+    {
+      "text": "ViT-B 76.7.",
+      "value": "76.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "76.7"
+    },
+    {
+      "text": "63.1, 63.6.",
+      "value": "63.6",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "63.6"
+    },
+    {
+      "text": "63.1.",
+      "value": "63.1",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "63.1"
+    },
+    {
+      "text": "73.7 / 75.0.",
+      "value": "75.0",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "75.0"
+    },
+    {
+      "text": "73.7.",
+      "value": "73.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "73.7"
+    },
+    {
+      "text": "71.6 / 71.8.",
+      "value": "71.8",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "71.8"
+    },
+    {
+      "text": "71.6.",
+      "value": "71.6",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "71.6"
+    },
+    {
+      "text": "71.1 → 70.1.",
+      "value": "71.1",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "71.1"
+    },
+    {
+      "text": "70.1.",
+      "value": "70.1",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "70.1"
+    },
+    {
+      "text": "68.3 → 66.3.",
+      "value": "66.3",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "66.3"
+    },
+    {
+      "text": "68.3.",
+      "value": "68.3",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "68.3"
+    },
+    {
+      "text": "Men 81.9.",
+      "value": "81.9",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "81.9"
+    },
+    {
+      "text": "Women 75.1.",
+      "value": "75.1",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "75.1"
+    },
+    {
+      "text": "94.3.",
+      "value": "94.3",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "(J &F male 94.3, female 92.7)",
+      "as_written": "94.3"
+    },
+    {
+      "text": "92.7.",
+      "value": "92.7",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "(J &F male 94.3, female 92.7)",
+      "as_written": "92.7"
+    },
+    {
+      "text": "1024 resolution.",
+      "value": "1024",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "1024"
+    },
+    {
+      "text": "768.",
+      "value": "768",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "768"
+    },
+    {
+      "text": "2 / 5 retrainings.",
+      "value": "five times",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "we re-trained and updated SAM 2 using the collected annotations five times",
+      "as_written": "five times"
+    },
+    {
+      "text": "50.0 / 62.5.",
+      "value": "50.0",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "50.0"
+    },
+    {
+      "text": "62.5.",
+      "value": "62.5",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "as_written": "62.5"
+    },
+    {
+      "text": "Half of prompts are masks.",
+      "value": "probability 0.5",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "Initial prompts to the model can be the ground-truth mask with probability 0.5",
+      "as_written": "half"
+    },
+    {
+      "text": "256 A100 GPUs.",
+      "value": "256 A100 GPUs",
+      "source_url": "https://arxiv.org/abs/2408.00714",
+      "quote": "The released SAM 2 was trained on 256 A100 GPUs for 108 hours",
+      "as_written": "256"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "a6d49c24e6e7f04d"
+}
