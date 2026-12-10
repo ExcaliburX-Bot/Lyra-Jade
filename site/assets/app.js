@@ -23,7 +23,7 @@ const I18N = {
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
-    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感引擎",nRoutes:"学用路线",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
+    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感引擎",nLearn:"边做边学",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
     subTitle:"别靠刷到。",subText:"用 RSS 订阅，新解读一发布就送到你的阅读器。",subBtn:"RSS 订阅",
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
@@ -50,7 +50,7 @@ const I18N = {
     nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
     grpDaily:"Daily",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
-    nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nTut:"Tutorials",nIdeas:"Idea library",nRoutes:"Learning routes",nPrices:"Model prices",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
+    nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nTut:"Tutorials",nIdeas:"Idea library",nLearn:"Learn by doing",nPrices:"Model prices",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
     subTitle:"Don't leave it to the feed.",subText:"Subscribe with RSS and new explainers land in your reader as soon as they're published.",subBtn:"RSS feed",
     footTag:"We read the world's AI news every day, then help you put it to work.",footMotto:"Stay curious, keep creating",
     signupFree:"Sign up (free)",google:"Continue with Google",orEmail:"or use email",emailPh:"Your email",pwdPh:"Password",magic:"Email me a login link",noAccount:"No account? Sign up free →",redeem:"Have a code? Redeem membership →",signup:"Sign up",
@@ -75,7 +75,7 @@ const I18N = {
     lanePieces:"{n} 本",seeAll:"すべて見る",archive:"全 {n} 本の目次 · 月別",ym:"{y} 年 {m} 月",
     pod:"ポッドキャスト",
     grpDaily:"毎日更新",grpLearn:"学ぶ・作る",grpCoop:"お問い合わせ",
-    nToday:"今日",nMember:"メンバープラン",nBrief:"マイ日報",nWeekly:"週報",nTopics:"特集",nPodcast:"ポッドキャスト",nTut:"チュートリアル",nIdeas:"アイデア集",nRoutes:"学習ルート",nPrices:"モデル価格",nStudio:"制作物",nAbout:"私たちについて",tagMember:"会員",tagNew:"新",
+    nToday:"今日",nMember:"メンバープラン",nBrief:"マイ日報",nWeekly:"週報",nTopics:"特集",nPodcast:"ポッドキャスト",nTut:"チュートリアル",nIdeas:"アイデア集",nLearn:"やりながら学ぶ",nPrices:"モデル価格",nStudio:"制作物",nAbout:"私たちについて",tagMember:"会員",tagNew:"新",
     subTitle:"流し見に頼らない。",subText:"毎晩届く解説日報で、その日の新着をまとめてチェック。",subBtn:"無料で購読",
     footTag:"世界の AI を毎日読み、使えるところまで伴走します。",footMotto:"好奇心を持ち、創り続けよう",
     signupFree:"登録（無料）",google:"Google でログイン",orEmail:"またはメールで",emailPh:"メールアドレス",pwdPh:"パスワード",magic:"ログインリンクをメールで受け取る",noAccount:"アカウントがない？無料登録 →",redeem:"コードをお持ちの方 →",signup:"登録",
@@ -105,11 +105,11 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nRoutes",i:"route",href:"routes.html",sec:"routes",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
-const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nRoutes","routes.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
+const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nLearn","learn.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
 
 /* =========================================================
    3. 数据：由 build.mjs 注入 window.SITE_DATA
@@ -203,7 +203,7 @@ function renderStatic(){
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
   if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
-  if(SECTION==="routes"){const c=$(".crumb b");if(c)c.textContent=t("nRoutes")}
+  if(SECTION==="learn"){const c=$(".crumb b");if(c)c.textContent=t("nLearn")}
   if(SECTION==="weekly"){const c=$(".crumb b");if(c)c.textContent=t("nWeekly")}
   if(SECTION==="prices"){const c=$(".crumb b");if(c)c.textContent=t("nPrices")}   /* 模型价格速查页 */
   $$("[data-ph]").forEach(el=>el.placeholder=t(el.dataset.ph));
@@ -223,7 +223,7 @@ function renderStatic(){
     (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}"><span class="tp-mark">${esc(x.name.slice(0,1))}</span><span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
-  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nRoutes"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
+  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
   for(const id in FOOT) $("#"+id).innerHTML=li(FOOT[id]);
   // 栏目筛选
   const cnt=k=>POOL.filter(a=>a.cat===k).length;
@@ -548,6 +548,6 @@ renderAll();
 })();
 
 
-/* 学用路线的「读过」：打开过的文章和灵感记在读者自己的浏览器里，路线页据此打勾（只存 a:<slug> / i:<id>，最多 800 条） */
+/* 边做边学的「看过」：打开过的文章和灵感记在读者自己的浏览器里，边做边学页据此打勾（站内只存 a:<slug> / i:<id>，外部资料由 learn.js 存 u:<编号>，最多 800 条） */
 (function(){var m=location.pathname.match(/\/(a|i)\/([^\/]+)\.html$/);if(!m)return;
   try{var k=m[1]+":"+decodeURIComponent(m[2]),L=JSON.parse(localStorage.getItem("lj-read")||"[]");if(L.indexOf(k)<0){L.push(k);if(L.length>800)L=L.slice(-800);localStorage.setItem("lj-read",JSON.stringify(L))}}catch(e){}})();
