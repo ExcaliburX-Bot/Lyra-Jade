@@ -5,7 +5,7 @@ import { normNum } from "./text.mjs";
 /* 「500,000+」「约 30%」这类：比对时去掉前后的修饰符 */
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 
-const CATEGORIES = ["product", "research", "deep", "biz", "howto", "visual", "insight", "other", "paper"];
+const CATEGORIES = ["product", "research", "deep", "biz", "howto", "visual", "insight", "other", "paper", "tutorial"];
 const HYPE = ["革命性", "炸裂", "颠覆", "史诗级", "遥遥领先", "王炸", "吊打", "震撼发布", "杀疯了", "天花板", "很炫", "碾压", "封神", "秒杀"];
 const TITLE_RANK = /第一|最强|最好|最佳|榜首|冠军|SOTA|No\.?\s?1|#1/i;
 const SCHEMATIC = ["heatmap", "timeline", "route", "steps", "pipeline", "beforeafter", "schematic", "storyboard", "illustration"];
@@ -121,6 +121,13 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
   /* 正文里出现、却不在事实清单里的数字 */
   const claimed = new Set((a.claims || []).flatMap(c => [c.value, c.as_written].filter(Boolean).flatMap(v => [normNum(v), numCore(v)])));
   const bodyText = [a.ai_summary, a.summary, ...(a.brief || []), ...(a.sections || []).flatMap(s => s.blocks.map(b => [b.p || (b.list || []).join(" ") || [b.callout?.text, ...(b.callout?.list || [])].filter(Boolean).join(" "), b.plain?.text].filter(Boolean).join(" ")))].filter(Boolean).join(" ");
+  /* 教程：要放进系列（tutorial.series），要有练手和自测 */
+  if (a.category === "tutorial") {
+    need(a.tutorial?.series, "教程要有 tutorial.series（属于哪套系列课，见 content/tutorials.json）");
+    const blocks = (a.sections || []).flatMap(s => s.blocks || []);
+    if (!blocks.some(b => b.quiz)) warnings.push("教程建议至少 1 道自测题");
+    if (!blocks.some(b => b.callout?.kind === "takeaway" && /练手/.test(b.callout.title || ""))) warnings.push("教程建议有一个练手任务（takeaway 提示框，标题含「练手」）");
+  }
   /* 论文精读：要有论文信息、至少 2 道自测题 */
   if (a.category === "paper") {
     need(a.paper?.title && a.paper?.url, "论文精读要有 paper 字段（至少 title 和 url）");

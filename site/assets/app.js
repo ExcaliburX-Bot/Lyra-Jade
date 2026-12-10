@@ -23,7 +23,7 @@ const I18N = {
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
-    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程与课程",nIdeas:"灵感引擎",nLearn:"边做边学",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
+    nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nTut:"教程",nIdeas:"灵感引擎",nLearn:"边做边学",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
     subTitle:"别靠刷到。",subText:"用 RSS 订阅，新解读一发布就送到你的阅读器。",subBtn:"RSS 订阅",
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
@@ -99,17 +99,18 @@ const CATS = [
   {k:"visual",  zh:"商业视觉实战",en:"Visual work",ja:"ビジュアル実践",hue:15},
   {k:"insight", zh:"洞察",     en:"Insights", ja:"インサイト",hue:190},
   {k:"paper",   zh:"论文精读", en:"Paper deep dives", ja:"論文精読", hue:48},
+  {k:"tutorial",zh:"教程",     en:"Tutorials", ja:"チュートリアル", hue:340},
   {k:"other",   zh:"其他",     en:"Other",    ja:"その他", hue:95}
 ];
 const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nTut",i:"layers",href:"tutorials.html",sec:"tutorial",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
-const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nLearn","learn.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
+const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nLearn","learn.html"],["nTut","tutorials.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
 
 /* =========================================================
    3. 数据：由 build.mjs 注入 window.SITE_DATA
@@ -123,7 +124,7 @@ const ARTICLES = DATA.articles || [];
 const TOPICS = DATA.topics || [];                    /* 专题（Claude、OpenAI、Gemini、Grok……），见 scripts/lib/topics.mjs */
 const TOPIC = TOPICS.find(t=>t.k===DATA.topic) || null; /* 在专题页上：只看这个专题 */
 const SECTION = DATA.section || null;                /* 在论文精读页上：只看论文精读 */
-const NEWS = ARTICLES.filter(a=>a.cat!=="paper");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
+const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
 const POOL = TOPIC ? NEWS.filter(a=>(a.tp||[]).includes(TOPIC.k)) : SECTION ? ARTICLES.filter(a=>a.cat===SECTION) : NEWS;
 const FEATURED = TOPIC || SECTION ? null : (NEWS.find(a=>a.slug===DATA.featured) || NEWS[0] || null);
 const LIST = !!document.getElementById("feed");          // 列表页才有
@@ -203,6 +204,7 @@ function renderStatic(){
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
   if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
+  if(SECTION==="tutorial"){const c=$(".crumb b");if(c)c.textContent=t("nTut")}
   if(SECTION==="learn"){const c=$(".crumb b");if(c)c.textContent=t("nLearn")}
   if(SECTION==="weekly"){const c=$(".crumb b");if(c)c.textContent=t("nWeekly")}
   if(SECTION==="prices"){const c=$(".crumb b");if(c)c.textContent=t("nPrices")}   /* 模型价格速查页 */
@@ -223,7 +225,7 @@ function renderStatic(){
     (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}"><span class="tp-mark">${esc(x.name.slice(0,1))}</span><span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
-  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
+  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nTut"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
   for(const id in FOOT) $("#"+id).innerHTML=li(FOOT[id]);
   // 栏目筛选
   const cnt=k=>POOL.filter(a=>a.cat===k).length;
