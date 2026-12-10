@@ -63,10 +63,12 @@ export const FIGS = {
 
   timeline: f => {
     const { from, to, ticks, unit } = f.axis, span = to - from; let k = 0;
+    /* 刻度应为数组；写成数字 n 时按 n 个等分点处理，免得一篇稿子拖垮整站构建 */
+    const tks = Array.isArray(ticks) ? ticks : Number.isInteger(ticks) && ticks > 1 ? Array.from({ length: ticks }, (_, i) => +(from + i * span / (ticks - 1)).toFixed(2)) : [from, to];
     const lanes = f.lanes.map(l => `<div class="row2"><div class="lab"><b>${esc(l.label)}</b><span>${esc(l.sub || "")}</span></div>
       <div class="ftrack">${l.segments.map(s => `<div class="tseg t-${esc(l.tone)}" style="left:${pct(s.from - from, span)};width:${pct(s.to - s.from, span)};--i:${k++}">${s.n || ""}</div>`).join("")}</div></div>`).join("");
     const legend = f.lanes.flatMap(l => l.segments.filter(s => s.label)).map(s => `<div><i>${s.n ?? ""}</i><b>${s.from}–${s.to} ${esc(unit)}</b><span>${esc(s.label)}</span></div>`).join("");
-    return `<div class="tl">${lanes}<div class="row2"><span></span><div class="ticks">${(ticks || [from, to]).map(x => `<span style="left:${pct(x - from, span)}">${x} ${esc(unit)}</span>`).join("")}</div></div>${legend ? `<div class="tl-legend">${legend}</div>` : ""}</div>`;
+    return `<div class="tl">${lanes}<div class="row2"><span></span><div class="ticks">${tks.map(x => `<span style="left:${pct(x - from, span)}">${x} ${esc(unit)}</span>`).join("")}</div></div>${legend ? `<div class="tl-legend">${legend}</div>` : ""}</div>`;
   },
 
   capacity: f => `<div class="cap"><div class="cap-lines">${(f.thresholds || []).map(th => `<div class="cap-line" style="left:${pct(th.value, f.max)}"><span>${esc(th.label)}</span></div>`).join("")}</div>
