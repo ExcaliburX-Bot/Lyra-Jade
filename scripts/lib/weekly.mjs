@@ -32,7 +32,7 @@ function pickMust(news, minOf, n = 3) {
 export function buildWeeks({ articles, ideas, minOf, catName, today, overridesDir }) {
   const by = new Map();
   const add = (day, kind, x) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(day || "")) return; const w = isoWeek(day); if (!by.has(w.id)) by.set(w.id, { ...w, news: [], papers: [], ideas: [] }); by.get(w.id)[kind].push(x); };
-  for (const a of articles) add(a._day, a.category === "paper" ? "papers" : "news", a);
+  for (const a of articles) add(a._day, a.category === "paper" || a.category === "tutorial" ? "papers" : "news", a);
   for (const it of ideas) add(it.date, "ideas", it);
   const weeks = [...by.values()].sort((a, b) => b.id.localeCompare(a.id));
   for (const w of weeks) {
@@ -87,7 +87,7 @@ export function weekHtml(w, { weeks, minOf, catName, up = "", isIndex = false })
   </section>` : ""}
 
   ${nPaper ? `<section class="wk-sec">
-    <div class="wk-sec-h"><h2>论文精读</h2><p>本周新精读的论文</p></div>
+    <div class="wk-sec-h"><h2>${w.papers.some(a => a.category === "tutorial") ? "论文精读和教程" : "论文精读"}</h2><p>本周新写的精读和教程</p></div>
     <div class="wk-line" style="--h:${CAT_HUE.paper}">${w.papers.slice().sort((a, b) => b._pub.localeCompare(a._pub)).map(a => row(a, minOf, up)).join("")}</div>
   </section>` : ""}
 
