@@ -88,7 +88,7 @@
     var media = card ? card.querySelector(".ic-m").cloneNode(true) : null;
     var url = BASE + "i/" + d.id + ".html";
     box.innerHTML = '<button class="iq-x" data-iq="close" aria-label="关闭"><svg class="i"><use href="#i-x"/></svg></button><div class="iq-media"></div>' +
-      '<div class="iq-b"><span class="muted" style="font-size:12.5px">' + esc(BAND[d.band]) + " · " + esc(KIND[d.kind] || "") + (d.start ? " · " + esc(d.start) : "") + "</span>" +
+      '<div class="iq-b"><span class="muted" style="font-size:12.5px">' + esc(BAND[d.band]) + " · " + esc(KIND[d.kind] || "") + (d.start ? " · " + esc(d.start) : "") + (d.gap ? " · 还差：" + esc(d.gap) : "") + "</span>" +
       '<h3 id="iqT">' + esc(d.title) + "</h3>" +
       '<dl class="iq-flip"><dt>以前</dt><dd><s>' + esc(d.before) + "</s></dd><dt>现在</dt><dd>" + esc(d.after) + "</dd></dl>" +
       '<p class="lede">' + esc(d.summary) + "</p>" +

@@ -43,6 +43,8 @@ export function mediaHtml(it, { detail = false } = {}) {
 }
 
 const startText = it => it.start?.time ? `${it.start.time}${it.start.level ? ` · ${LEVEL[it.start.level]}` : ""}` : "";
+/* 正在路上和远处的信号：卡片正文里写还差什么（右上角放不下整句） */
+const gapHtml = it => it.band !== "now" && it.gap ? `<p class="ic-gap"><b>还差</b>${esc(it.gap)}</p>` : "";
 const searchText = it => [it.title, it.summary, it.before, it.after, it.who?.name, it.who?.role, KIND[it.kind], ...(it.tags || [])].filter(Boolean).join(" ").toLowerCase();
 
 export function cardHtml(it, { base = "", hero = false } = {}) {
@@ -53,7 +55,7 @@ export function cardHtml(it, { base = "", hero = false } = {}) {
     </figure>
     <div class="ic-b">
       <h3>${titleHtml(it)}</h3>
-      ${hero ? `<dl class="ic-flip"><dt>以前</dt><dd><s>${esc(it.before)}</s></dd><dt>现在</dt><dd>${esc(it.after)}</dd></dl>` : `<p class="ic-flip"><s>${esc(it.before)}</s><span>${esc(it.after)}</span></p>`}
+      ${hero ? `<dl class="ic-flip"><dt>以前</dt><dd><s>${esc(it.before)}</s></dd><dt>现在</dt><dd>${esc(it.after)}</dd></dl>` : `<p class="ic-flip"><s>${esc(it.before)}</s><span>${esc(it.after)}</span></p>`}${gapHtml(it)}
       <span class="ic-who">${esc(it.who?.name || "")} · ${esc(SRC[it.source?.type] || "")}</span>
     </div>
   </a>`;
@@ -61,7 +63,7 @@ export function cardHtml(it, { base = "", hero = false } = {}) {
 
 /* 给前端速览弹窗用的精简数据 */
 export const ideaIndex = (list) => list.map(it => ({ id: it.id, date: it.date, band: it.band, kind: it.kind, title: it.title, hl: it.hl || "",
-  before: it.before, after: it.after, summary: it.summary, start: startText(it), who: it.who?.name || "", role: it.who?.role || "",
+  before: it.before, after: it.after, summary: it.summary, start: startText(it), gap: it.band === "now" ? "" : it.gap || "", who: it.who?.name || "", role: it.who?.role || "",
   src: SRC[it.source?.type] || "", url: it.source?.url, n: (it.claims || []).length }));
 
 const MD = iso => { const [, m, d] = iso.split("-").map(Number); return `${m} 月 ${d} 日`; };
@@ -123,6 +125,7 @@ export function detailHtml(it, { list, contact = "" }) {
     <figure class="id-media" style="aspect-ratio:${ratioOf(it)}">${mediaHtml(it, { detail: true })}${credit}</figure>
     <div class="id-side">
       <dl class="id-flip"><div><dt>以前</dt><dd>${esc(it.before)}</dd></div><div><dt>现在</dt><dd>${esc(it.after)}</dd></div>
+        ${it.band !== "now" && it.gap ? `<div class="id-gap"><dt>还差</dt><dd>${esc(it.gap)}</dd></div>` : ""}
         ${it.start?.time ? `<div class="id-start"><dt>上手</dt><dd><b>${esc(it.start.time)}</b>${it.start.level ? ` · ${LEVEL[it.start.level]}` : ""}${it.start.need ? `<small>需要：${esc(it.start.need)}</small>` : ""}</dd></div>` : ""}</dl>
       <div class="id-who"><b>${esc(it.who?.name || "")}</b>${it.who?.role ? `<span>${esc(it.who.role)}</span>` : ""}
         <a href="${esc(it.source.url)}" target="_blank" rel="noopener">看原始出处（${esc(SRC[it.source.type] || "")}）↗</a>
