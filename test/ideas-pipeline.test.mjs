@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseTrending, parseShowHN, parseXiaohu, mergeLeads, canonicalUrl } from "../scripts/lib/idea-leads.mjs";
+import { parseTrending, parseShowHN, mergeLeads, canonicalUrl, collectLeads } from "../scripts/lib/idea-leads.mjs";
 import { readmeMedia, githubIn, repoOf } from "../scripts/lib/idea-source.mjs";
 import { parseScreen, screenPrompt } from "../scripts/lib/local-llm.mjs";
 import { videoArgs, rcloneEnv, r2Ready } from "../scripts/lib/idea-media.mjs";
@@ -26,22 +26,27 @@ test("GitHub 趋势榜 HTML", () => {
   assert.deepEqual([r[0].url, r[0].desc, r[0].signal], ["https://github.com/jundot/omlx", "LLM inference, optimized for your Mac & more", 1234]);
 });
 
-test("Show HN 和小互公开列表", () => {
+test("Show HN 解析和线索合并", () => {
   const hn = parseShowHN({ hits: [{ title: "Show HN: Mcpmount – mount MCP", url: "https://github.com/Xopoko/mcpmount", points: 40, objectID: "9", created_at: "2026-12-07T01:00:00Z" }, { title: "no url" }] });
   assert.equal(hn.length, 1);
   assert.equal(hn[0].title, "Mcpmount – mount MCP");
-  const xh = parseXiaohu({ items: [
-    { id: "a", date: "2026-12-07", t: "标题", cover: { credit: { url: "https://x.com/u/status/1" } } },
-    { id: "b", date: "2026-12-01", t: "旧的", cover: { credit: { url: "https://x.com/u/status/2" } } },
-    { id: "c", date: "2026-12-07", t: "无出处", cover: { credit: { url: "https://xiaohu.ai/x" } } }
-  ] }, { since: "2026-12-05" });
-  assert.equal(xh.length, 1);
-  assert.equal(xh[0].url, "https://x.com/u/status/1");
-  assert.equal(xh[0].via.url, "https://xiaohu.ai/ideas/a/");
   const m = mergeLeads([[{ src: "github-trending", url: "https://github.com/Xopoko/mcpmount", signal: 10 }], hn]);
   assert.equal(m.length, 1);
   assert.deepEqual(m[0].srcs, ["github-trending", "show-hn"]);
   assert.equal(m[0].signal, 40);
+});
+
+test("小互来源已停用：旧配置里的 xiaohu 只提示、不发请求", async () => {
+  const logs = [];
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; throw new Error("不该发请求"); };
+  try {
+    const r = await collectLeads({ sinceDate: "2026-12-01", sources: ["xiaohu"], log: m => logs.push(m) });
+    assert.deepEqual(r, []);
+    assert.equal(calls, 0);
+    assert.match(logs.join("\n"), /已停用/);
+  } finally { globalThis.fetch = realFetch; }
 });
 
 test("README 里的演示画面：视频优先，跳过徽章，相对路径换 raw 地址", () => {

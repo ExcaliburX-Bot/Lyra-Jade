@@ -1,4 +1,6 @@
-/* 灵感引擎的线索：GitHub 趋势榜、Show HN、小互灵感库的公开列表
+/* 灵感引擎的线索：GitHub 趋势榜、Show HN
+   小互灵感库已停用：它的列表和条目数据都走 /m/ 接口，xiaohu.ai/robots.txt 禁止程序抓取 /m/，
+   静态条目页里又没有原帖链接，按「不绕过访问限制」的规则不再自动读取
    只收「可能是一件新事」的链接和一点上下文，正文一律回到原始出处去读（idea-source.mjs）。
    解析函数单独导出，方便用固定样本测试 */
 import { decodeEntities, htmlToText, normalizeUrl } from "./text.mjs";
@@ -38,21 +40,6 @@ export function parseShowHN(json) {
   }));
 }
 
-/* 小互灵感库公开列表（/m/api/ideas，不登录也能看到的字段）。
-   只拿选题线索：原帖链接（封面署名里的 X 帖子或 GitHub）和日期；它的标题只给初筛模型当上下文，不进成稿。
-   线索来源记在 via 里，只做内部记录，页面不显示 */
-export function parseXiaohu(json, { since = "" } = {}) {
-  const out = [];
-  for (const it of json?.items || []) {
-    if (since && String(it.date || "") < since) continue;
-    const orig = it.cover?.credit?.url || "";
-    if (!/^https:\/\//.test(orig) || /xiaohu\.ai/.test(orig)) continue;
-    out.push({ src: "xiaohu", url: canonicalUrl(orig), title: String(it.t || ""), desc: "", signal: 0, date: it.date,
-      via: { name: "小互灵感库", url: `https://xiaohu.ai/ideas/${it.id}/` } });
-  }
-  return out;
-}
-
 /* 同一个链接只留一条，信号合并 */
 export function mergeLeads(lists) {
   const by = new Map();
@@ -76,15 +63,15 @@ async function getText(url, headers = {}) {
 }
 
 /* 收集全部线索；某个来源失败不影响其他来源 */
-export async function collectLeads({ sinceDate, minHnPoints = 20, sources = ["github", "hn", "xiaohu"], log = console.log } = {}) {
+export async function collectLeads({ sinceDate, minHnPoints = 20, sources = ["github", "hn"], log = console.log } = {}) {
   const sinceTs = Math.floor(new Date(sinceDate + "T00:00:00Z").getTime() / 1000);
   const jobs = {
     github: async () => parseTrending(await getText("https://github.com/trending?since=daily")),
     hn: async () => parseShowHN(JSON.parse(await getText(`https://hn.algolia.com/api/v1/search_by_date?tags=show_hn&hitsPerPage=100&numericFilters=created_at_i>${sinceTs},points>=${minHnPoints}`))),
-    xiaohu: async () => parseXiaohu(JSON.parse(await getText("https://xiaohu.ai/m/api/ideas?limit=500", { accept: "application/json" })), { since: sinceDate })
   };
   const lists = [];
   for (const s of sources) {
+    if (!jobs[s]) { log(s === "xiaohu" ? "  线索 xiaohu：已停用（robots.txt 禁止抓取 /m/），请从 IDEAS_SOURCES 里去掉" : `  线索 ${s}：没有这个来源，跳过`); continue; }
     try { const l = await jobs[s](); log(`  线索 ${s}：${l.length} 条`); lists.push(l); }
     catch (e) { log(`  线索 ${s} 失败：${e.message}`); }
   }
