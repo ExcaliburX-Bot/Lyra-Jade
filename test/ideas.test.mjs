@@ -112,3 +112,10 @@ test("线索可以来自别的站点，但出处和封面必须回到原帖", ()
   const badCover = { ...it, cover: { type: "image", src: "https://pic.xiaohu.ai/ideas/abc/x.jpg", ratio: 1, credit: { name: "a", url: "https://x.com/a" } } };
   assert.ok(validateIdea(badCover).errors.some(e => e.includes("转存")));
 });
+
+test("详情页底部有勘误和作者请求入口", () => {
+  const it = base();
+  const h = detailHtml(it, { list: [it], issue: { err: "https://github.com/o/r/issues/new?template=erratum.yml", author: "https://github.com/o/r/issues/new?template=author-request.yml" } });
+  assert.ok(h.includes("提交勘误") && h.includes("想修改或下线") && h.includes("template=author-request.yml"));
+  assert.ok(!detailHtml(it, { list: [it] }).includes("提交勘误"));
+});
