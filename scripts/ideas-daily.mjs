@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 import { ROOT, DATA, PROMPTS } from "./lib/paths.mjs";
 import { sha } from "./lib/text.mjs";
 import { writeArticle, xPost, PROVIDER, KEY_OF, DEFAULT_MODEL } from "./lib/llm.mjs";
-import { collectLeads, canonicalUrl } from "./lib/idea-leads.mjs";
+import { collectLeads, canonicalUrl, balanceOrder } from "./lib/idea-leads.mjs";
 import { readSource } from "./lib/idea-source.mjs";
 import { screenLeads, localReady } from "./lib/local-llm.mjs";
 import { prepareCover, r2Ready } from "./lib/idea-media.mjs";
@@ -33,7 +33,7 @@ const CFG = {
   max: Number(opt("--max", env.IDEAS_MAX || 5)),
   minScore: Number(env.IDEAS_MIN_SCORE || 7),
   sinceDays: Number(env.IDEAS_SINCE_DAYS || 2),
-  sources: (env.IDEAS_SOURCES || "github,hn").split(",").map(s => s.trim()).filter(Boolean),
+  sources: (env.IDEAS_SOURCES || "github,hn,papers").split(",").map(s => s.trim()).filter(Boolean),
   local: { url: env.LOCAL_LLM_URL || "http://localhost:11434", model: env.LOCAL_LLM_MODEL || "qwen3.6:35b-a3b" },
   r2: { accountId: env.R2_ACCOUNT_ID, accessKey: env.R2_ACCESS_KEY_ID, secretKey: env.R2_SECRET_ACCESS_KEY, bucket: env.R2_BUCKET, publicBase: env.R2_PUBLIC_BASE },
   ghToken: env.GH_TOKEN || "",
@@ -151,11 +151,11 @@ async function main() {
   const scores = await screenLeads(leads, { ...CFG.local, log });
   leads = leads.map((l, i) => ({ ...l, screen: scores?.[i] || null }));
   const ranked = scores
-    ? leads.filter(l => l.screen && l.screen.score >= CFG.minScore).sort((a, b) => b.screen.score - a.screen.score || (b.signal || 0) - (a.signal || 0))
+    ? balanceOrder(leads.filter(l => l.screen && l.screen.score >= CFG.minScore).sort((a, b) => b.screen.score - a.screen.score || (b.signal || 0) - (a.signal || 0)))
     : leads.sort((a, b) => (b.srcs?.length || 1) - (a.srcs?.length || 1) || (b.signal || 0) - (a.signal || 0)).slice(0, CFG.max * 3);
   if (scores) leads.filter(l => l.screen && l.screen.score < CFG.minScore).forEach(l => { seen[l.url] = { date: today, status: "low", score: l.screen.score }; });
   log(`  初筛留下 ${ranked.length} 条：`);
-  ranked.slice(0, 20).forEach(l => log(`    ${l.screen ? `[${l.screen.score}]` : "[-]"} ${l.title} ${l.url}${l.screen?.why ? ` —— ${l.screen.why}` : ""}`));
+  ranked.slice(0, 20).forEach(l => log(`    ${l.screen ? `[${l.screen.score} ${l.screen.band}]` : "[-]"} ${l.title} ${l.url}${l.screen?.why ? ` —— ${l.screen.why}` : ""}`));
   if (leadsOnly) return;
 
   /* 3. 逐条写，直到写够 */

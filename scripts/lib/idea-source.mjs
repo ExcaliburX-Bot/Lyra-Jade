@@ -108,8 +108,17 @@ export async function expandShortLinks(text) {
 export const githubIn = text => { const m = String(text).match(/https?:\/\/(?:www\.)?github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+/); return m ? canonicalUrl(m[0]) : null; };
 
 /* 读一条线索的原文。X 帖子链到仓库时：以仓库为原始出处，帖子的视频当封面 */
+const ARXIV_ABS_RE = /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}/;
+let lastArxiv = 0;
 export async function readSource(lead, opts = {}) {
   const url = lead.url;
+  if (ARXIV_ABS_RE.test(url)) {
+    /* arXiv 的 robots.txt 要求抓取间隔 15 秒 */
+    const wait = lastArxiv + 15_000 - Date.now();
+    if (wait > 0) await new Promise(r => setTimeout(r, wait));
+    lastArxiv = Date.now();
+    return { ...(await readPage(url)), sourceType: "paper" };
+  }
   if (GH_REPO_RE.test(url)) return readGithub(url, opts);
   if (X_STATUS_RE.test(url)) {
     const x = await readX(url, opts);
