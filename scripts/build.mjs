@@ -17,6 +17,7 @@ import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
+import { loadRoutes, resolveRoutes, missingRefs, listingHtml as routesListing, detailHtml as routeDetail, routeNavHtml } from "./lib/routes.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
@@ -84,6 +85,11 @@ const articlesEn = articles.map(zh => {
 }).filter(Boolean);
 const hasEn = new Set(articlesEn.map(a => a.slug));
 
+/* 学用路线（content/routes.json）：按「想做成哪件事」把解读、精读和灵感串成按顺序读的路线；只有中文版 */
+const ROUTES_RAW = loadRoutes(path.join(ROOT, "content/routes.json"));
+const ROUTES = resolveRoutes(ROUTES_RAW, { articles, ideas: IDEAS, catName: CAT_NAME, minOf: a => a.readMinutes || Math.max(3, Math.ceil(textLen(a) / 450)) });
+for (const m of missingRefs(ROUTES_RAW, { articles, ideas: IDEAS })) console.warn(`学用路线引用的条目找不到，已跳过：${m}`);
+
 /* 「今天」按北京时间算，和文章的上线日（_day）同一个时区；原来用 UTC，北京时间 0–8 点构建时会差一天 */
 const today = bjDay(new Date().toISOString());
 fs.rmSync(DIST, { recursive: true, force: true });
@@ -99,7 +105,7 @@ const LANGS = {
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
 /* 只有中文版的页面：灵感引擎 */
-const zhOnly = page => page === "ideas.html" || page.startsWith("i/");
+const zhOnly = page => page === "ideas.html" || page.startsWith("i/") || page === "routes.html" || page.startsWith("r/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
@@ -132,8 +138,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js", "ideas.css", "ideas.js", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js|ideas\.css|ideas\.js|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "app.js", "components.js", "ideas.css", "ideas.js", "routes.css", "routes.js", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|app\.js|components\.js|ideas\.css|ideas\.js|routes\.css|routes\.js|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -242,7 +248,7 @@ function buildLang(L) {
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
     ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
-    ${pathNav(a)}
+    ${pathNav(a)}${en ? "" : routeNavHtml(`a:${a.slug}`, ROUTES)}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
     <p class="md-tools">${en ? "Take it with you:" : "带走这篇："}<button class="linkish" data-md-copy="${esc(a.slug)}.md">${en ? "Copy as Markdown" : "复制 Markdown"}</button><a href="${esc(a.slug)}.md" download>${en ? "Download .md" : "下载 .md"}</a><span>${en ? "for your notes or your own AI" : "贴进笔记，或交给你自己的 AI"}</span></p>
     <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${T.disclose}</p></aside>
@@ -325,7 +331,18 @@ buildLang(LANGS.en);
 if (IDEAS.length) {
   const idata = { ...zh.data, section: "ideas", ideas: ideaIndex(IDEAS) };
   render(LANGS.zh, { page: "ideas.html", depth: 0, title: `灵感引擎 · ${SITE_NAME}`, desc: "AI 刚让什么变得可行：每天几件以前做不到、现在能做的事，写清以前卡在哪、谁说的、靠不靠谱。", main: ideasListing(IDEAS), data: idata });
-  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT }), data: idata });
+  for (const it of IDEAS) render(LANGS.zh, { page: `i/${it.id}.html`, depth: 1, title: `${esc(it.title)} · 灵感引擎 · ${SITE_NAME}`, desc: esc(it.summary), bodyClass: "reading", ogType: "article", main: ideaDetail(it, { list: IDEAS, contact: CONTACT, routeNav: routeNavHtml(`i:${it.id}`, ROUTES) }), data: idata });
+}
+
+/* 学用路线：总览 routes.html，每条路线 r/<k>.html；下面顺带列出论文精读的主线 */
+if (ROUTES.length) {
+  const doneArx = new Set(articles.filter(a => a.category === "paper" && a.paper).flatMap(a => [a.paper.arxiv, a.paper.url].filter(Boolean)));
+  const libById = new Map((LIBRARY.papers || []).map(p => [p.id, p]));
+  const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
+    return { k: t.k, zh: t.zh, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
+  const rdata = { ...zh.data, section: "routes" };
+  render(LANGS.zh, { page: "routes.html", depth: 0, title: `学用路线 · ${SITE_NAME}`, desc: "想做成哪件事？挑一条路线，把站上的解读、论文精读和灵感按顺序读：先懂原理，再上手，最后解决用起来以后的问题。", main: routesListing(ROUTES, { paperTracks }), data: rdata });
+  for (const r of ROUTES) render(LANGS.zh, { page: `r/${r.k}.html`, depth: 1, title: `${esc(r.title)} · 学用路线 · ${SITE_NAME}`, desc: esc(r.goal), bodyClass: "reading", main: routeDetail(r, { routes: ROUTES }), data: rdata });
 }
 
 /* 404（GitHub Pages 只认根目录这一个） */
@@ -341,7 +358,8 @@ const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
   ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
   [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`],
-  ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : [])];
+  ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : []),
+  ...(ROUTES.length ? [[`${SITE_URL}/routes.html`], ...ROUTES.map(r => [`${SITE_URL}/r/${r.k}.html`])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${urls.map(([u, d]) => `<url><loc>${u}</loc>${d ? `<lastmod>${d}</lastmod>` : ""}</url>`).join("\n")}
