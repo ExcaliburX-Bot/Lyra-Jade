@@ -6,7 +6,7 @@
 ## 它每天做什么
 
 ```
-线索（GitHub 趋势榜 · Show HN）
+线索（GitHub 趋势榜 · Show HN · Hugging Face 每日论文）
   → 去重（已收录的、以前看过的都跳过）
   → 本地模型初筛打分（Ollama + Qwen3.6 35B-A3B，不花钱）
   → 取高分的几条，回到原始出处读原文（仓库 README / 作者的 X 帖子 / 项目页），原文存进 data 分支

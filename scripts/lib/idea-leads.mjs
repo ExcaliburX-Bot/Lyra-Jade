@@ -1,4 +1,4 @@
-/* 灵感引擎的线索：GitHub 趋势榜、Show HN
+/* 灵感引擎的线索：GitHub 趋势榜、Show HN、Hugging Face 每日论文（研究类线索，多半是「正在路上」或「远处的信号」）
    小互灵感库已停用：它的列表和条目数据都走 /m/ 接口，xiaohu.ai/robots.txt 禁止程序抓取 /m/，
    静态条目页里又没有原帖链接，按「不绕过访问限制」的规则不再自动读取
    只收「可能是一件新事」的链接和一点上下文，正文一律回到原始出处去读（idea-source.mjs）。
@@ -40,6 +40,37 @@ export function parseShowHN(json) {
   }));
 }
 
+/* Hugging Face 每日论文（huggingface.co/api/daily_papers，robots.txt 放行）：社区每天挑出的新论文，按点赞数当热度。
+   链接统一成 arXiv 摘要页（arxiv.org/abs/<编号>，robots.txt 放行，抓取间隔不少于 15 秒，见 idea-source.mjs） */
+export function parseHfPapers(json, { since = "", minUpvotes = 10 } = {}) {
+  const out = [];
+  for (const it of Array.isArray(json) ? json : []) {
+    const p = it?.paper || {};
+    const id = String(p.id || "").trim();
+    if (!/^\d{4}\.\d{4,5}$/.test(id)) continue;
+    const day = String(it.publishedAt || p.publishedAt || "").slice(0, 10);
+    if (since && day && day < since) continue;
+    const up = Number(p.upvotes || 0);
+    if (up < minUpvotes) continue;
+    out.push({ src: "hf-papers", url: `https://arxiv.org/abs/${id}`, title: String(p.title || it.title || "").replace(/\s+/g, " ").trim(),
+      desc: String(p.summary || "").replace(/\s+/g, " ").trim().slice(0, 200), signal: up, date: day });
+  }
+  return out;
+}
+
+/* 让每天的条目在三档之间更均衡：分数最高的一条打头（做大卡），
+   接着各留出名额给初筛判为 soon、far 的最高分线索，其余按原顺序。只调整顺序，不放宽分数线 */
+export function balanceOrder(ranked, { quota = { soon: 1, far: 1 } } = {}) {
+  if (ranked.length <= 1) return ranked.slice();
+  const out = [ranked[0]], used = new Set([0]);
+  for (const band of ["soon", "far"]) {
+    let left = quota[band] || 0;
+    ranked.forEach((l, i) => { if (left > 0 && !used.has(i) && l.screen?.band === band) { out.push(l); used.add(i); left--; } });
+  }
+  ranked.forEach((l, i) => { if (!used.has(i)) out.push(l); });
+  return out;
+}
+
 /* 同一个链接只留一条，信号合并 */
 export function mergeLeads(lists) {
   const by = new Map();
@@ -63,10 +94,11 @@ async function getText(url, headers = {}) {
 }
 
 /* 收集全部线索；某个来源失败不影响其他来源 */
-export async function collectLeads({ sinceDate, minHnPoints = 20, sources = ["github", "hn"], log = console.log } = {}) {
+export async function collectLeads({ sinceDate, minHnPoints = 20, sources = ["github", "hn", "papers"], log = console.log } = {}) {
   const sinceTs = Math.floor(new Date(sinceDate + "T00:00:00Z").getTime() / 1000);
   const jobs = {
     github: async () => parseTrending(await getText("https://github.com/trending?since=daily")),
+    papers: async () => parseHfPapers(JSON.parse(await getText("https://huggingface.co/api/daily_papers", { accept: "application/json" })), { since: sinceDate }),
     hn: async () => parseShowHN(JSON.parse(await getText(`https://hn.algolia.com/api/v1/search_by_date?tags=show_hn&hitsPerPage=100&numericFilters=created_at_i>${sinceTs},points>=${minHnPoints}`))),
   };
   const lists = [];

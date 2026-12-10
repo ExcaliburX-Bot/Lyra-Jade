@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseTrending, parseShowHN, mergeLeads, canonicalUrl, collectLeads } from "../scripts/lib/idea-leads.mjs";
+import { parseTrending, parseShowHN, parseHfPapers, balanceOrder, mergeLeads, canonicalUrl, collectLeads } from "../scripts/lib/idea-leads.mjs";
 import { readmeMedia, githubIn, repoOf } from "../scripts/lib/idea-source.mjs";
 import { parseScreen, screenPrompt } from "../scripts/lib/local-llm.mjs";
 import { videoArgs, rcloneEnv, r2Ready } from "../scripts/lib/idea-media.mjs";
@@ -109,4 +109,25 @@ test("离线演练：整条流水线跑通，写出能通过校验的条目和�
   assert.equal(saved.pos, 1);
   assert.ok(fs.existsSync(path.join(data, "sources")));
   assert.equal(JSON.parse(fs.readFileSync(path.join(data, "ideas/seen.json"), "utf8"))[url].status, "written");
+});
+
+test("Hugging Face 每日论文：统一成 arXiv 链接，按日期和点赞数过滤", () => {
+  const r = parseHfPapers([
+    { publishedAt: "2026-12-09T10:00:00Z", paper: { id: "2612.01234", title: "A  New\nMethod", summary: "We show x.", upvotes: 42 } },
+    { publishedAt: "2026-12-09T10:00:00Z", paper: { id: "2612.05678", title: "Few votes", upvotes: 3 } },
+    { publishedAt: "2026-11-01T10:00:00Z", paper: { id: "2611.00001", title: "Old", upvotes: 99 } },
+    { publishedAt: "2026-12-09T10:00:00Z", paper: { id: "not-arxiv", title: "Bad id", upvotes: 99 } }
+  ], { since: "2026-12-08" });
+  assert.equal(r.length, 1);
+  assert.deepEqual([r[0].url, r[0].title, r[0].signal, r[0].src], ["https://arxiv.org/abs/2612.01234", "A New Method", 42, "hf-papers"]);
+  assert.deepEqual(parseHfPapers({ not: "an array" }), []);
+});
+
+test("三档均衡：最高分打头，soon、far 各留一个名额，其余保持原顺序", () => {
+  const L = (id, band) => ({ url: id, screen: { band, score: 8 } });
+  const ranked = [L("a", "now"), L("b", "now"), L("c", "now"), L("d", "soon"), L("e", "now"), L("f", "far"), L("g", "soon")];
+  assert.deepEqual(balanceOrder(ranked).map(l => l.url), ["a", "d", "f", "b", "c", "e", "g"]);
+  assert.deepEqual(balanceOrder([L("a", "now"), L("b", "now")]).map(l => l.url), ["a", "b"]);
+  assert.deepEqual(balanceOrder([L("a", "far"), L("b", "now"), L("c", "far")]).map(l => l.url), ["a", "c", "b"]);
+  assert.deepEqual(balanceOrder([]), []);
 });
