@@ -110,7 +110,7 @@ export function listingHtml(list) {
 <script defer src="{{BASE}}assets/ideas.js"></script>`;
 }
 
-export function detailHtml(it, { list, contact = "" }) {
+export function detailHtml(it, { list, contact = "", routeNav = "" }) {
   const b = BAND[it.band] || BAND.now, cv = it.cover || {}, n = (it.claims || []).length;
   const i = list.findIndex(x => x.id === it.id), prev = list[i - 1], next = list[i + 1];
   const rel = list.filter(x => x.id !== it.id && x.band === it.band).slice(0, 3);
@@ -141,6 +141,7 @@ export function detailHtml(it, { list, contact = "" }) {
   <h2><span class="id-q">04</span>对你有什么用</h2>
   <div class="id-you">${(it.for_you || []).map(x => `<div><b>${esc(x.who)}</b><p>${esc(x.text)}</p></div>`).join("")}</div>
   ${(it.links || []).length ? `<div class="id-links">${it.links.map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.t)} ↗</a>`).join("")}</div>` : ""}
+  ${routeNav}
   <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${it.coi ? `${esc(it.coi)} ` : ""}本条由 AI 辅助整理，依据上方链接的原始出处${n ? `，${n} 个数字已逐条对照原文` : ""}；如有出入，以原文为准。${cv.credit?.name ? "封面画面版权属于原作者，作者希望下线请联系我们。" : ""}<a href="../ideas.html#how">怎么挑的</a>${contact ? ` · 联系 <a href="mailto:${esc(contact)}">${esc(contact)}</a>` : ""}</p></aside>
   ${rel.length ? `<div class="id-rel"><h3>同样${b.name}</h3><div class="ib-masonry">${rel.map(x => cardHtml(x, { base: "../" })).join("")}</div></div>` : ""}
 </article>
