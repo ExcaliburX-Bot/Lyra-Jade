@@ -79,7 +79,7 @@ for (const a of articles) { a._day = bjDay(a._pub); a._topics = topicsOf(a); }
 const articlesEn = articles.map(zh => {
   const en = readJson(path.join(CONTENT_EN, `${zh.slug}.json`));
   if (!en || en.translated_from !== sourceHash(zh)) return null;
-  return { ...en, _pub: zh._pub, _day: zh._day, _topics: zh._topics, verified: zh.verified, status: zh.status, no: zh.no };
+  return { ...en, _pub: zh._pub, _day: zh._day, _topics: zh._topics, verified: zh.verified, status: zh.status, no: zh.no, _nchk: (zh.claims || []).length };
 }).filter(Boolean);
 const hasEn = new Set(articlesEn.map(a => a.slug));
 
@@ -223,18 +223,19 @@ function buildLang(L) {
   /* 文章页 */
   for (const a of list) {
     const rel = list.filter(x => x.slug !== a.slug && x.category === a.category).slice(0, 4);
+    const nchk = a._nchk ?? (a.claims || []).length;  /* 中文稿校验时逐条回查过原文存档的数字；英文版沿用中文稿的个数 */
     const T = en ? {
-      back: "Back to AI Explained", verified: "Checked by an editor", ai: "AI-assisted", pub: `Published ${enDate(a._day)}`, src: a.paper ? `Paper: ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `Source dated ${enDate(a.date)}` : "",
+      back: "Back to AI Explained", verified: "Checked by an editor", chk: `${nchk} figures checked against the source`, ai: "AI-assisted", pub: `Published ${enDate(a._day)}`, src: a.paper ? `Paper: ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `Source dated ${enDate(a.date)}` : "",
       min: `${minOf(a)} min read`, from: `Source: ${a.publisher}`, more: "Keep reading", essay: "Author's view",
-      disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. Key figures were checked against the original${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a>${CONTACT ? ` · Spotted an error? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. ${nchk ? `All ${nchk} figures cited were checked one by one against the original` : "Key figures were checked against the original"}${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a>${CONTACT ? ` · Spotted an error? Email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     } : {
-      back: "返回 AI 解读", verified: "人工已核对", ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
+      back: "返回 AI 解读", verified: "人工已核对", chk: `${nchk} 个数字已对照原文`, ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
       min: `约 ${minOf(a)} 分钟`, from: `来源 ${a.publisher}`, more: "继续读", essay: "作者观点",
-      disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，关键数字已与原文核对${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a>${CONTACT ? ` · 发现错误请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
+      disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，${nchk ? `文中 ${nchk} 个数字已逐条对照原文` : "关键数字已与原文核对"}${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a>${CONTACT ? ` · 发现错误请写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     };
     const main = `<article class="reader" id="reader">
     ${a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
-    <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(a.category === "paper" ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}</div>
+    <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(a.category === "paper" ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}${nchk ? `<a class="chk" href="../about.html#ai" title="${en ? "Each figure is matched against our archived copy of the source before publishing" : "发布前，每个数字都和存档的原文逐条比对过"}"><svg class="i"><use href="#i-check"/></svg>${esc(T.chk)}</a>` : ""}</div>
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
     ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
@@ -277,6 +278,7 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
     <li><b>Author's view</b>: the article explains a personal essay; the views are the author's, not a company announcement.</li>
     <li><b>AI-assisted</b>: key figures checked against the original.</li>
     <li><b>Checked by an editor</b>: an editor has read it against the original.</li>
+    <li><b>N figures checked against the source</b>: before publishing, our validator matches every figure in the Chinese edition against our archived copy of the original; an article with a figure it cannot find is not published. N is how many figures were checked.</li>
     <li><b>Illustrative</b>: the example in the figure shows the structure; it isn't data from the source. Data figures name their source.</li>
   </ul>
   <h2>Subscribe</h2>
@@ -298,6 +300,7 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
     <li><b>作者观点</b>：这篇解读的是个人作者的文章，观点属于作者，不是厂商发布。</li>
     <li><b>AI 辅助撰写</b>：关键数字已与原文核对。</li>
     <li><b>人工已核对</b>：编辑对照原文通读过。</li>
+    <li><b>N 个数字已对照原文</b>：发布前，校验程序把文中每个数字和我们存档的原文逐条比对，找不到出处的不能发布。N 是这篇文章里核对过的数字个数。</li>
     <li><b>示意图</b>：图里的例子用来说明结构，不是原文给出的数据；真实数据图会注明来源。</li>
   </ul>
   <h2>订阅与数据</h2>
