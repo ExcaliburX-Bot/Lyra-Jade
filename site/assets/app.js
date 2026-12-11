@@ -123,6 +123,9 @@ SITE.today = (()=>{ try{ return new Date().toLocaleDateString("sv-SE",{timeZone:
 const ARTICLES = DATA.articles || [];
 const TOPICS = DATA.topics || [];                    /* 专题（Claude、OpenAI、Gemini、Grok……），见 scripts/lib/topics.mjs */
 const TOPIC = TOPICS.find(t=>t.k===DATA.topic) || null; /* 在专题页上：只看这个专题 */
+/* 专题标志：有官方标志的用标志（符号表在 logos.js），没有的用首字 */
+const topicLogo=(x,cls="lg")=>x.logo?`<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#lg-${x.k}"/></svg>`:"";
+const tpMark=x=>x.logo?`<span class="tp-mark tp-logo">${topicLogo(x)}</span>`:`<span class="tp-mark">${esc(x.name.slice(0,1))}</span>`;
 const SECTION = DATA.section || null;                /* 在论文精读页上：只看论文精读 */
 const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
 const POOL = TOPIC ? NEWS.filter(a=>(a.tp||[]).includes(TOPIC.k)) : SECTION ? ARTICLES.filter(a=>a.cat===SECTION) : NEWS;
@@ -213,16 +216,16 @@ function renderStatic(){
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
   if(LIST)$("#heroStats").innerHTML=TOPIC?t("topicStats",{sub:esc(TOPIC.sub),n:POOL.length}):t("stats",{n:NEWS.length});
   if(LIST&&SECTION){$("[data-t=eyebrow]").textContent=t("paperEyebrow");$("[data-t=h1a]").textContent=t("paperH1a");$("[data-t=h1b]").textContent=t("paperH1b");$("#heroStats").innerHTML=t("paperStats",{n:POOL.length})}
-  if(LIST&&TOPIC){$("[data-t=eyebrow]").textContent=t("topicEyebrow");$("[data-t=h1a]").textContent=TOPIC.name+" ";$("[data-t=h1b]").textContent=t("topicH1b")}
+  if(LIST&&TOPIC){$("[data-t=eyebrow]").textContent=t("topicEyebrow");$("[data-t=h1a]").innerHTML=topicLogo(TOPIC,"lg h1-lg")+esc(TOPIC.name)+" ";$("[data-t=h1b]").textContent=t("topicH1b")}
   // 专题条：链接到各专题页（专题页有自己的网址，方便分享和收藏）
   if(LIST&&SECTION){$("#topicBar")?.remove();$(".listing").classList.add("section-"+SECTION)}
   if(LIST&&!SECTION)$("#topicBar").innerHTML=`<span class="topics-h">${t("topicsLabel")}</span><div class="chips">`+
     `<a class="chip" href="${HOME}index.html" aria-pressed="${!TOPIC}">${t("all")}</a>`+
-    TOPICS.map(x=>`<a class="chip" href="${HOME}t/${x.k}.html" aria-pressed="${TOPIC?.k===x.k}">${esc(x.name)}<span>${x.n}</span></a>`).join("")+`</div>`;
+    TOPICS.map(x=>`<a class="chip" href="${HOME}t/${x.k}.html" aria-pressed="${TOPIC?.k===x.k}">${topicLogo(x,"lg chip-lg")}${esc(x.name)}<span>${x.n}</span></a>`).join("")+`</div>`;
   // 侧栏
   $("#sideNav").innerHTML=NAV.filter(n=>!n.zhOnly||S.lang==="zh").map(n=>n.g?`<div class="side-group">${t(n.g)}</div>`:
     `<a href="${n.href?(n.root?BASE:HOME)+n.href:HOME+"index.html"}" class="${(n.on&&LIST&&!TOPIC&&!SECTION)||(n.sec&&n.sec===SECTION)?"on":""}" ${n.href?"":"data-home"}>${n.ava?`<img class="ava ava-img" src="${BASE}assets/brand/lyra-jade-emblem-160.webp" alt="">`:icon(n.i)}<span>${t(n.t)}</span></a>`+
-    (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}"><span class="tp-mark">${esc(x.name.slice(0,1))}</span><span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
+    (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}">${tpMark(x)}<span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
   const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nTut"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
