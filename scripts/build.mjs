@@ -36,8 +36,8 @@ const issueUrl = (tpl, title, page) => `https://github.com/${REPO}/issues/new?te
 /* 每篇单独的分享图：WG_OG=1 时构建写出卡片 HTML（dist/og/_src/），再由 scripts/og.mjs 截成 PNG。没开就都用通用图 */
 const OG = process.env.WG_OG === "1";
 const OGIMAGE = `${SITE_URL}/assets/og.png`;
-const CAT_NAME = { product: "产品发布", research: "研究解读", deep: "深度", biz: "商业动态", howto: "AI 实操", visual: "商业视觉实战", insight: "洞察", paper: "论文精读", tutorial: "教程", other: "其他" };
-const CAT_NAME_EN = { product: "Launches", research: "Research", deep: "Deep dives", biz: "Business", howto: "How-to", visual: "Visual work", insight: "Insights", paper: "Paper deep dives", tutorial: "Tutorials", other: "Other" };
+const CAT_NAME = { product: "产品发布", research: "研究解读", deep: "深度", biz: "商业动态", howto: "AI 实操", visual: "商业视觉实战", insight: "洞察", paper: "论文精读", tutorial: "教程", pick: "精选好文", other: "其他" };
+const CAT_NAME_EN = { product: "Launches", research: "Research", deep: "Deep dives", biz: "Business", howto: "How-to", visual: "Visual work", insight: "Insights", paper: "Paper deep dives", tutorial: "Tutorials", pick: "Editor's picks", other: "Other" };
 /* 论文书单（content/papers/library.json）：论文精读页下面的待读清单，精读过的链到文章 */
 const LIBRARY = readJson(path.join(ROOT, "content/papers/library.json")) || { areas: [], papers: [] };
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -99,7 +99,7 @@ const SERIES_RAW = loadSeries(path.join(ROOT, "content/tutorials.json"));
 const SERIES = resolveSeries(SERIES_RAW, { articles, minOf: a => a.readMinutes || Math.max(3, Math.ceil(textLen(a) / 450)) });
 for (const m of seriesProblems(SERIES_RAW, { articles })) console.warn(`教程：${m}`);
 /* 不算新闻的栏目：只出现在自己的页面上，不进首页、专题、今日精选 */
-const NOT_NEWS = new Set(["paper", "tutorial"]);
+const NOT_NEWS = new Set(["paper", "tutorial", "pick"]);
 
 /* 「今天」按北京时间算，和文章的上线日（_day）同一个时区；原来用 UTC，北京时间 0–8 点构建时会差一天 */
 const today = bjDay(new Date().toISOString());
@@ -217,6 +217,10 @@ function buildLang(L) {
   render(L, { page: "papers.html", depth: 0, title: en ? `Paper deep dives · ${L.titleTail}` : `论文精读 · ${SITE_NAME}`,
     desc: en ? "The AI papers that matter, explained in depth and in plain language." : "把重要的 AI 论文讲透：有深度，也让普通人看得懂。", main: listingTpl + tracksHtml + libHtml, data: { ...data, section: "paper" } });
 
+  /* 精选好文页：picks.html，只有中文版。放值得精读的外部好文：原文题录 + 逐节转述 + 精读 */
+  if (!en) render(L, { page: "picks.html", depth: 0, title: `精选好文 · ${SITE_NAME}`,
+    desc: "我们读到的特别好的文章：附原文链接，逐节讲清它说了什么、哪些站得住、哪些要打折扣。", main: listingTpl, data: { ...data, section: "pick" } });
+
   /* 专题页：t/<专题>.html，和首页同一个列表模板，只显示这个专题的文章 */
   for (const tp of topics) {
     render(L, { page: `t/${tp.k}.html`, depth: 1, title: en ? `${tp.name} · AI Explained · ${L.titleTail}` : `${tp.name} 专题 · ${SITE_NAME}`,
@@ -249,12 +253,12 @@ function buildLang(L) {
       min: `${minOf(a)} min read`, from: `Source: ${a.publisher}`, more: "Keep reading", essay: "Author's view",
       disclose: `${a.essay ? `This piece explains a personal essay by ${esc(a.publisher)}. The views are the author's, not a company announcement. ` : ""}This explainer was written with AI assistance from the ${a.essay ? "original article" : "primary sources"} listed above, then translated and adapted into English by AI. ${nchk ? `All ${nchk} figures cited were checked one by one against the original` : "Key figures were checked against the original"}${a.verified ? " and an editor read it through" : ""}. If anything differs, the original source prevails. <a href="../about.html#ai">How we use AI</a> · Spotted an error? <a href="${esc(issueUrl("erratum", `勘误：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">Report a correction ↗</a>${a.essay ? ` · Wrote the original? <a href="${esc(issueUrl("author-request", `作者请求：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">Ask us to change or remove it ↗</a>` : ""}${CONTACT ? ` or email <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     } : {
-      back: "返回 AI 解读", verified: "人工已核对", chk: `${nchk} 个数字已对照原文`, ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
+      back: "返回 AI 解读", verified: "人工已核对", chk: `${nchk} 个数字已对照原文`, ai: "AI 辅助撰写", pub: `${a._day} 发布`, src: a.original ? `原文 ${[a.original.venue, a.original.date].filter(Boolean).join(" · ")}` : a.paper ? `论文 ${[a.paper.venue, a.paper.year].filter((x, i, l) => x && !(i && String(l[0]).includes(String(x)))).join(" · ")}` : a.date !== a._day ? `原文 ${a.date}` : "",
       min: `约 ${minOf(a)} 分钟`, from: `来源 ${a.publisher}`, more: "继续读", essay: "作者观点",
       disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，${nchk ? `文中 ${nchk} 个数字已逐条对照原文` : "关键数字已与原文核对"}${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a> · 发现错误？<a href="${esc(issueUrl("erratum", `勘误：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">提交勘误 ↗</a>${a.essay ? ` · 你是原文作者？<a href="${esc(issueUrl("author-request", `作者请求：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">想修改或下线 ↗</a>` : ""}${CONTACT ? `，或写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     };
     const main = `<article class="reader" id="reader">
-    ${a.category === "tutorial" ? `<a href="../tutorials.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to tutorials" : "返回教程"}</a>` : a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
+    ${a.category === "tutorial" ? `<a href="../tutorials.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to tutorials" : "返回教程"}</a>` : a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : a.category === "pick" ? `<a href="../picks.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to editor's picks" : "返回精选好文"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
     <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(NOT_NEWS.has(a.category) ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}${nchk ? `<a class="chk" href="../about.html#ai" title="${en ? "Each figure is matched against our archived copy of the source before publishing" : "发布前，每个数字都和存档的原文逐条比对过"}"><svg class="i"><use href="#i-check"/></svg>${esc(T.chk)}</a>` : ""}</div>
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
@@ -386,7 +390,7 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
   DATA: safeJson(zh.data) }));
 
 /* sitemap.xml 和 robots.txt */
-const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
+const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], [`${SITE_URL}/picks.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
   ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
   [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`],

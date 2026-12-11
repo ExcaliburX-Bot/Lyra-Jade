@@ -43,7 +43,7 @@ const CODE_STRING = /(["'“「『])([^"'”」』\n]*?)(["'”」』])/g;
 /* 这些「代码块」其实是示例提示词、说明文件或纯文字：整行都翻，只保留行首的缩进和 # - * > 1. 这类标记 */
 const PROSE_LANGS = new Set(["text", "txt", "plain", "markdown", "md", "prompt"]);
 const PROSE_LINE = /^(\s*(?:[#>*+-]+\s+|\d+[.)]\s+)?)(.*)$/;
-export const ZH_ONLY_CATEGORIES = new Set(["tutorial"]);   /* 新版块暂时只做中文版：教程不翻 */
+export const ZH_ONLY_CATEGORIES = new Set(["tutorial", "pick"]);   /* 新版块暂时只做中文版：教程、精选好文不翻 */
 
 /* 一行代码里要翻的片段：示例文字整行翻；真代码只翻注释和引号里的中文，剩下还有中文就整行翻 */
 function codeLineParts(ln, lang) {

@@ -190,8 +190,8 @@ function block0(b) {
   if (b.p) return `<p class="body">${rich(b.p)}</p>`;
   if (b.list) return `<ul class="body">${b.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>`;
   if (b.fig) return figure(b.fig);
-  /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 */
-  if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway"].includes(c.kind) ? c.kind : "note";
+  /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 / 原文怎么说（精选好文转述原文） */
+  if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway", "orig"].includes(c.kind) ? c.kind : "note";
     return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${rich(c.text)}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>` : ""}</aside>`; }
   /* 公式：先写式子，再逐个符号说人话 */
   if (b.formula) { const f = b.formula;
@@ -210,16 +210,27 @@ function paperCard(p) {
     ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${u.readPaper}</a>` : ""}</section>`;
 }
 
+/* 原文卡片：精选好文文章的开头。只放题录和链接，不转载原文 */
+function originalCard(o) {
+  const u = L();
+  return `<section class="paper-card orig-card"><div class="pc-k">${u.original}</div><b class="pc-t">${esc(o.title)}</b>
+    <div class="pc-m">${[o.author + (o.author_note ? `（${o.author_note}）` : ""), o.venue, o.date, o.stats].filter(Boolean).map(esc).join(" · ")}</div>
+    <p class="orig-note">${u.originalNote}</p>
+    ${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${u.readOriginal}</a>` : ""}</section>`;
+}
+
 /* 正文里的固定文案（中 / 英）。构建时由 renderArticleBody 的 lang 决定，浏览器里看页面的 lang */
 const UI = {
   zh: { ai: "AI 总结", brief: "一分钟速览", src: "来源", srcLink: "查看主材料 ↗",
     more: "延伸", note: "本站说明", cite: "出处 ↗", sample: n => `第 ${n} 次采样`,
-    co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
-    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版" },
+    co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点", orig: "原文怎么说" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
+    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版",
+    original: "精读的原文", readOriginal: "读原文 ↗", originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
   en: { ai: "AI summary", brief: "In one minute", src: "Source", srcLink: "Read the original ↗",
     more: "Further reading", note: "Editor's note", cite: "Source ↗", sample: n => `Sample ${n}`,
-    co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
-    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms" }
+    co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point", orig: "What the original says" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
+    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms",
+    original: "The original", readOriginal: "Read the original ↗", originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
 };
 let LANG = "zh", ASSETS = "../assets/";
 const L = () => UI[LANG] || UI.zh;
@@ -228,7 +239,7 @@ const L = () => UI[LANG] || UI.zh;
 export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}) {
   LANG = lang; ASSETS = assets; PLN = 0;
   const s = a.sources || {}, u = L();
-  return `${a.paper ? paperCard(a.paper) : ""}${a.ai_summary ? `<section class="aisum" aria-label="${u.ai}"><div class="aisum-h"><span class="aisum-ic">✦</span>${u.ai}</div><p>${esc(a.ai_summary)}</p></section>` : ""}
+  return `${a.original ? originalCard(a.original) : a.paper ? paperCard(a.paper) : ""}${a.ai_summary ? `<section class="aisum" aria-label="${u.ai}"><div class="aisum-h"><span class="aisum-ic">✦</span>${u.ai}</div><p>${esc(a.ai_summary)}</p></section>` : ""}
     <p class="lede">${esc(a.summary)}</p>
     <div class="brief"><strong>${u.brief}</strong><ul>${(a.brief || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>
     <div class="rtoc">${a.sections.map((x, i) => `<button data-goto="sec${i}">${num(i)} ${esc(x.h)}</button>`).join("")}</div>

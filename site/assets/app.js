@@ -20,6 +20,7 @@ const I18N = {
     loadMore:"加载更多",noMore:"已经到底了",empty:"没有找到相关解读，换个关键词试试",
     lanePieces:"{n} 篇",seeAll:"看全部",archive:"全部 {n} 篇目录 · 按月份",ym:"{y} 年 {m} 月",
     pod:"播客",
+    nPicks:"精选好文",pickEyebrow:"精选好文 · 原文配精读",pickH1a:"好文章，",pickH1b:"读透再收藏。",pickStats:"我们读到的特别好的文章，逐节讲清它说了什么、哪些要打折扣 · 已收 <b>{n}</b> 篇",pickCount:"已收 <b>{n}</b> 篇，最新的在前",
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
@@ -47,6 +48,7 @@ const I18N = {
     loadMore:"Load more",noMore:"That's everything",empty:"Nothing found. Try another keyword.",
     lanePieces:"{n}",seeAll:"See all",archive:"All {n} explainers · by month",ym:"{mon} {y}",
     pod:"Podcast",
+    nPicks:"Editor's picks",pickEyebrow:"Editor's picks",pickH1a:"Great writing, ",pickH1b:"read closely.",pickStats:"<b>{n}</b> picks so far",pickCount:"<b>{n}</b> picks, newest first",
     nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
     grpDaily:"Daily",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
@@ -61,7 +63,7 @@ const I18N = {
     bodyH1:"What happened",bodyH2:"Why it matters",bodyH3:"How to use it",
     bodyP:"",
     srcItems:["Official announcement / blog","Original paper or tech report","Independent benchmarks and third-party data"]},
-  ja:{sideCollapse:"サイドバーを折りたたむ",sideExpand:"サイドバーを広げる",searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
+  ja:{nPicks:"厳選記事",sideCollapse:"サイドバーを折りたたむ",sideExpand:"サイドバーを広げる",searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
     themeSystem:"システムに従う",themeLight:"ライト",themeDark:"ダーク",themeNote:"記事ページでは右下の Aa から読書テーマを変更できます",sysNow:"現在：{x}",
     login:"ログイン",member:"メンバー",subscribe:"購読",search:"検索",submit:"投稿",podFeed:"ポッドキャスト配信",
     eyebrow:"AI 情報スカウト · 毎日更新",h1a:"AI のエッセンスを、",h1b:"わかるまで。",
@@ -100,13 +102,14 @@ const CATS = [
   {k:"insight", zh:"洞察",     en:"Insights", ja:"インサイト",hue:190},
   {k:"paper",   zh:"论文精读", en:"Paper deep dives", ja:"論文精読", hue:48},
   {k:"tutorial",zh:"教程",     en:"Tutorials", ja:"チュートリアル", hue:340},
+  {k:"pick",    zh:"精选好文", en:"Editor's picks", ja:"厳選記事", hue:160},
   {k:"other",   zh:"其他",     en:"Other",    ja:"その他", hue:95}
 ];
 const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nTut",i:"layers",href:"tutorials.html",sec:"tutorial",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nTut",i:"layers",href:"tutorials.html",sec:"tutorial",zhOnly:true},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
@@ -127,7 +130,7 @@ const TOPIC = TOPICS.find(t=>t.k===DATA.topic) || null; /* 在专题页上：只
 const topicLogo=(x,cls="lg")=>x.logo?`<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#lg-${x.k}"/></svg>`:"";
 const tpMark=x=>x.logo?`<span class="tp-mark tp-logo">${topicLogo(x)}</span>`:`<span class="tp-mark">${esc(x.name.slice(0,1))}</span>`;
 const SECTION = DATA.section || null;                /* 在论文精读页上：只看论文精读 */
-const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
+const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial"&&a.cat!=="pick");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
 const POOL = TOPIC ? NEWS.filter(a=>(a.tp||[]).includes(TOPIC.k)) : SECTION ? ARTICLES.filter(a=>a.cat===SECTION) : NEWS;
 const FEATURED = TOPIC || SECTION ? null : (NEWS.find(a=>a.slug===DATA.featured) || NEWS[0] || null);
 const LIST = !!document.getElementById("feed");          // 列表页才有
@@ -205,7 +208,7 @@ function filtered(){
 function renderStatic(){
   document.documentElement.lang={zh:"zh-CN",en:"en",ja:"ja"}[S.lang];
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
-  if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
+  if(SECTION==="paper"||SECTION==="pick"){const c=$(".crumb b");if(c)c.textContent=t(SECTION==="pick"?"nPicks":"nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
   if(SECTION==="tutorial"){const c=$(".crumb b");if(c)c.textContent=t("nTut")}
   if(SECTION==="learn"){const c=$(".crumb b");if(c)c.textContent=t("nLearn")}
@@ -215,7 +218,7 @@ function renderStatic(){
   if(LIST)$("#q").placeholder=t("qPh");
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
   if(LIST)$("#heroStats").innerHTML=TOPIC?t("topicStats",{sub:esc(TOPIC.sub),n:POOL.length}):t("stats",{n:NEWS.length});
-  if(LIST&&SECTION){$("[data-t=eyebrow]").textContent=t("paperEyebrow");$("[data-t=h1a]").textContent=t("paperH1a");$("[data-t=h1b]").textContent=t("paperH1b");$("#heroStats").innerHTML=t("paperStats",{n:POOL.length})}
+  if(LIST&&SECTION){const k=SECTION==="pick"?"pick":"paper";$("[data-t=eyebrow]").textContent=t(k+"Eyebrow");$("[data-t=h1a]").textContent=t(k+"H1a");$("[data-t=h1b]").textContent=t(k+"H1b");$("#heroStats").innerHTML=t(k+"Stats",{n:POOL.length})}
   if(LIST&&TOPIC){$("[data-t=eyebrow]").textContent=t("topicEyebrow");$("[data-t=h1a]").innerHTML=topicLogo(TOPIC,"lg h1-lg")+esc(TOPIC.name)+" ";$("[data-t=h1b]").textContent=t("topicH1b")}
   // 专题条：链接到各专题页（专题页有自己的网址，方便分享和收藏）
   if(LIST&&SECTION){$("#topicBar")?.remove();$(".listing").classList.add("section-"+SECTION)}
@@ -263,7 +266,7 @@ function renderFeatured(){
 }
 
 function renderTime(list){
-  const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t("paperCount",{n:list.length}):t("countLine",{n:list.length});
+  const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t(SECTION==="pick"?"pickCount":"paperCount",{n:list.length}):t("countLine",{n:list.length});
   if(!list.length) return `<p class="count-line">${head}</p><div class="empty">${TOPIC&&!S.q&&S.cat==="all"?t("topicEmpty"):t("empty")}</div>`;
   const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&(a.id===FEATURED.id||SIDE_IDS.has(a.id))));
   const groups=[];vis.forEach(a=>{const g=groups.at(-1);g&&g.date===a.date?g.items.push(a):groups.push({date:a.date,items:[a]})});
