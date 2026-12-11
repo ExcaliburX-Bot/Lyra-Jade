@@ -170,13 +170,25 @@ test("翻译：「100 多亿」「50 余万」按数量级算，英文写 over 1
   assert.deepEqual(checkTranslation(segs, { s1: "Models ranged from 70 million to over 10 billion parameters" }), []);
 });
 
-test("翻译：代码不翻，只翻其中带中文的注释，填回时其他行原样保留", () => {
-  const code = "# 默认示例（更快）\n--updates 50 --teams 128\nrun() // 运行一次\nprint('你好')";
+test("翻译：代码本身不翻，只翻中文注释和引号里的中文字符串，填回时其他行原样保留", () => {
+  const code = "# 默认示例（更快）\n--updates 50 --teams 128\nrun() // 运行一次\nprint('你好')\nmsg = {\"content\": \"读一下这份长文档\"}  # 发给模型";
   const a = { title: "标题", sections: [{ blocks: [{ type: "code", code }] }], status: "published" };
   const segs = collectSegments(a);
   const cs = segs.filter(s => s.line !== undefined);
-  assert.deepEqual(cs.map(s => [s.line, s.text]), [[0, "默认示例（更快）"], [2, "运行一次"]]);
-  const map = Object.fromEntries(segs.map(s => [s.id, s.line === 0 ? "Default example (faster)" : s.line === 2 ? "run once" : "Title"]));
+  assert.deepEqual(cs.map(s => [s.line, s.text]), [[0, "默认示例（更快）"], [2, "运行一次"], [3, "你好"], [4, "发给模型"], [4, "读一下这份长文档"]]);
+  const EN = { "默认示例（更快）": "Default example (faster)", "运行一次": "run once", "你好": "hello", "发给模型": "send to the model", "读一下这份长文档": "Read this long document", "标题": "Title" };
+  const map = Object.fromEntries(segs.map(s => [s.id, EN[s.text]]));
   const en = applySegments(a, segs, map);
-  assert.equal(en.sections[0].blocks[0].code, "# Default example (faster)\n--updates 50 --teams 128\nrun() // run once\nprint('你好')");
+  assert.equal(en.sections[0].blocks[0].code, "# Default example (faster)\n--updates 50 --teams 128\nrun() // run once\nprint('hello')\nmsg = {\"content\": \"Read this long document\"}  # send to the model");
+});
+
+test("翻译：示例提示词（lang 为 text、markdown）整行翻，保留缩进和行首标记；引号外还有中文的代码行也整行翻", () => {
+  const a = { title: "标题", status: "published", sections: [{ blocks: [
+    { fig: { type: "code", lang: "text", code: "主标题：“秋日咖啡市集”，放在上方\n\n  - 不要任何其他文字" } },
+    { fig: { type: "code", lang: "bash", code: "echo 你好 > out.txt" } }] }] };
+  const segs = collectSegments(a).filter(s => s.line !== undefined);
+  assert.deepEqual(segs.map(s => [s.line, s.pre, s.text]), [[0, "", "主标题：“秋日咖啡市集”，放在上方"], [2, "  - ", "不要任何其他文字"], [0, "", "echo 你好 > out.txt"]]);
+  const en = applySegments(a, segs, { [segs[0].id]: "Main title: “Autumn Coffee Market”, at the top", [segs[1].id]: "No other text", [segs[2].id]: "echo hello > out.txt" });
+  assert.equal(en.sections[0].blocks[0].fig.code, "Main title: “Autumn Coffee Market”, at the top\n\n  - No other text");
+  assert.equal(en.sections[0].blocks[1].fig.code, "echo hello > out.txt");
 });
