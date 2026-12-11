@@ -170,7 +170,9 @@ function buildLang(L) {
     v: parseInt(sha(a.slug, 4), 16) % 5, h: parseInt(sha(a.slug + "h", 4), 16) % 360,
     cv: coverHtml(a),  /* 按内容生成的封面（见 lib/cover.mjs） */
     tp: a._topics,     /* 专题（见 lib/topics.mjs） */
-    ob: coverObject(articles.find(x => x.slug === a.slug) || a)  /* 封面主题物件（见 lib/cover-object.mjs；英文版沿用中文版） */
+    ob: coverObject(articles.find(x => x.slug === a.slug) || a),  /* 封面主题物件（见 lib/cover-object.mjs；英文版沿用中文版） */
+    ...(a.category === "pick" && a.original ? { pk: { o: a.original.title, by: a.original.author, v: a.original.venue || "",   /* 精选好文：剪报卡片用的原文题录和各种结论章的数量 */
+      st: Object.fromEntries(["solid", "tool", "mixed", "discount"].map(k => [k, (a.sections || []).filter(s => s.stamp === k).length])) } } : {})
   }));
   const minOf = a => index.find(x => x.slug === a.slug).min;
   /* 今日精选：最新上线的一篇（人工核对过的优先，但只在最近两天内找） */
@@ -219,7 +221,7 @@ function buildLang(L) {
 
   /* 精选好文页：picks.html，只有中文版。放值得精读的外部好文：原文题录 + 逐节转述 + 精读 */
   if (!en) render(L, { page: "picks.html", depth: 0, title: `精选好文 · ${SITE_NAME}`,
-    desc: "我们读到的特别好的文章：附原文链接，逐节讲清它说了什么、哪些站得住、哪些要打折扣。", main: listingTpl, data: { ...data, section: "pick" } });
+    desc: "我们读到的特别好的文章：附原文链接，逐节讲清它说了什么、哪些站得住、哪些要打折扣。", bodyClass: "sec-pick", main: listingTpl, data: { ...data, section: "pick" } });
 
   /* 专题页：t/<专题>.html，和首页同一个列表模板，只显示这个专题的文章 */
   for (const tp of topics) {
@@ -278,7 +280,7 @@ function buildLang(L) {
     }
     fs.mkdirSync(path.join(DIST, L.dir, "a"), { recursive: true });
     fs.writeFileSync(path.join(DIST, L.dir, "a", `${a.slug}.md`), articleMarkdown(a, { url: abs(L, `a/${a.slug}.html`), lang: L.lang, nchk: a._nchk ?? (a.claims || []).length }));
-    render(L, { page: `a/${a.slug}.html`, depth: 1, title: `${esc(a.title)} · ${L.titleTail}`, desc: esc(a.summary), bodyClass: "reading", ogType: "article", main, data: NOT_NEWS.has(a.category) ? { ...data, section: a.category } : data, ogImage });  /* 论文文章页：侧栏高亮“论文精读”，顶栏也写“论文精读” */
+    render(L, { page: `a/${a.slug}.html`, depth: 1, title: `${esc(a.title)} · ${L.titleTail}`, desc: esc(a.summary), bodyClass: a.category === "pick" ? "reading sec-pick" : "reading", ogType: "article", main, data: NOT_NEWS.has(a.category) ? { ...data, section: a.category } : data, ogImage });  /* 论文文章页：侧栏高亮“论文精读”，顶栏也写“论文精读” */
   }
 
   /* RSS */

@@ -188,7 +188,25 @@ function cover(a){
   </div>`;
 }
 
+/* 精选好文的卡片：一张剪下来贴在墙上的纸片。大引号 + 原文标题 + 作者，底下一条“成色条”：各种结论章各盖了几次 */
+const PK_ST=[["solid","站得住","Holds up"],["tool","拿去就用","Use it"],["mixed","一半一半","Half right"],["discount","要打折扣","Take with salt"]];
+function pickCard(a){
+  const st=a.pk.st||{}, tot=PK_ST.reduce((s,[k])=>s+(st[k]||0),0), en=S.lang==="en";
+  const meter=tot?`<div class="pk-meter" aria-label="${en?"Section verdicts":"各节结论"}">${PK_ST.map(([k])=>st[k]?`<i class="st-${k}" style="flex:${st[k]}"></i>`:"").join("")}</div>
+    <div class="pk-legend">${PK_ST.filter(([k])=>st[k]).map(([k,zh,e])=>`<span class="st-${k}">${en?e:zh} ${st[k]}</span>`).join("")}</div>`:"";
+  return `<article class="card pk-card" style="--tilt:${((a.h||0)%5)-2}deg" data-id="${a.id}" data-href="${artUrl(a)}" tabindex="0">
+    <div class="pk-paper"><i class="pk-tape" aria-hidden="true"></i><span class="pk-q" aria-hidden="true">“</span>
+      <div class="pk-orig">${esc(a.pk.o)}</div>
+      <div class="pk-by">— ${esc(a.pk.by)}${a.pk.v?` · ${esc(a.pk.v)}`:""}</div>
+      <p class="pk-sum">${esc(a.summary||"")}</p>${meter}
+    </div>
+    <div class="meta"><span>${en?"One cup of tea":"一盏茶"} · ${t("min",{n:a.min})}</span><i></i><time datetime="${a.date}">${short(a.date)}</time></div>
+    <h3>${esc(a.title)}</h3>
+  </article>`;
+}
+
 function card(a){
+  if(a.cat==="pick"&&a.pk) return pickCard(a);
   return `<article class="card" data-id="${a.id}" data-href="${artUrl(a)}" tabindex="0">
     ${cover(a)}
     <div class="meta"><span>${t("min",{n:a.min})}</span><i></i><time datetime="${a.date}">${short(a.date)}</time></div>
@@ -218,6 +236,11 @@ function renderStatic(){
   if(LIST)$("#q").placeholder=t("qPh");
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
   if(LIST)$("#heroStats").innerHTML=TOPIC?t("topicStats",{sub:esc(TOPIC.sub),n:POOL.length}):t("stats",{n:NEWS.length});
+  if(LIST&&SECTION==="pick"&&!$(".pk-seal")){
+    $(".hero")?.insertAdjacentHTML("afterbegin",`<span class="pk-seal" aria-hidden="true">${S.lang==="en"?"Editor's<br>pick":"编辑部<br>精选"}</span>`);
+    $("#heroStats")?.insertAdjacentHTML("afterend",`<button class="pk-dice" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.4"/><circle cx="15.5" cy="15.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/></svg>${S.lang==="en"?"Surprise me":"随手翻一篇"}</button>`);
+    $(".pk-dice")?.addEventListener("click",e=>{const b=e.currentTarget,p=POOL[Math.floor(Math.random()*POOL.length)];if(!p)return;b.classList.add("roll");setTimeout(()=>location.href=artUrl(p),matchMedia("(prefers-reduced-motion:reduce)").matches?0:420)});
+  }
   if(LIST&&SECTION){const k=SECTION==="pick"?"pick":"paper";$("[data-t=eyebrow]").textContent=t(k+"Eyebrow");$("[data-t=h1a]").textContent=t(k+"H1a");$("[data-t=h1b]").textContent=t(k+"H1b");$("#heroStats").innerHTML=t(k+"Stats",{n:POOL.length})}
   if(LIST&&TOPIC){$("[data-t=eyebrow]").textContent=t("topicEyebrow");$("[data-t=h1a]").innerHTML=topicLogo(TOPIC,"lg h1-lg")+esc(TOPIC.name)+" ";$("[data-t=h1b]").textContent=t("topicH1b")}
   // 专题条：链接到各专题页（专题页有自己的网址，方便分享和收藏）
@@ -537,7 +560,7 @@ renderAll();
   const reader=$("#reader"), secs=$$(".reader h2.sec");
   if(!reader||secs.length<2)return;
   const en=document.documentElement.lang==="en"||S.lang==="en";
-  const items=secs.map((h,i)=>{const n=h.querySelector("span")?.textContent.trim()||String(i+1).padStart(2,"0");return{id:h.id,n,t:h.textContent.replace(n,"").trim()}});
+  const items=secs.map((h,i)=>{const n=h.querySelector("span")?.textContent.trim()||String(i+1).padStart(2,"0");const st=h.querySelector(".stamp")?.textContent||"";return{id:h.id,n,t:h.textContent.replace(n,"").replace(st,"").trim()}});
   const list=`<ol>${items.map(x=>`<li><button data-goto="${x.id}"><span>${esc(x.n)}</span><b>${esc(x.t)}</b></button></li>`).join("")}</ol>`;
   const rail=document.createElement("nav");rail.className="rail";rail.setAttribute("aria-label",en?"Contents":"目录");
   rail.innerHTML=`<div class="rail-h"><span>${en?"Contents":"目录"}</span><em></em></div><div class="rail-p"><i></i></div>${list}`;

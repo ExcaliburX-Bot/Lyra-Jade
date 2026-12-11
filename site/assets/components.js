@@ -213,10 +213,12 @@ function paperCard(p) {
 /* 原文卡片：精选好文文章的开头。只放题录和链接，不转载原文 */
 function originalCard(o) {
   const u = L();
-  return `<section class="paper-card orig-card"><div class="pc-k">${u.original}</div><b class="pc-t">${esc(o.title)}</b>
-    <div class="pc-m">${[o.author + (o.author_note ? `（${o.author_note}）` : ""), o.venue, o.date, o.stats].filter(Boolean).map(esc).join(" · ")}</div>
+  const row = (k, v) => v ? `<div class="oc-row"><span>${k}</span><b>${esc(v)}</b></div>` : "";
+  return `<section class="paper-card orig-card"><i class="oc-hole" aria-hidden="true"></i><span class="oc-stamp" aria-hidden="true">${u.ocStamp}</span>
+    <div class="pc-k">${u.original}</div><b class="pc-t">${esc(o.title)}</b>
+    <div class="oc-rows">${row(u.ocBy, o.author + (o.author_note ? `（${o.author_note}）` : ""))}${row(u.ocWhere, o.venue)}${row(u.ocWhen, o.date)}${row(u.ocSeen, o.stats)}</div>
     <p class="orig-note">${u.originalNote}</p>
-    ${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener">${u.readOriginal}</a>` : ""}</section>`;
+    ${o.url ? `<a class="oc-go" href="${esc(o.url)}" target="_blank" rel="noopener">${u.readOriginal}</a>` : ""}</section>`;
 }
 
 /* 正文里的固定文案（中 / 英）。构建时由 renderArticleBody 的 lang 决定，浏览器里看页面的 lang */
@@ -225,12 +227,14 @@ const UI = {
     more: "延伸", note: "本站说明", cite: "出处 ↗", sample: n => `第 ${n} 次采样`,
     co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点", orig: "原文怎么说" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
     paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版",
-    original: "精读的原文", readOriginal: "读原文 ↗", originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
+    original: "精读的原文", readOriginal: "读原文 ↗", ocStamp: "转述<br>不转载", ocBy: "作者", ocWhere: "发表于", ocWhen: "日期", ocSeen: "热度",
+    stamp: { solid: "站得住", mixed: "一半一半", discount: "要打折扣", tool: "拿去就用" }, originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
   en: { ai: "AI summary", brief: "In one minute", src: "Source", srcLink: "Read the original ↗",
     more: "Further reading", note: "Editor's note", cite: "Source ↗", sample: n => `Sample ${n}`,
     co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point", orig: "What the original says" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
     paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms",
-    original: "The original", readOriginal: "Read the original ↗", originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
+    original: "The original", readOriginal: "Read the original ↗", ocStamp: "summary<br>not reprint", ocBy: "Author", ocWhere: "Published on", ocWhen: "Date", ocSeen: "Reach",
+    stamp: { solid: "Holds up", mixed: "Half right", discount: "Take with salt", tool: "Use it" }, originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
 };
 let LANG = "zh", ASSETS = "../assets/";
 const L = () => UI[LANG] || UI.zh;
@@ -243,7 +247,7 @@ export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}
     <p class="lede">${esc(a.summary)}</p>
     <div class="brief"><strong>${u.brief}</strong><ul>${(a.brief || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>
     <div class="rtoc">${a.sections.map((x, i) => `<button data-goto="sec${i}">${num(i)} ${esc(x.h)}</button>`).join("")}</div>
-    ${a.sections.map((x, i) => `<h2 class="sec" id="sec${i}"><span>${num(i)}</span>${esc(x.h)}</h2>${blocks(x.blocks)}`).join("")}
+    ${a.sections.map((x, i) => `<h2 class="sec${x.stamp ? " has-stamp" : ""}" id="sec${i}"><span>${num(i)}</span>${esc(x.h)}${x.stamp && u.stamp?.[x.stamp] ? `<em class="stamp st-${x.stamp}">${u.stamp[x.stamp]}</em>` : ""}</h2>${blocks(x.blocks)}`).join("")}
     <div class="srcbox">
       ${s.main ? `<div><label>${u.src}</label><p>${esc(s.main.title)} · ${esc(s.main.publisher)} · ${esc(s.main.date)} · <a href="${esc(s.main.url)}" target="_blank" rel="noopener">${u.srcLink}</a></p></div>` : ""}
       ${s.more?.length ? `<div><label>${u.more}</label><p>${s.more.map(m => `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.label)} ↗</a>`).join(" · ")}</p></div>` : ""}
