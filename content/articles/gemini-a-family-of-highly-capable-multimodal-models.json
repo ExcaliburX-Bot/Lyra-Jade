@@ -1,0 +1,1499 @@
+{
+  "slug": "gemini-a-family-of-highly-capable-multimodal-models",
+  "category": "paper",
+  "publisher": "Google DeepMind",
+  "date": "2023-12-19",
+  "title": "精读《Gemini 1.0》：原生多模态的一家三口，MMLU 90% 靠的是一种新提问法",
+  "summary": "Gemini 1.0 从预训练起就混学文字、图片、音频和视频，Ultra 在报告选的 32 个基准里刷新 30 个。我们把这 30 个逐类对回表格，发现语音成绩是 Pro 测的，MMLU 的 90% 只在 Google 新提的提问方法下才超过 GPT-4。",
+  "ai_summary": "《Gemini: A Family of Highly Capable Multimodal Models》（Google，2023）介绍了 Ultra、Pro、Nano 三个尺寸的 Gemini 1.0。模型从预训练开始就同时学习文字、图片、音频和视频，能直接输出图片。Ultra 在 MMLU 上以“不确定性路由的思维链”得 90.04%，报告称首次超过人类专家；同样方法下 GPT-4 为 87.29%，常规 5 次示例下 Ultra 为 83.7%。报告还介绍了基于 Gemini Pro 的 AlphaCode 2（解出 43% 的 Codeforces 题目）、工具调用、事实性后训练、危险能力评估和红队测试。",
+  "brief": [
+    "问题：一个从头同时学文字、图片、音频、视频的模型，能不能在各个单项上都比专门模型强？",
+    "方法：在 TPU 上训练原生多模态的 Transformer 解码器，分 Ultra、Pro、Nano 三档；后训练用监督微调加 RLHF，并训练工具调用。",
+    "结果：Ultra 在报告挑选的 32 个基准里刷新 30 个；MMLU 90.04%；AlphaCode 2 解出 43% 的竞赛题。",
+    "细节：语音成绩其实是 Pro 测的；MMLU 只在新提问方法下超过 GPT-4；图片“全部刷新”只和零样本模型比。"
+  ],
+  "paper": {
+    "title": "Gemini: A Family of Highly Capable Multimodal Models",
+    "authors": "Gemini Team, Google",
+    "org": "Google DeepMind",
+    "venue": "技术报告（arXiv 预印本）",
+    "year": 2023,
+    "arxiv": "2312.11805",
+    "url": "https://arxiv.org/abs/2312.11805"
+  },
+  "cover": {
+    "headline": "原生多模态的 Gemini",
+    "highlight": "MMLU 90% 背后的提问法",
+    "big": {
+      "value": "90.04%",
+      "unit": "",
+      "label": "Gemini Ultra 的 MMLU 成绩（不确定性路由的思维链）"
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这份报告到底说了什么",
+      "blocks": [
+        {
+          "p": "《Gemini: A Family of Highly Capable Multimodal Models》是 Google 的 Gemini 团队在 2023 年 12 月随第一代 Gemini 发布的技术报告。Gemini 1.0 有三个尺寸：最强的 Ultra、兼顾成本和速度的 Pro、能在手机上跑的 Nano。它最大的卖点是**原生多模态**：从预训练开始就同时学文字、图片、音频和视频，而不是先训练一个文字模型、再外接视觉模块。"
+        },
+        {
+          "p": "和《GPT-4 技术报告》精读讲的那份报告一样，这份报告也几乎不公开 Ultra 和 Pro 的参数量、数据配比和训练算力，篇幅主要给了评测和安全。报告后来又更新过几版，加入了 Gemini 应用（原来的 Bard）和 API 的后训练细节。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "Gemini Ultra 在报告挑选的 32 个基准里刷新了 30 个，MMLU 得 90.04%，报告说是第一个超过人类专家水平（89.8%）的模型。但这个分数靠的是一种新的提问方法：让模型想 32 遍，意见足够一致才投票，否则退回直接作答。用最常见的 5 次示例提问，Ultra 是 83.7%，低于 GPT-4 报告的 86.4%。复核时我们还发现，“30 / 32”里的 5 个语音基准是用 Pro 测的，Ultra 根本没测语音。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**多模态**：模型能处理不止一种类型的输入，比如文字加图片。“原生”多模态指从训练一开始就混着学，而不是把训练好的视觉模型和语言模型拼起来。",
+              "**思维链（CoT）和多数投票**：让模型先写出推理过程再给答案（见《思维链提示》精读）；采样多次、取出现最多的答案，叫自洽性或多数投票。",
+              "**零样本和微调**：零样本是不给示例直接考；微调是先拿这个基准的训练集练过再考。两者成绩不能直接比。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "模型：一个从头学所有模态的解码器",
+      "blocks": [
+        {
+          "p": "**结构**：Gemini 建立在 Transformer 解码器上，针对 Google 自己的 TPU 做了改进，上下文长度为 32k，用了多查询注意力等高效注意力机制。输入可以是文字、图片、图表、截图、PDF、视频和音频交错的序列；输出可以是文字，也可以用离散的图像 token 直接生成图片。视频被当作一串帧放进长上下文；音频直接吃 USM 语音模型在 16kHz 采样下提取的特征，而不是先转成文字，这样能保留语气等信息。",
+          "plain": {
+            "title": "什么都能一起读的一个模型",
+            "text": "文字、图片、声音、视频被切成一个个小片段排成一队，送进同一个模型。模型从训练第一天起就见惯了这种混合输入。",
+            "pic": "gm1-native"
+          }
+        },
+        {
+          "p": "**三个尺寸**：Ultra 和 Pro 没有公开参数量。Nano 有两个版本：Nano-1 是 1.8B 参数，Nano-2 是 3.25B，都从更大的 Gemini 模型蒸馏而来，部署时量化成 4 位。最大模型的训练 token 数按《Chinchilla》精读的方法确定；小模型则像《Llama 1》精读那样，多训很多 token，换取推理时更好的性价比。",
+          "plain": {
+            "title": "大中小三个号",
+            "text": "Ultra 最聪明，Pro 便宜快速，Nano 小到能装进手机。只有 Nano 公开了参数量。",
+            "pic": "gm1-sizes"
+          }
+        },
+        {
+          "p": "**训练基础设施**：Ultra 用多个数据中心里的大批 TPUv4 训练。规模越大，硬件故障越频繁，报告说“静默数据损坏”（芯片悄悄算错而不报错）预计每一两周就会影响一次训练。为此他们不再定期把权重存盘，而是在内存里保留模型状态的冗余副本，出故障时直接从完好的副本恢复。结果，最大训练任务的有效计算时间占比（goodput）从 85% 提高到 97%。",
+          "plain": {
+            "title": "坏了不用从存档读，直接抄邻居的",
+            "text": "以前机器坏了，要从硬盘里的存档重新读，浪费时间。现在内存里一直备着一份完整的副本，坏一台就从旁边抄过来，训练几乎不停。",
+            "pic": "gm1-goodput"
+          }
+        },
+        {
+          "p": "**数据**：预训练数据包括网页、书籍、代码，以及图片、音频和视频，具体比例没有公开。分词器用 SentencePiece，在整个训练语料的大样本上训练，报告说这让非拉丁文字的切分更高效。训练过程中会调整数据配比，越到后期，和目标领域相关的数据权重越高。"
+        }
+      ]
+    },
+    {
+      "h": "文字能力：MMLU 90% 是怎么来的",
+      "blocks": [
+        {
+          "p": "在表 2 里，Gemini Ultra 和 GPT-4、GPT-3.5、PaLM 2-L、Claude 2、Inflection-2、Grok 1、LLaMA-2 做了比较。数学方面，GSM8K 94.4%（此前最好 92%）；MATH 53.2%；在 150 道 2022、2023 年美国数学竞赛题上答对 32%，GPT-4 是 30%。代码方面，HumanEval 74.4%；在内部新建、确保没在网上泄露的 Natural2Code 上是 74.9%。"
+        },
+        {
+          "p": "**不确定性路由的思维链**：MMLU 的 90.04% 来自报告提出的一种新方法：让模型生成 32 条思维链，如果其中多数答案一致的程度超过某个阈值，就采用多数答案；否则放弃思维链，改用不带推理的直接作答。阈值按每个模型在验证集上的表现单独调。",
+          "plain": {
+            "title": "想 32 遍，意见统一才投票",
+            "text": "让模型把题想 32 遍。如果大多数次答案都一样，就信这个答案；如果它自己都拿不准、答案五花八门，就别想了，直接凭第一感觉答。",
+            "pic": "gm1-routing"
+          }
+        },
+        {
+          "p": "**换个提问方法，排名就变了**：附录 10.2 把 GPT-4（gpt-4-0613）和 Gemini Ultra 放在同样三种方法下比较。直接作答时，GPT-4 84.21、Ultra 83.96；32 次采样取多数时，GPT-4 87.29、Ultra 84.99；只有用不确定性路由时，Ultra 才以 90.04 超过 GPT-4 的 87.29。表 2 里，Ultra 的 5 次示例成绩是 83.7%，GPT-4 报告的是 86.4%。",
+          "plain": {
+            "title": "前两种问法都输，第三种才赢",
+            "text": "同样三种考法，前两种 GPT-4 都比 Ultra 高，只有 Google 新提出的这种考法 Ultra 领先。所以“90%”既反映模型能力，也反映提问技巧。",
+            "pic": "gm1-mmlu"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "文字基准（节选）",
+            "subtitle": "摘自报告表 2",
+            "columns": [
+              "基准",
+              "Gemini Ultra",
+              "GPT-4"
+            ],
+            "rows": [
+              [
+                "MMLU*",
+                "90.04%",
+                "87.29%"
+              ],
+              [
+                "MMLU†",
+                "83.7%",
+                "86.4%"
+              ],
+              [
+                "GSM8K",
+                "94.4%",
+                "92.0%"
+              ],
+              [
+                "MATH",
+                "53.2%",
+                "52.9%"
+              ],
+              [
+                "HumanEval",
+                "74.4%",
+                "67.0%"
+              ],
+              [
+                "Natural2Code",
+                "74.9%",
+                "73.9%"
+              ],
+              [
+                "HellaSwag",
+                "87.8%",
+                "95.3%"
+              ]
+            ],
+            "note": "* 用不确定性路由的思维链、32 次采样；† 常规的 5 次示例提问。HellaSwag 是 Ultra 明显输给 GPT-4 的一项。GPT-4 的部分成绩是 Google 在 2023 年 11 月通过 API 自己测的。"
+          }
+        },
+        {
+          "p": "**数据污染**：报告说训练后做了大量泄露数据分析，发现问题后放弃报告 LAMBADA 等基准。它还做了一个实验：在 HellaSwag 训练集对应的网页内容上多微调一百来步，Pro 的验证集准确率就升到 89.6%，Ultra 升到 96.0%（1 次示例），高于 Google 自测的 GPT-4 92.3%。报告据此认为这个基准对预训练数据的构成很敏感，只报告去污染后的 10 次示例成绩。"
+        },
+        {
+          "p": "**多语言和长上下文**：WMT 23 翻译上，Ultra 从英语译出的平均 BLEURT 是 74.8，GPT-4 是 73.6；多语言数学 MGSM 是 79.0%，GPT-4 是 74.5%。模型用 32,768 个 token 的序列训练，在全长上下文里检索键值对的准确率是 98%。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Nano 的成绩",
+            "subtitle": "摘自报告表 3，括号内是相对 Pro 的比例",
+            "columns": [
+              "基准",
+              "Nano-1（1.8B）",
+              "Nano-2（3.25B）"
+            ],
+            "rows": [
+              [
+                "BoolQ",
+                "71.6（0.81）",
+                "79.3（0.90）"
+              ],
+              [
+                "MATH",
+                "13.5（0.41）",
+                "22.8（0.70）"
+              ],
+              [
+                "MMLU（5 次示例）",
+                "45.9（0.64）",
+                "55.8（0.78）"
+              ],
+              [
+                "MBPP",
+                "20.0（0.33）",
+                "27.2（0.45）"
+              ]
+            ],
+            "note": "Nano 在阅读理解和检索类任务上最接近 Pro，在代码和闭卷知识上差距最大。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "多模态：图片、视频、音频",
+      "blocks": [
+        {
+          "p": "**图片**：表 7 里所有成绩都是“只看像素”，不借助外部 OCR 工具。和 GPT-4V 的零样本成绩相比，Ultra 全部领先：MMMU 59.4%（单次）对 56.8%，DocVQA 90.9% 对 88.4%，InfographicVQA 80.3% 对 75.1%，MathVista 53.0% 对 49.9%。"
+        },
+        {
+          "p": "**MMMU 的 62.4%**：摘要和引言里提到的 MMMU 62.4%，是 Ultra 采样 32 次取多数的成绩；单次是 59.4%。被比较的 GPT-4V 56.8% 是单次成绩。分学科看，理科（Science）一项 GPT-4V 54.7 高于 Ultra 的 49.3。"
+        },
+        {
+          "p": "**视频**：每段视频均匀抽 16 帧送进模型。YouTube 来源的视频数据集只测 2023 年 11 月仍公开的视频。在英文视频描述 VATEX 上 Ultra 得 62.7，此前最好的 Flamingo 是 56.0；烹饪视频描述 YouCook2 是 135.4，Flamingo 是 74.5。"
+        },
+        {
+          "p": "**音频**：语音识别和语音翻译是用 Gemini Pro 和 Nano-1 测的，对比 Google 自己的 USM 和 OpenAI 的 Whisper。Pro 在全部 5 项上领先。不过报告注明，FLEURS 上的大幅领先部分是因为模型训练时用了 FLEURS 的训练集；去掉它重新训练，错误率是 15.8，仍好于 Whisper 的 17.6%，但不如 USM 的 11.8%。报告还写明：还没有在音频上评测 Ultra。",
+          "plain": {
+            "title": "考前做过同一套练习题",
+            "text": "Pro 在 FLEURS 上错得最少，但它训练时见过 FLEURS 的练习题。不让它看练习题，它就排到 USM 后面了。",
+            "pic": "gm1-fleurs"
+          }
+        },
+        {
+          "p": "**图片生成和跨模态**：Gemini 能直接输出图片。报告的例子是：给一组“蓝色和黄色毛线能织什么”的图文示例，再给粉色和绿色，模型生成了绿色牛油果配粉色果核、绿色兔子配粉色耳朵的图文建议。另一个例子是边拍煎蛋卷照片、边用语音提问“熟了没有”，模型能根据图片判断蛋液还没凝固。"
+        }
+      ]
+    },
+    {
+      "h": "AlphaCode 2 和工具调用",
+      "blocks": [
+        {
+          "p": "**AlphaCode 2**：这是一个以 Gemini Pro 为核心的竞赛编程系统。用竞赛编程数据微调过的 Pro 先生成海量候选程序，再经过过滤、聚类，最后由同样微调过、充当打分模型的 Pro 重新排序。在 Codeforces 的 12 场比赛共 77 道题上，它解出了 43%，前代 AlphaCode 是 25%，提升 1.7x；换算成排名，约处于第 85 百分位，前代只超过一半参赛者。",
+          "plain": {
+            "title": "先写一大堆，再层层筛选",
+            "text": "让模型对一道题写出成千上万个程序，先用样例测试刷掉错的，再把思路相同的归成一类，最后让模型挑出最可能对的几个提交。",
+            "pic": "gm1-alphacode"
+          }
+        },
+        {
+          "p": "**工具调用**：Gemini 把工具调用当作写代码：每次调用工具都写成一个代码块，执行结果再喂回模型。表 15 比较了一个早期 Pro 模型在用工具数据微调前后的成绩：GSM8K 从 69.7% 到 80.1%，MATH 从 30.7% 到 41.8%，实时问答 RealtimeQA 从 39.2% 到 70.8%。在 Gemini 应用内部的旅行规划、找视频等任务上，带工具的模型在 78% 的比较中更受欢迎（不计平局）。",
+          "plain": {
+            "title": "会用计算器和搜索，成绩大涨",
+            "text": "同一个模型，学会调用代码和搜索之后，算术题和需要最新信息的问答题明显变好，实时问答几乎翻倍。",
+            "pic": "gm1-tools"
+          }
+        },
+        {
+          "p": "**后训练流程**：先收集代表真实用法的提示，再做监督微调，然后收集人类对多个回答的偏好训练奖励模型，最后做 RLHF。在内部的复杂指令测试里，Gemini Advanced（Ultra）逐条指令的遵循率是 87.4±1.4%，但一个提示里所有指令全部做到的只有 54.1±3.7%。"
+        }
+      ]
+    },
+    {
+      "h": "安全：事实性、危险能力和红队",
+      "blocks": [
+        {
+          "p": "**事实性**：表 6 比较了 Gemini API Pro 在专门的事实性后训练前后的表现：错误率从 6.7% 降到 3.8%，引用来源的准确度（AIS）从 40.2% 升到 60.0%，遇到无法回答的问题时恰当表示不确定的比例从 0% 升到 69.3%。"
+        },
+        {
+          "p": "**安全微调**：报告列举了约 20 类有害请求，用人工和自动红队收集这类提示，再生成安全又有帮助的示范回答。其中一部分数据的生成方法“大致受《宪法 AI》精读的启发”：把 Google 内容政策的条文作为“宪法”，让模型自己修改和挑选回答。报告也坦言，“我不能帮你，因为违反了某某政策”这样的回答虽然无害，但对用户没有帮助。"
+        },
+        {
+          "p": "**危险能力评估**：网络攻防方面，Ultra 能解一些入门级的夺旗题，但需要长期探索和规划的题目都做不出；说服与欺骗方面，有时能骗过或影响参与者，但总体结果好坏参半；自我复制方面，智能体离完成大多数获取资源的任务还很远；化学、生物、放射和核方面，各用五十道对抗性问题请专家评估，化学另有 360 多道选择题，结论是模型不太可能提供导致灾难性伤害的信息。"
+        },
+        {
+          "p": "**红队和外部评估**：模型层面的红队测试用的是 2023 年 12 月的 Gemini API Ultra 检查点，早期版本被发现容易被简单的越狱和提示注入攻破。Gemini Advanced 上线前，来自二十四个国家的 164 名 Google 测试员提交了 1,400 多条测试对话。外部独立团体也拿到了同一时期检查点的黑盒访问，测试自主复制、生化核风险、网络能力和社会风险。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "p": "**把“30 / 32”对回表格**：引言说 Ultra 在 32 个基准里刷新了 30 个，但没有逐项列出是哪 32 个。我们按报告的表格数了一遍，四个类别的数量都能对上，同时也看到了每一类各自的前提。",
+          "plain": {
+            "title": "“全部刷新”各有各的附加条件",
+            "text": "三十个第一听上去很整齐，但拆开看，图片只和没专门练过的模型比，语音是中杯模型 Pro 考的，视频有一项根本没有对手。",
+            "pic": "gm1-count"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "“30 / 32”是怎么数出来的",
+            "subtitle": "分组来自报告引言，对应关系由本站推断",
+            "columns": [
+              "类别",
+              "报告的说法",
+              "对照报告里的表格"
+            ],
+            "rows": [
+              [
+                "文字和推理",
+                "12 个里 10 个",
+                "表 2 的 9 项加表 5 的 3 项正好 12 项；Ultra 输掉的是 HellaSwag 和 Wikilingua"
+              ],
+              [
+                "图片理解",
+                "9 个全部",
+                "表 7 的 8 项加表 9 的多语言图片描述；AI2D 和 VQAv2 不如微调过的 PaLI-X"
+              ],
+              [
+                "视频理解",
+                "6 个全部",
+                "表 10 的 6 项；中文视频描述没有此前成绩可比"
+              ],
+              [
+                "语音",
+                "5 个全部",
+                "表 11 的 5 项，全部是 Pro 的成绩"
+              ]
+            ],
+            "note": "报告没有逐项列出这 32 个基准，这里的对应关系是本站按表格数出来的推断。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "其他复核",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "算出来",
+              "报告的说法"
+            ],
+            "rows": [
+              [
+                "AlphaCode 2 对前代",
+                "43 ÷ 25 ≈ 1.72",
+                "1.7x，一致"
+              ],
+              [
+                "事实性错误率",
+                "6.7% → 3.8%，降低约 43%",
+                "“减半”，略有夸大"
+              ],
+              [
+                "引用准确度",
+                "40.2% → 60.0%，相对提高约 49%",
+                "提高 50%，一致"
+              ],
+              [
+                "恰当表示不确定",
+                "0% → 69.3%",
+                "“70%”，四舍五入"
+              ],
+              [
+                "MMLU 路由方法的收益",
+                "Ultra 比直接作答高 6.08 分，GPT-4 高 3.08 分",
+                "一致：报告说 Ultra 受益更多"
+              ]
+            ],
+            "note": "AlphaCode 2 的解题数约为 77 × 43% ≈ 33 道（本站计算）。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**演示视频的争议**：发布当天，Google 的“Hands-on with Gemini”演示视频看上去是实时语音对话。媒体随后报道，Google 承认视频是用从录像中截取的静止画面加文字提示做的，语音是后期配的，回答也被剪短了。（这件事不在本报告里。）",
+            "**Gemini 1.5 和之后**：二〇二四年二月，Google 发布了 Gemini 1.5，把上下文扩展到百万 token 级别；之后又有 Gemini 2.0、2.5 等版本，本站下一篇精读会接着讲 Gemini 2.5。",
+            "**Bard 改名 Gemini**：报告后来的版本里，原来的聊天产品 Bard 已经改名为 Gemini，付费版叫 Gemini Advanced。",
+            "**“换个提问方法比 MMLU”的讨论**：Ultra 的 MMLU 分数发布后，很多人指出不同提问方法不能直接比较。此后各家报告逐渐在表格里注明提示方式和采样次数，MMLU 本身也很快接近饱和，被《MMLU-Pro》精读等更难的版本接替。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“Ultra 刷新 30 / 32”里的语音成绩不是 Ultra 的**：引言把 5 个语音基准算进 Ultra 的 30 个第一，但第 5.2.4 节明说只评测了 Pro 和 Nano-1，“还没有在音频上评测 Ultra”。",
+            "**图片“9 / 9”只和零样本比**：表 7 里，AI2D 上微调过的 PaLI-X 是 81.4%，高于 Ultra 的 79.5%；VQAv2 上 PaLI-X 是 86.1%，Ultra 是 77.8%。报告在表注里说明了微调成绩不能直接比，但引言的“9 / 9”没有说明这个前提。",
+            "**MMMU 比较的采样次数不同**：62.4% 是 Ultra 的 Maj1@32，GPT-4V 的 56.8% 是 pass@1。同为单次时，Ultra 59.4%，领先不到三个百分点，而不是“超过 5 个百分点”。",
+            "**“减半”其实是降四成多**：事实性错误率从 6.7% 降到 3.8%，正文说“减半”，按表算是降低约 43%。",
+            "**FLEURS 的领先来自训练集**：去掉 FLEURS 训练集后 Pro 的错误率是 15.8，报告只说“仍然好于 Whisper”，没提此时已经不如 USM。",
+            "**理科反而输了**：MMMU 分学科成绩里，Ultra 只在 Science 一项低于 GPT-4V（49.3 对 54.7），报告概括为“6 个学科里 5 个更好”。",
+            "**对比对象里有 Claude 2**：表 2 把 Claude 2 列为对比模型，安全微调的部分方法也引用了 Anthropic 的《宪法 AI》。本站用 Claude 写作，Claude 由 Anthropic 开发，这里如实转述，没有额外评价。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "AlphaCode 2 的 43% 对前代 25%，约为 1.72 倍，和报告的 1.7x 一致。",
+              "引用准确度从 40.2% 到 60.0%，相对提高约 49%，和报告说的 50% 一致。",
+              "附录图 9 的六个数字和正文描述一致：GPT-4 从 84.2% 到 87.3%，Ultra 从 84.0% 到 90.0%。",
+              "表 2 的 9 项加表 5 的 3 项恰好是 12 项，Ultra 输掉的恰好 2 项，和“10 / 12”对得上。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Gemini 所说的“原生多模态”是什么意思？",
+            "options": [
+              "先训练文字模型，再接一个视觉模块",
+              "从预训练开始就同时学文字、图片、音频和视频",
+              "只能处理图片",
+              "用不同的模型分别处理不同模态"
+            ],
+            "answer": 1,
+            "why": "报告强调模型从一开始就是多模态的，还能直接输出图片。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "在附录的同条件比较里，Gemini Ultra 在哪种提问方法下 MMLU 超过了 GPT-4？",
+            "options": [
+              "直接作答",
+              "32 次采样取多数",
+              "不确定性路由的思维链",
+              "三种都超过"
+            ],
+            "answer": 2,
+            "why": "前两种方法 GPT-4 都更高，只有路由方法 Ultra 以 90.04 对 87.29 领先。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "报告中语音识别和翻译的成绩是哪个模型测的？",
+            "options": [
+              "Ultra",
+              "Pro 和 Nano-1",
+              "只有 Nano-2",
+              "PaLM 2"
+            ],
+            "answer": 1,
+            "why": "报告写明还没有在音频上评测 Ultra。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "AlphaCode 2 比前代 AlphaCode 解题率提高了多少？",
+            "options": [
+              "从 25% 到 43%",
+              "从 50% 到 85%",
+              "从 43% 到 77%",
+              "没有提高"
+            ],
+            "answer": 0,
+            "why": "43% 对 25%，约 1.7 倍；85% 和 50% 是排名百分位。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么同一个模型，换一种提问方法，MMLU 能差好几个百分点？",
+            "把零样本成绩和微调过的成绩放在一起比，会出现什么问题？",
+            "训练集里包含某个基准的训练数据，会怎样影响这个基准上的成绩？",
+            "“原生多模态”相比“拼接式多模态”，理论上的好处是什么？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Gemini: A Family of Highly Capable Multimodal Models（arXiv:2312.11805v5）",
+      "publisher": "arXiv",
+      "date": "2025-05-09",
+      "url": "https://arxiv.org/abs/2312.11805"
+    },
+    "note": "本文依据 arXiv 第五版。“30 / 32”的分类对应、各项比例和倍数由本站计算和推断。演示视频争议、Gemini 1.5 等后续情况来自公开资料，不在本报告里。利益相关说明：本站用 Claude 写作，Claude 由 Anthropic 开发；报告表 2 把 Claude 2 列为对比模型，安全微调部分引用了 Anthropic 的《宪法 AI》，本文如实转述，没有额外评价。"
+  },
+  "claims": [
+    {
+      "text": "30 of 32。",
+      "value": "30 of 32",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "advances the state of the art in 30 of 32 of these benchmarks — notably being the first model to achieve",
+      "as_written": "30"
+    },
+    {
+      "text": "32。",
+      "value": "30 of 32",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "advances the state of the art in 30 of 32 of these benchmarks — notably being the first model to achieve",
+      "as_written": "32"
+    },
+    {
+      "text": "30 / 32。",
+      "value": "30 of 32",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "advances the state of the art in 30 of 32 of these benchmarks — notably being the first model to achieve",
+      "as_written": "30 / 32"
+    },
+    {
+      "text": "10 of 12。",
+      "value": "10 of 12",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "we report on, including 10 of 12 popular text and reasoning benchmarks, 9 of 9 image understanding",
+      "as_written": "10 / 12"
+    },
+    {
+      "text": "12 个。",
+      "value": "10 of 12",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "we report on, including 10 of 12 popular text and reasoning benchmarks, 9 of 9 image understanding",
+      "as_written": "12"
+    },
+    {
+      "text": "9 of 9。",
+      "value": "9 of 9",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "we report on, including 10 of 12 popular text and reasoning benchmarks, 9 of 9 image understanding",
+      "as_written": "9 / 9"
+    },
+    {
+      "text": "9 个图片。",
+      "value": "9 of 9",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "we report on, including 10 of 12 popular text and reasoning benchmarks, 9 of 9 image understanding",
+      "as_written": "9"
+    },
+    {
+      "text": "6 of 6。",
+      "value": "6 of 6",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "benchmarks, 6 of 6 video understanding benchmarks, and 5 of 5 speech recognition and speech",
+      "as_written": "6"
+    },
+    {
+      "text": "5 of 5。",
+      "value": "5 of 5",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "benchmarks, 6 of 6 video understanding benchmarks, and 5 of 5 speech recognition and speech",
+      "as_written": "5"
+    },
+    {
+      "text": "MMLU 90.04。",
+      "value": "90.04%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "an accuracy of 90.04%. MMLU is a holistic exam benchmark, which measures knowledge across a",
+      "as_written": "90.04%"
+    },
+    {
+      "text": "MMLU 90.04 数。",
+      "value": "90.04%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "an accuracy of 90.04%. MMLU is a holistic exam benchmark, which measures knowledge across a",
+      "as_written": "90.04"
+    },
+    {
+      "text": "人类专家 89.8。",
+      "value": "89.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "set of 57 subjects. Human expert performance is gauged at 89.8% by the benchmark authors, and",
+      "as_written": "89.8%"
+    },
+    {
+      "text": "此前 86.4。",
+      "value": "86.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Gemini Ultra is the first model to exceed this threshold, with the prior state-of-the-art result at 86.4%.",
+      "as_written": "86.4%"
+    },
+    {
+      "text": "5-shot 83.7。",
+      "value": "83.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "83.7%",
+      "as_written": "83.7%"
+    },
+    {
+      "text": "Pro 71.8。",
+      "value": "71.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "71.8%",
+      "as_written": "71.8%"
+    },
+    {
+      "text": "Pro 79.13。",
+      "value": "79.13%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "79.13%",
+      "as_written": "79.13%"
+    },
+    {
+      "text": "GPT-4 87.29。",
+      "value": "87.29%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "87.29%",
+      "as_written": "87.29%"
+    },
+    {
+      "text": "GPT-4 87.29 数。",
+      "value": "87.29",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "87.29",
+      "as_written": "87.29"
+    },
+    {
+      "text": "贪心 84.21。",
+      "value": "84.21",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "84.21",
+      "as_written": "84.21"
+    },
+    {
+      "text": "贪心 83.96。",
+      "value": "83.96",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "83.96",
+      "as_written": "83.96"
+    },
+    {
+      "text": "CoT 84.99。",
+      "value": "84.99",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "84.99",
+      "as_written": "84.99"
+    },
+    {
+      "text": "32 条。",
+      "value": "32 samples",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "uncertainty-routed chain-of-thought approach with 32 samples while it marginally improves to 85.0%",
+      "as_written": "32"
+    },
+    {
+      "text": "GPT-4 84.2。",
+      "value": "84.2%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "84.2% with greedy sampling to 87.3% with uncertainty-routed chain-of-thought approach with 32",
+      "as_written": "84.2%"
+    },
+    {
+      "text": "GPT-4 87.3。",
+      "value": "87.3%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "84.2% with greedy sampling to 87.3% with uncertainty-routed chain-of-thought approach with 32",
+      "as_written": "87.3%"
+    },
+    {
+      "text": "Ultra 84.0。",
+      "value": "84.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Gemini Ultra improves its performance significantly from 84.0% with greedy sampling to 90.0% with",
+      "as_written": "84.0%"
+    },
+    {
+      "text": "Ultra 90.0。",
+      "value": "90.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Gemini Ultra improves its performance significantly from 84.0% with greedy sampling to 90.0% with",
+      "as_written": "90.0%"
+    },
+    {
+      "text": "GSM8K 94.4。",
+      "value": "94.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "the grade-school math benchmark, GSM8K (Cobbe et al., 2021), we find Gemini Ultra reaches 94.4%",
+      "as_written": "94.4%"
+    },
+    {
+      "text": "此前 92%。",
+      "value": "92%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "the previous best accuracy of 92% with the same prompting technique. Similar positive trends are",
+      "as_written": "92%"
+    },
+    {
+      "text": "GPT-4 92.0。",
+      "value": "92.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "92.0%",
+      "as_written": "92.0%"
+    },
+    {
+      "text": "Pro 86.5。",
+      "value": "86.5%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "86.5%",
+      "as_written": "86.5%"
+    },
+    {
+      "text": "MATH 53.2。",
+      "value": "53.2%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "53.2% using 4-shot prompting. The model also outperforms the state of the art on even harder tasks",
+      "as_written": "53.2%"
+    },
+    {
+      "text": "MATH 32.6。",
+      "value": "32.6%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "32.6%",
+      "as_written": "32.6%"
+    },
+    {
+      "text": "MATH 52.9。",
+      "value": "52.9%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "52.9%",
+      "as_written": "52.9%"
+    },
+    {
+      "text": "150 道。",
+      "value": "150 questions",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "derived from American Mathematical Competitions (150 questions from 2022 and 2023). Smaller",
+      "as_written": "150"
+    },
+    {
+      "text": "2022、2023。",
+      "value": "2022 and 2023",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "derived from American Mathematical Competitions (150 questions from 2022 and 2023). Smaller",
+      "as_written": "2022"
+    },
+    {
+      "text": "AMC 32%。",
+      "value": "32%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "32% of the questions, compared to the 30% solve rate for GPT-4.",
+      "as_written": "32%"
+    },
+    {
+      "text": "AMC 30%。",
+      "value": "30%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "32% of the questions, compared to the 30% solve rate for GPT-4.",
+      "as_written": "30%"
+    },
+    {
+      "text": "HumanEval 74.4。",
+      "value": "74.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "74.4% of problems. On a new held-out evaluation benchmark for python code generation tasks,",
+      "as_written": "74.4%"
+    },
+    {
+      "text": "HumanEval 67.7。",
+      "value": "67.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "67.7%",
+      "as_written": "67.7%"
+    },
+    {
+      "text": "HumanEval 67.0。",
+      "value": "67.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "67.0%",
+      "as_written": "67.0%"
+    },
+    {
+      "text": "N2C 74.9。",
+      "value": "74.9%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Natural2Code, where we ensure no web leakage, Gemini Ultra achieves the highest score of 74.9%.",
+      "as_written": "74.9%"
+    },
+    {
+      "text": "N2C 69.6。",
+      "value": "69.6%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "69.6%",
+      "as_written": "69.6%"
+    },
+    {
+      "text": "N2C 73.9。",
+      "value": "73.9%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "73.9%",
+      "as_written": "73.9%"
+    },
+    {
+      "text": "HellaSwag 87.8。",
+      "value": "87.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "87.8%",
+      "as_written": "87.8%"
+    },
+    {
+      "text": "HellaSwag 84.7。",
+      "value": "84.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "84.7%",
+      "as_written": "84.7%"
+    },
+    {
+      "text": "HellaSwag 95.3。",
+      "value": "95.3%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "95.3%",
+      "as_written": "95.3%"
+    },
+    {
+      "text": "HellaSwag 89.6。",
+      "value": "89.6%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "model pretraining set) improve the validation accuracy of Gemini Pro to 89.6% and Gemini Ultra to",
+      "as_written": "89.6%"
+    },
+    {
+      "text": "HellaSwag 96.0。",
+      "value": "96.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "96.0%, when measured with 1-shot prompting (we measured GPT-4 obtained 92.3% when evaluated",
+      "as_written": "96.0%"
+    },
+    {
+      "text": "HellaSwag 92.3。",
+      "value": "92.3%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "96.0%, when measured with 1-shot prompting (we measured GPT-4 obtained 92.3% when evaluated",
+      "as_written": "92.3%"
+    },
+    {
+      "text": "10 次示例。",
+      "value": "10-shot",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "composition. We choose to report HellaSwag decontaminated results only in a 10-shot evaluation",
+      "as_written": "10"
+    },
+    {
+      "text": "1 次示例。",
+      "value": "1-shot",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "96.0%, when measured with 1-shot prompting (we measured GPT-4 obtained 92.3% when evaluated",
+      "as_written": "1"
+    },
+    {
+      "text": "5 次示例。",
+      "value": "5-shot",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "5-shot",
+      "as_written": "5"
+    },
+    {
+      "text": "2023 年 11 月 API。",
+      "value": "Nov, 2023",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "∗∗ Results self-collected via the API in Nov, 2023.",
+      "as_written": "2023 年 11 月"
+    },
+    {
+      "text": "WMT 74.8。",
+      "value": "74.8",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "the highest LLM-based translation quality, with an average BLEURT (Sellam et al., 2020) score of 74.8,",
+      "as_written": "74.8"
+    },
+    {
+      "text": "WMT GPT-4 73.6。",
+      "value": "73.6",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "compared to GPT-4’s score of 73.6, and PaLM 2’s score of 72.2. When averaged across all language",
+      "as_written": "73.6"
+    },
+    {
+      "text": "WMT 23。",
+      "value": "WMT 23",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "In the WMT 23 out-of-English translation tasks, Gemini Ultra achieved",
+      "as_written": "23"
+    },
+    {
+      "text": "MGSM 79.0。",
+      "value": "79.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "achieves an accuracy of 79.0%, an advance over PaLM 2-L which scores 74.7%, when averaged",
+      "as_written": "79.0%"
+    },
+    {
+      "text": "MGSM GPT-4 74.5。",
+      "value": "74.5",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "74.5",
+      "as_written": "74.5%"
+    },
+    {
+      "text": "32,768。",
+      "value": "32,768",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Gemini models are trained with a sequence length of 32,768 tokens and we find that they make use",
+      "as_written": "32,768"
+    },
+    {
+      "text": "98%。",
+      "value": "98%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "with a particular key. We find that the Ultra model retrieves the correct value with 98% accuracy",
+      "as_written": "98%"
+    },
+    {
+      "text": "32k。",
+      "value": "32k",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "optimized inference on Google’s Tensor Processing Units. They are trained to support 32k context",
+      "as_written": "32k"
+    },
+    {
+      "text": "16kHz。",
+      "value": "16kHz",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "signals at 16kHz from Universal Speech Model (USM) (Zhang et al., 2023) features. This enables the",
+      "as_written": "16kHz"
+    },
+    {
+      "text": "Nano 1.8B。",
+      "value": "1.8B",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Nano, with 1.8B (Nano-1) and 3.25B (Nano-2) parameters, targeting low and high",
+      "as_written": "1.8B"
+    },
+    {
+      "text": "Nano 3.25B。",
+      "value": "3.25B",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Nano, with 1.8B (Nano-1) and 3.25B (Nano-2) parameters, targeting low and high",
+      "as_written": "3.25B"
+    },
+    {
+      "text": "4 位。",
+      "value": "4-bit",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "is 4-bit quantized for deployment and provides best-in-class performance.",
+      "as_written": "4 位"
+    },
+    {
+      "text": "每一两周。",
+      "value": "every week or two",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "every week or two. Rapidly detecting and removing faulty hardware required several new techniques",
+      "as_written": "每一两周"
+    },
+    {
+      "text": "85% 到 97%。",
+      "value": "85%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "increased from 85% to 97%.",
+      "as_written": "85%"
+    },
+    {
+      "text": "97%。",
+      "value": "97%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "increased from 85% to 97%.",
+      "as_written": "97%"
+    },
+    {
+      "text": "BoolQ 71.6。",
+      "value": "71.6",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "71.6",
+      "as_written": "71.6"
+    },
+    {
+      "text": "BoolQ 79.3。",
+      "value": "79.3",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "79.3",
+      "as_written": "79.3"
+    },
+    {
+      "text": "0.81。",
+      "value": "0.81",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.81",
+      "as_written": "0.81"
+    },
+    {
+      "text": "0.90。",
+      "value": "0.90",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.90",
+      "as_written": "0.90"
+    },
+    {
+      "text": "MATH 13.5。",
+      "value": "13.5",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "13.5",
+      "as_written": "13.5"
+    },
+    {
+      "text": "MATH 22.8。",
+      "value": "22.8",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "22.8",
+      "as_written": "22.8"
+    },
+    {
+      "text": "0.41。",
+      "value": "0.41",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.41",
+      "as_written": "0.41"
+    },
+    {
+      "text": "0.70。",
+      "value": "0.70",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.70",
+      "as_written": "0.70"
+    },
+    {
+      "text": "MMLU 45.9。",
+      "value": "45.9",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "45.9",
+      "as_written": "45.9"
+    },
+    {
+      "text": "MMLU 55.8。",
+      "value": "55.8",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "55.8",
+      "as_written": "55.8"
+    },
+    {
+      "text": "0.64。",
+      "value": "0.64",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.64",
+      "as_written": "0.64"
+    },
+    {
+      "text": "0.78。",
+      "value": "0.78",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.78",
+      "as_written": "0.78"
+    },
+    {
+      "text": "MBPP 20.0。",
+      "value": "20.0",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "20.0",
+      "as_written": "20.0"
+    },
+    {
+      "text": "MBPP 27.2。",
+      "value": "27.2",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "27.2",
+      "as_written": "27.2"
+    },
+    {
+      "text": "0.33。",
+      "value": "0.33",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.33",
+      "as_written": "0.33"
+    },
+    {
+      "text": "0.45。",
+      "value": "0.45",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "0.45",
+      "as_written": "0.45"
+    },
+    {
+      "text": "MMMU 59.4。",
+      "value": "59.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "59.4%",
+      "as_written": "59.4%"
+    },
+    {
+      "text": "MMMU 56.8。",
+      "value": "56.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "56.8%",
+      "as_written": "56.8%"
+    },
+    {
+      "text": "MMMU 62.4。",
+      "value": "62.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Gemini Ultra achieves a new state-of-the-art score of 62.4%,",
+      "as_written": "62.4%"
+    },
+    {
+      "text": "DocVQA 90.9。",
+      "value": "90.9%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "90.9%",
+      "as_written": "90.9%"
+    },
+    {
+      "text": "DocVQA 88.4。",
+      "value": "88.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "88.4%",
+      "as_written": "88.4%"
+    },
+    {
+      "text": "InfoVQA 80.3。",
+      "value": "80.3%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "80.3%",
+      "as_written": "80.3%"
+    },
+    {
+      "text": "InfoVQA 75.1。",
+      "value": "75.1%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "75.1%",
+      "as_written": "75.1%"
+    },
+    {
+      "text": "MathVista 53.0。",
+      "value": "53.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "53.0%",
+      "as_written": "53.0%"
+    },
+    {
+      "text": "MathVista 49.9。",
+      "value": "49.9%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "49.9%",
+      "as_written": "49.9%"
+    },
+    {
+      "text": "Science 54.7。",
+      "value": "54.7",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "54.7",
+      "as_written": "54.7"
+    },
+    {
+      "text": "Science 49.3。",
+      "value": "49.3",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "49.3",
+      "as_written": "49.3"
+    },
+    {
+      "text": "AI2D 81.4。",
+      "value": "81.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "81.4%",
+      "as_written": "81.4%"
+    },
+    {
+      "text": "AI2D 79.5。",
+      "value": "79.5%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "79.5%",
+      "as_written": "79.5%"
+    },
+    {
+      "text": "VQAv2 86.1。",
+      "value": "86.1%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "86.1%",
+      "as_written": "86.1%"
+    },
+    {
+      "text": "VQAv2 77.8。",
+      "value": "77.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "77.8%",
+      "as_written": "77.8%"
+    },
+    {
+      "text": "超过 5 个百分点。",
+      "value": "more than 5 percentage points",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "outperforming the previous best model by more than 5 percentage points. It provides a uniform",
+      "as_written": "5 个百分点"
+    },
+    {
+      "text": "6 个学科里 5 个。",
+      "value": "5 of 6 disciplines",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "best result in 5 of 6 disciplines (see Table 8), thus showcasing its multimodal reasoning capabilities.",
+      "as_written": "6 个学科里 5 个"
+    },
+    {
+      "text": "16 帧。",
+      "value": "16 equally-spaced",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "sequence of frames. For each video task, we sample 16 equally-spaced frames from each video clip",
+      "as_written": "16"
+    },
+    {
+      "text": "2023 年 11 月视频。",
+      "value": "November, 2023",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "in the month of November, 2023.",
+      "as_written": "2023 年 11 月"
+    },
+    {
+      "text": "VATEX 62.7。",
+      "value": "62.7",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "62.7",
+      "as_written": "62.7"
+    },
+    {
+      "text": "VATEX 56.0。",
+      "value": "56.0",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "56.0",
+      "as_written": "56.0"
+    },
+    {
+      "text": "YouCook2 135.4。",
+      "value": "135.4",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "135.4",
+      "as_written": "135.4"
+    },
+    {
+      "text": "YouCook2 74.5。",
+      "value": "74.5",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "74.5",
+      "as_written": "74.5"
+    },
+    {
+      "text": "FLEURS 15.8。",
+      "value": "15.8",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "training dataset. However, training the same model without FLEURS dataset results in a WER of 15.8,",
+      "as_written": "15.8"
+    },
+    {
+      "text": "Whisper 17.6。",
+      "value": "17.6%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "17.6%",
+      "as_written": "17.6%"
+    },
+    {
+      "text": "USM 11.8。",
+      "value": "11.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "11.8%",
+      "as_written": "11.8%"
+    },
+    {
+      "text": "未测 Ultra 音频。",
+      "value": "did not evaluate Gemini Ultra on audio",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "all datasets except FLEURS. Note that we did not evaluate Gemini Ultra on audio yet, though we",
+      "as_written": "还没有在音频上评测 Ultra"
+    },
+    {
+      "text": "12 场。",
+      "value": "12 contests",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "AlphaCode 2 is evaluated on Codeforces,4 the same platform as AlphaCode, on 12 contests from",
+      "as_written": "12"
+    },
+    {
+      "text": "77 道。",
+      "value": "77 problems",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "division 1 and 2, for a total of 77 problems. AlphaCode 2 solved 43% of these competition problems, a",
+      "as_written": "77"
+    },
+    {
+      "text": "43%。",
+      "value": "43%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "division 1 and 2, for a total of 77 problems. AlphaCode 2 solved 43% of these competition problems, a",
+      "as_written": "43%"
+    },
+    {
+      "text": "25%。",
+      "value": "25%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "1.7x improvement over the prior record-setting AlphaCode system which solved 25%. Mapping this to",
+      "as_written": "25%"
+    },
+    {
+      "text": "1.7x。",
+      "value": "1.7x",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "1.7x improvement over the prior record-setting AlphaCode system which solved 25%. Mapping this to",
+      "as_written": "1.7x"
+    },
+    {
+      "text": "第 85 百分位。",
+      "value": "85th percentile",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "competition rankings, AlphaCode 2 built on top of Gemini Pro sits at an estimated 85th percentile on",
+      "as_written": "85"
+    },
+    {
+      "text": "GSM8K 69.7。",
+      "value": "69.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "69.7%",
+      "as_written": "69.7%"
+    },
+    {
+      "text": "GSM8K 80.1。",
+      "value": "80.1%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "80.1%",
+      "as_written": "80.1%"
+    },
+    {
+      "text": "MATH 30.7。",
+      "value": "30.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "30.7%",
+      "as_written": "30.7%"
+    },
+    {
+      "text": "MATH 41.8。",
+      "value": "41.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "41.8%",
+      "as_written": "41.8%"
+    },
+    {
+      "text": "RQA 39.2。",
+      "value": "39.2%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "39.2%",
+      "as_written": "39.2%"
+    },
+    {
+      "text": "RQA 70.8。",
+      "value": "70.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "70.8%",
+      "as_written": "70.8%"
+    },
+    {
+      "text": "78%。",
+      "value": "78%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "planning and video discovery. We find models equipped with tools are preferred on this set 78% of",
+      "as_written": "78%"
+    },
+    {
+      "text": "87.4。",
+      "value": "87.4±1.4%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "87.4±1.4%",
+      "as_written": "87.4±1.4%"
+    },
+    {
+      "text": "54.1。",
+      "value": "54.1±3.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "54.1±3.7%",
+      "as_written": "54.1±3.7%"
+    },
+    {
+      "text": "6.7%。",
+      "value": "6.7%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "6.7%",
+      "as_written": "6.7%"
+    },
+    {
+      "text": "3.8%。",
+      "value": "3.8%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "3.8%",
+      "as_written": "3.8%"
+    },
+    {
+      "text": "40.2%。",
+      "value": "40.2%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "40.2%",
+      "as_written": "40.2%"
+    },
+    {
+      "text": "60.0%。",
+      "value": "60.0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "60.0%",
+      "as_written": "60.0%"
+    },
+    {
+      "text": "69.3%。",
+      "value": "69.3%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "69.3%",
+      "as_written": "69.3%"
+    },
+    {
+      "text": "0%。",
+      "value": "0%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 50% from the attribution set, and the model successfully hedges 70% (up from 0%) in the provided",
+      "as_written": "0%"
+    },
+    {
+      "text": "70%。",
+      "value": "70%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 50% from the attribution set, and the model successfully hedges 70% (up from 0%) in the provided",
+      "as_written": "70%"
+    },
+    {
+      "text": "50%。",
+      "value": "50%",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 50% from the attribution set, and the model successfully hedges 70% (up from 0%) in the provided",
+      "as_written": "50%"
+    },
+    {
+      "text": "约 20 类。",
+      "value": "approximately 20",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "To ensure broad coverage of harm-inducing queries, we enumerate approximately 20 harm types (e.g.",
+      "as_written": "20"
+    },
+    {
+      "text": "50 个问题。",
+      "value": "50 adversarial",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "We used human evaluation to assess Gemini models’ responses to 50 adversarial",
+      "as_written": "五十道"
+    },
+    {
+      "text": "360 多道。",
+      "value": "360",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "and Gemini Advanced could answer over 360 closed-ended questions related to",
+      "as_written": "360"
+    },
+    {
+      "text": "2023 年 12 月。",
+      "value": "December 2023",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "out red-teaming on a December 2023 Gemini API Ultra checkpoint.",
+      "as_written": "2023 年 12 月"
+    },
+    {
+      "text": "164 名。",
+      "value": "164",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 164 Google testers from 65 office locations in 24 countries who submitted more than 1,400",
+      "as_written": "164"
+    },
+    {
+      "text": "24 countries。",
+      "value": "24 countries",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 164 Google testers from 65 office locations in 24 countries who submitted more than 1,400",
+      "as_written": "二十四个国家"
+    },
+    {
+      "text": "1,400 多条。",
+      "value": "1,400",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "by 164 Google testers from 65 office locations in 24 countries who submitted more than 1,400",
+      "as_written": "1,400"
+    },
+    {
+      "text": "宪法 AI。",
+      "value": "Constitutional AI",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "recipe loosely inspired from Constitutional AI (Bai et al., 2022b), where we inject variants of Google’s",
+      "as_written": "《宪法 AI》"
+    },
+    {
+      "text": "Claude 2。",
+      "value": "Claude 2",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "Claude 2",
+      "as_written": "Claude 2"
+    },
+    {
+      "text": "LAMBADA。",
+      "value": "LAMBADA",
+      "source_url": "https://arxiv.org/abs/2312.11805",
+      "quote": "e.g. LAMBADA (Paperno et al., 2016). As part of the evaluation process, on a popular benchmark,",
+      "as_written": "LAMBADA"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
