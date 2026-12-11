@@ -1,0 +1,985 @@
+{
+  "slug": "gemma-3-technical-report",
+  "category": "paper",
+  "publisher": "Google DeepMind",
+  "date": "2025-03-12",
+  "title": "Inside Gemma 3: five local attention layers per global layer cut long-context VRAM to about one-fifth",
+  "summary": "Gemma 3 adds vision, a 128K-token context window, and more languages, using five local attention layers per global layer to keep memory in check. The 27B model has made a preliminary top-10 showing in Chatbot Arena. We re-ran the chip-allocation and memory tables and found that the Arena scores cited in the text don't match the report's table, and the abstract's \"comparable\" claims are hard to support from its own benchmark table.",
+  "ai_summary": "The Gemma 3 Technical Report (Google DeepMind, 2025) introduces four open-weight models from 1B to 27B. The new version adds a frozen 400M-parameter SigLIP vision encoder (images are condensed to 256 tokens), 128K-token context, and better multilingual support. To control the KV cache, local and global attention layers now follow a 5:1 ratio, the local window shrinks to 1024, and QK-norm replaces soft-capping. All models are trained with knowledge distillation, and quantized 4-bit versions trained with QAT are released. The 27B model posts a preliminary Chatbot Arena score of 1338, ranked 9th. Math improves sharply, but knowledge benchmarks still trail Gemini 1.5 Pro.",
+  "brief": [
+    "Problem: how can an open model that runs on one accelerator also handle images, 128K-token contexts, and more languages without exhausting GPU memory?",
+    "Method: five local attention layers (1024-token window) for every global layer; a frozen SigLIP encoder compresses images into 256 tokens; distillation samples only 256 candidate tokens; release quantized 4-bit weights trained with QAT.",
+    "Result: 27B scores a preliminary 1338 in Arena, ranked 9th; MATH rises from 55.6 on the previous 27B to 89.0; 4-bit 27B weights are 14.1 GB.",
+    "Details: the Arena scores cited in the body don't match Table 5; the abstract's two \"comparable\" claims largely fail against Table 6; the same benchmark shows different numbers in two tables."
+  ],
+  "paper": {
+    "title": "Gemma 3 Technical Report",
+    "authors": "Gemma Team, Google DeepMind",
+    "org": "Google DeepMind",
+    "venue": "Technical report (arXiv preprint)",
+    "year": 2025,
+    "arxiv": "2503.19786",
+    "url": "https://arxiv.org/abs/2503.19786"
+  },
+  "cover": {
+    "headline": "5:1 local attention · vision",
+    "highlight": "Saving memory for long context",
+    "big": {
+      "value": "1338",
+      "unit": "Elo",
+      "label": "27B's preliminary Chatbot Arena score: No. 9"
+    }
+  },
+  "sections": [
+    {
+      "h": "TL;DR: what this report actually does",
+      "blocks": [
+        {
+          "p": "The Gemma 3 Technical Report was published by Google DeepMind's Gemma team in March 2025. It introduces the third-generation Gemma open-weight models in four sizes: 1B, 4B, 12B, and 27B. Compared with the previous generation covered in our Gemma 2 close read, it adds three things: **vision** (all models except 1B), **long context** (128K tokens; 32K for 1B), and **more languages**."
+        },
+        {
+          "p": "All three make inference memory balloon, especially long context. The report's most important change is meant to hold that down: the local-to-global attention layer ratio moves from 1:1 to 5:1, and the local window shrinks from 4096 to 1024. All sizes are still trained with knowledge distillation, but post-training gets a new recipe, with big gains in math, code, and multilingual ability."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "One-sentence version",
+            "text": "Gemma 3 uses a structure of five layers that see nearby context and one that sees the whole context to compress long-context KV cache to about one-fifth. It adds a frozen 400M-parameter vision encoder so the model can see, then uses distillation and a new post-training pipeline to push 27B into the preliminary Chatbot Arena top 10, ahead of the much larger DeepSeek-V3 and Llama 3.1 405B. On review, the Arena scores cited in the body don't match the report's own table, and the abstract's claims that \"4B can rival the previous 27B\" and \"27B is comparable to Gemini 1.5 Pro\" don't hold up well against its own benchmark table."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts to know before reading",
+            "list": [
+              "**Key-value (KV) cache**: when generating each new token, the model has to look back at all previous tokens. To avoid recomputing them, the keys and values for every previous token at every layer are stored: that is the KV cache. The longer the context, the more memory it uses—often more than the model itself.",
+              "**Local and global attention**: global layers attend to the whole context; local layers only look at a small recent sliding window. Local layers only need to store keys and values inside that window. Our Gemma 2 close read covered the earlier alternating approach.",
+              "**Quantization**: storing each parameter as 8 bits or 4 bits instead of 16 shrinks the model to half or a quarter its size, at the cost of a small precision loss."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Architecture: saving memory for long context",
+      "blocks": [
+        {
+          "p": "Gemma 3 is still a decoder-only Transformer, keeping grouped-query attention and dual pre-/post-normalization with RMSNorm. Compared with Gemma 2, there are three key changes:"
+        },
+        {
+          "p": "**5:1 local-to-global ratio**: every five local attention layers get one global attention layer, and the model starts with a local layer. The local window is only 1024 tokens. That leaves just one layer in six needing to store the full-context KV cache.",
+          "plain": {
+            "title": "Only a few layers read the whole context",
+            "text": "Gemma 2 alternated one nearby layer and one full-context layer. Gemma 3 switches to five consecutive nearby layers, then a global layer on the sixth—and the \"nearby\" span is also smaller.",
+            "pic": "gm3-ratio"
+          }
+        },
+        {
+          "p": "**How much memory is saved**: the report tested a 2B experimental model at 32K-token context. With all-global attention, the KV cache added 60% inference-memory overhead; moving to local-heavy attention with a 1024 window brought it under 15%. By our rough layer-count math, at 5:1 with a 1024 window, the KV cache is about one-fifth of the all-global figure.",
+          "plain": {
+            "title": "The cache shrinks to about one-fifth",
+            "text": "Global layers have to remember 30,000-plus tokens; local layers only about 1,000. Five local layers plus one global layer add up to about one-fifth as much to remember. (Our estimate, based on layer counts.)",
+            "pic": "gm3-kv"
+          }
+        },
+        {
+          "p": "**QK-norm replaces soft-capping**: the tanh soft cap on attention scores from Gemma 2 is gone. Queries and keys are normalized first instead (QK-norm), again for training stability."
+        },
+        {
+          "p": "**Where the long context comes from**: local layers keep their RoPE base at 10k; global layers raise the base from 10k to 1M. The models pre-train on 32K-token sequences, and in a final stage the 4B, 12B, and 27B models are extended to 128K by rescaling RoPE with positional interpolation and a scaling factor of 8. The report is candid that quality degrades quickly beyond 128K.",
+          "plain": {
+            "title": "Two position configurations, then one more stretch",
+            "text": "Layers that see nearby don't need a long ruler; layers that see the whole context get one. Pre-train on short sequences, then stretch the ruler at the end, and the model can read 100,000-plus tokens.",
+            "pic": "gm3-rope"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Parameter breakdown for the four sizes",
+            "subtitle": "From report Table 1, units in millions",
+            "columns": [
+              "",
+              "1B",
+              "4B",
+              "12B",
+              "27B"
+            ],
+            "rows": [
+              [
+                "Vision encoder",
+                "0",
+                "417",
+                "417",
+                "417"
+              ],
+              [
+                "Embedding parameters",
+                "302",
+                "675",
+                "1,012",
+                "1,416"
+              ],
+              [
+                "Non-embedding parameters",
+                "698",
+                "3,209",
+                "10,759",
+                "25,600"
+              ],
+              [
+                "Training tokens",
+                "2 trillion",
+                "4 trillion",
+                "12 trillion",
+                "14 trillion"
+              ]
+            ],
+            "note": "The 1B model has no vision encoder and handles text only. Training token counts exceed Gemma 2 in part because images were added."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Vision: a frozen visual encoder",
+      "blocks": [
+        {
+          "p": "**SigLIP encoder**: vision is handled by a 400M-parameter SigLIP encoder—a vision Transformer trained with a CLIP-style loss; see our CLIP and ViT close reads. The 4B, 12B, and 27B models share one, frozen during training. Input images are resized to 896 × 896, encoded, and condensed into a fixed 256 \"soft tokens\" before going to the language model. To reduce training costs, image embeddings are precomputed.",
+          "plain": {
+            "title": "Images first become 256 \"words\"",
+            "text": "However large the image, it is first resized to a fixed square, then translated into 256 vectors the model can read—like writing a picture into the sentence as 256 special words.",
+            "pic": "gm3-vision"
+          }
+        },
+        {
+          "p": "**Pan & Scan**: a fixed square resolution struggles with wide or high-resolution images; small text blurs and small objects disappear. Borrowing from the LLaVA approach, at inference the image is split into equal, non-overlapping crops, and each crop is fed to the encoder at 896 × 896. This is an inference-only optimization and can be disabled for speed.",
+          "plain": {
+            "title": "Long images are split into pieces and read separately",
+            "text": "A very wide photo of an invoice becomes illegible if squeezed into a square. Split it into two or three pieces, and each piece stays sharp.",
+            "pic": "gm3-panscan"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Gains from Pan & Scan",
+            "subtitle": "From report Table 8",
+            "columns": [
+              "Model",
+              "DocVQA",
+              "InfoVQA",
+              "TextVQA"
+            ],
+            "rows": [
+              [
+                "4B",
+                "72.8",
+                "44.1",
+                "58.9"
+              ],
+              [
+                "4B + Pan & Scan",
+                "81.0 (+8.2)",
+                "57.0 (+12.9)",
+                "60.8 (+1.9)"
+              ],
+              [
+                "27B",
+                "85.6",
+                "59.4",
+                "68.6"
+              ],
+              [
+                "27B + Pan & Scan",
+                "90.4 (+4.8)",
+                "76.4 (+17.0)",
+                "70.2 (+1.6)"
+              ]
+            ],
+            "note": "The largest gains come on InfoVQA—the task that requires reading text in images."
+          }
+        },
+        {
+          "p": "The report also tests encoder input resolution: on a short-trained 2B experimental model, raising the resolution from 256 to 896 lifts DocVQA from 31.9 to 59.8. A higher-resolution encoder outputs more vectors, which are then average-pooled back to 256."
+        }
+      ]
+    },
+    {
+      "h": "Training: distillation, multilingual data, and quantization",
+      "blocks": [
+        {
+          "p": "**Distillation with only 256 candidates**: at each position, 256 candidate tokens are sampled from the teacher's probability distribution according to probability. The student learns only the distribution over those 256; all other tokens' probabilities are set to zero, then the distribution is renormalized. The vocabulary has more than 260,000 tokens, so storing everything is too expensive—sampling saves substantial storage and compute.",
+          "plain": {
+            "title": "Only the teacher's favored 256 candidates are kept",
+            "text": "The teacher gives every one of the 260,000 tokens a probability, but most are negligible. Pick 256 according to probability, renormalize them to 100%, and the student can learn those alone. (Schematic.)",
+            "pic": "gm3-distill"
+          }
+        },
+        {
+          "p": "**Tokenizer switched to Gemini 2.0's**: the vocabulary is 262k, and it is more balanced for non-English languages. The training data adds more monolingual and parallel corpora, with a strategy inspired by Chung et al. to reduce language imbalance."
+        },
+        {
+          "p": "**Quantization-aware training (QAT)**: besides the raw weights, Google also releases quantized checkpoints. The approach is not simply rounding after training; the quantized model is fine-tuned for about 5000 steps with the original model's output probabilities as targets. The 27B model needs 54 GB in 16-bit but only 14.1 GB in 4-bit. Adding the 32K-token KV cache gives totals of 72.7 GB and 32.8 GB, respectively.",
+          "plain": {
+            "title": "4-bit storage fits on a single consumer GPU",
+            "text": "Quantization squeezes each parameter from 16 bits to 4 bits, cutting 27B weights from 54 GB to 14.1 GB—but long-context KV cache adds another 18.7 GB on top.",
+            "pic": "gm3-memory"
+          }
+        },
+        {
+          "p": "**Large teacher or small teacher?** The common view is that small models do best with smaller teachers. The report compares: with short training, the smaller teacher really is better; with longer training, the larger teacher overtakes it. The authors suspect earlier studies mostly ran short training, so the regularizing effect of a weaker teacher masked the better teacher's advantage.",
+          "plain": {
+            "title": "The longer you train, the more you should learn from the big teacher",
+            "text": "For short cramming, the small teacher keeps it simple and the student keeps up; for the long haul, the big teacher's broader knowledge wins. (Schematic; trend from report Figure 8.)",
+            "pic": "gm3-teacher"
+          }
+        },
+        {
+          "p": "**Post-training**: distillation continues from a larger instruction-tuned teacher, then reinforcement learning uses rewards from human-preference reward models (with the weights of several reward models averaged), code execution results, and ground-truth answers for math problems. The conversation format matches Gemma 2, but the report specifically warns: explicitly add the [BOS] token after tokenization—do not tokenize the text `[BOS]` as ordinary text."
+        }
+      ]
+    },
+    {
+      "h": "Evaluation: preliminary top 10 in Arena",
+      "blocks": [
+        {
+          "p": "**Chatbot Arena**: as of March 8, 2025, preliminary results give Gemma 3 27B a score of 1338 and 9th place, ahead of DeepSeek-V3 (1318; 671B total parameters) and Llama 3.1 405B (1269), and well above the previous generation Gemma 2 27B at 1220. The report cautions that these scores cover text conversation only, not visual ability.",
+          "plain": {
+            "title": "27B parameters, ranked above a 671B model",
+            "text": "In blind human ratings, Gemma 3 27B comes out ahead of DeepSeek-V3 and Llama 3.1 405B. But this is text chat only, and these are preliminary scores from the model's initial time on the board.",
+            "pic": "gm3-arena"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Selected benchmark results for instruction-tuned models",
+            "subtitle": "From report Table 6, zero-shot",
+            "columns": [
+              "Benchmark",
+              "Gemini 1.5 Pro",
+              "Gemma 2 27B",
+              "Gemma 3 4B",
+              "Gemma 3 27B"
+            ],
+            "rows": [
+              [
+                "MMLU-Pro",
+                "75.8",
+                "56.9",
+                "43.6",
+                "67.5"
+              ],
+              [
+                "LiveCodeBench",
+                "34.2",
+                "20.4",
+                "12.6",
+                "29.7"
+              ],
+              [
+                "GPQA Diamond",
+                "59.1",
+                "34.3",
+                "30.8",
+                "42.4"
+              ],
+              [
+                "SimpleQA",
+                "24.9",
+                "9.2",
+                "4.0",
+                "10.0"
+              ],
+              [
+                "Global MMLU-Lite",
+                "80.8",
+                "68.6",
+                "54.5",
+                "75.1"
+              ],
+              [
+                "MATH",
+                "86.5",
+                "55.6",
+                "75.6",
+                "89.0"
+              ],
+              [
+                "HiddenMath",
+                "52.0",
+                "14.8",
+                "43.0",
+                "60.3"
+              ],
+              [
+                "MMMU (vision)",
+                "65.9",
+                "—",
+                "48.8",
+                "64.9"
+              ]
+            ],
+            "note": "The report avoids direct comparison with external models because evaluation setups differ, and suggests readers follow third-party leaderboards."
+          }
+        },
+        {
+          "p": "The biggest change in this table is math: Gemma 3 4B scores 75.6 on MATH, above the previous generation 27B's 55.6; the 27B hits 89.0, beating Gemini 1.5 Pro. Multilingual ability (Global MMLU-Lite) and vision (MMMU) are also close to Gemini 1.5 Pro. But knowledge benchmarks (MMLU-Pro, GPQA, SimpleQA) still show a clear gap."
+        }
+      ]
+    },
+    {
+      "h": "Memorization and safety",
+      "blocks": [
+        {
+          "p": "**Memorization**: the method is the same as Gemma 2: give the model the first 50 tokens of training data and see whether it can produce the next 50. Gemma 3's memorization rate is far lower than earlier Gemma and Gemini models. Approximate memorization (allowing 10% edit distance) is on average about 24 times the verbatim rate; no personal information was detected in outputs classified as memorized."
+        },
+        {
+          "p": "**Safety evaluation**: the report says that, under the principle that adequately testing a stronger model generally says enough about weaker models, this round is deliberately light: a baseline violation-rate test, plus chemistry, biology, radiological, and nuclear knowledge tests prompted by stronger STEM performance. The conclusion is that knowledge in those areas is low. Next to the detailed cyber offense/defense, self-replication, and persuasion experiments in the Gemma 2 report, this section is much shorter."
+        },
+        {
+          "p": "The report also mentions ShieldGemma 2, built on Gemma 3: a 4B image safety classifier that tags images for dangerous content, sexual content, violence, and similar categories."
+        }
+      ]
+    },
+    {
+      "h": "Hand calculations and verification",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Training chip allocation",
+            "subtitle": "From report Table 2; products computed here",
+            "columns": [
+              "Model",
+              "Chips",
+              "Data × sequence × replica",
+              "Product"
+            ],
+            "rows": [
+              [
+                "1B",
+                "512 TPUv5e",
+                "16 × 16 × 2",
+                "512"
+              ],
+              [
+                "4B",
+                "2,048 TPUv5e",
+                "16 × 16 × 8",
+                "2048"
+              ],
+              [
+                "12B",
+                "6,144 TPUv4",
+                "16 × 16 × 24",
+                "6144"
+              ],
+              [
+                "27B",
+                "6,144 TPUv5p",
+                "24 × 8 × 32",
+                "6144"
+              ]
+            ],
+            "note": "All four products equal the chip count."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "KV cache estimates and consistency with Table 3",
+            "subtitle": "Calculations by this site",
+            "columns": [
+              "Item",
+              "Our result",
+              "Notes"
+            ],
+            "rows": [
+              [
+                "5:1 ratio, 1024 window, 32K context",
+                "About 19% of all-global",
+                "1/6 + 5/6 × 1024/32768"
+              ],
+              [
+                "Same structure, 128K context",
+                "About 17%",
+                "The longer the context, the more you save"
+              ],
+              [
+                "Gemma 2's 1:1 ratio, 4096 window, 32K context",
+                "About 56%",
+                "1/2 + 1/2 × 4096/32768"
+              ],
+              [
+                "KV cache for 27B in Table 3 (with cache minus without)",
+                "18.7 GB in all four formats",
+                "KV cache does not change with weight format"
+              ],
+              [
+                "KV cache for 4B and 12B in Table 3",
+                "4.7 GB, 14.9 GB",
+                "Also identical across all four formats"
+              ]
+            ],
+            "note": "Table 3 says the KV cache is quantized to 8 bits, so the cache size is the same across all four columns—consistent."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other checks",
+            "subtitle": "Calculations by this site",
+            "columns": [
+              "Item",
+              "Our result",
+              "The report says"
+            ],
+            "rows": [
+              [
+                "Vocabulary size",
+                "262,144 = 256 × 1024",
+                "Table 1 says 256k, the tokenizer section says 262k—the same number."
+              ],
+              [
+                "1B embedding parameters ÷ 262,144",
+                "1,152; divides exactly",
+                "—"
+              ],
+              [
+                "4B, 12B, 27B embedding parameters ÷ 262,144",
+                "About 2,575, 3,860, and 5,402; not exact",
+                "The 'embedding parameters' in Table 1 may include other components; the report doesn't specify."
+              ],
+              [
+                "Training tokens ÷ (language model parameters × 20)",
+                "1B ~100x; 4B and 12B ~51x; 27B ~26x",
+                "The report doesn't give this ratio"
+              ],
+              [
+                "Pan & Scan gains in Table 8",
+                "+8.2, +12.9, +1.9, +4.8, +17.0, +1.6",
+                "Consistent"
+              ],
+              [
+                "16-bit weight sizes in Table 3",
+                "1B 2.0; 4B 7.8–8.6; 12B 23.5–24.4; 27B 54.0–54.9 GB",
+                "2.0, 8.0, 24.0, 54.0—roughly parameters × 2 bytes"
+              ]
+            ],
+            "note": "For the 16-bit sizes, the lower end counts only the language model; the upper end adds the 400M-parameter vision encoder."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**Smaller derivatives**: Google later added Gemma 3n for phones and other devices, plus an even smaller 270M version in the Gemma 3 family, continuing the practical-size direction.",
+            "**Quantized releases become the norm**: this report released QAT weights alongside raw weights; since then, official 4-bit versions of open models have become common.",
+            "**Local-attention-heavy designs**: the idea of using many local attention layers with a few global layers to shrink the KV cache has shown up in later open models."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth flagging",
+      "blocks": [
+        {
+          "list": [
+            "**The Arena scores cited in the body don't match Table 5**: the body says Gemma 3 beats 'LLaMA 3 405B (1257)' and 'Qwen2.5-70B (1257)'. In Table 5, Llama 3.1 405B is 1269; 1257 belongs to Llama 3.3 70B and Qwen2.5-72B, and the Qwen model is 72B, not 70B.",
+            "**The abstract's two 'comparable' claims are optimistic**: the abstract says Gemma 3 4B can rival Gemma 2 27B and that Gemma 3 27B is comparable to Gemini 1.5 Pro. By Table 6, the 4B wins only 3 of 9 benchmarks where both have scores (MATH, HiddenMath, FACTS); the 27B beats Gemini 1.5 Pro on only 2 of 10 benchmarks, MATH and HiddenMath, ties on Bird-SQL, and is lower on the other 7, including by 16.7 points on GPQA and 14.9 points on SimpleQA.",
+            "**The same benchmark shows different numbers in two tables**: both Table 6 and appendix Table 18 include LiveCodeBench and HiddenMath, but the numbers differ. For Gemma 3 27B, LiveCodeBench is 29.7 in Table 6 and 39.0 in Table 18; HiddenMath is 60.3 and 56.0. The report doesn't explain the discrepancy; it may reflect different versions or time periods of the questions.",
+            "**The local-to-global ratio is written backwards**: Figure 4's caption says '1:1 and 1:3 local-to-global', but the legend reads L:G=3:1; Section 5.2 also says '1:3 with a 1024 window'. By the convention used throughout the report (5:1 is local-to-global), this should be 3:1.",
+            "**Which model was Pan & Scan tested on?** The Table 8 caption says the measurements come from a 'pre-trained checkpoint', but the body says the comparison uses the '27B IT model', meaning the instruction-tuned version.",
+            "**The safety evaluation is clearly scaled back**: the Gemma 2 report had four classes of dangerous-capability experiments: cyber offense/defense, code vulnerabilities, self-replication, and persuasion. Gemma 3 keeps only the chemistry, biology, radiological, and nuclear knowledge tests. The report justifies this with 'adequately evaluating a stronger model is enough to cover weaker models', but it doesn't say which stronger model or which evaluation it refers to.",
+            "**Beyond 128K, performance degrades quickly**: the report's own Figure 7 shows the model generalizes to 128K tokens, but falls off rapidly beyond that. Don't expect configuration tweaks alone to make it read longer text."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we checked and that check out",
+            "list": [
+              "For all four models in Table 2, 'data × sequence × replica' equals the chip count.",
+              "KV cache sizes in Table 3 are identical across all four weight formats (1B 0.9, 4B 4.7, 12B 14.9, 27B 18.7 GB).",
+              "All six gain numbers in Table 8 equal the difference between the two rows.",
+              "The 1B embedding parameters exactly equal 262,144 × 1,152.",
+              "256k and 262k both refer to 262,144 tokens."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Test yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Why did Gemma 3 change the local-to-global layer ratio from 1:1 to 5:1?",
+            "options": [
+              "So it can see images.",
+              "To reduce the memory used by the KV cache during long context.",
+              "To make training converge faster.",
+              "To be compatible with the new tokenizer."
+            ],
+            "answer": 1,
+            "why": "Only global layers have to store the KV cache for the full context, so fewer global layers save a lot of memory."
+          }
+        },
+        {
+          "quiz": {
+            "q": "How are images passed to the language model in Gemma 3?",
+            "options": [
+              "One token per pixel.",
+              "The SigLIP encoder compresses each image into a fixed 256 soft tokens.",
+              "They are first converted into a text description.",
+              "The number of tokens varies with image size."
+            ],
+            "answer": 1,
+            "why": "Images are resized to 896 × 896 and compressed into 256 vectors."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does the report conclude about the large-teacher vs. small-teacher question?",
+            "options": [
+              "Always use a small teacher.",
+              "Always use a large teacher.",
+              "With short training, a small teacher is better; with long training, a large teacher is better.",
+              "Teacher size makes no difference."
+            ],
+            "answer": 2,
+            "why": "The trend reverses with training length."
+          }
+        },
+        {
+          "quiz": {
+            "q": "For 27B in Table 3, about how much memory do 4-bit quantized weights plus the 32K-token KV cache take in total?",
+            "options": [
+              "14.1 GB",
+              "18.7 GB",
+              "32.8 GB",
+              "72.7 GB"
+            ],
+            "answer": 2,
+            "why": "Weights 14.1 GB; KV cache 18.7 GB."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does the 5:1 structure save a larger share of memory as context grows?",
+            "Why does Pan & Scan help most on tasks that require reading text in images?",
+            "When distillation keeps only 256 candidate tokens, what information is lost?",
+            "Why doesn't a high Arena ranking mean the model is strong on every benchmark?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Gemma 3 Technical Report (arXiv:2503.19786v1)",
+      "publisher": "arXiv",
+      "date": "2025-03-25",
+      "url": "https://arxiv.org/abs/2503.19786"
+    },
+    "note": "This article is based on the first arXiv version. The KV cache ratios, chip products, exact divisibility of embedding-parameter counts, training-token multiples, and benchmark win/loss tallies were computed by this site. Later developments such as Gemma 3n and the 270M version come from public sources and are not in this report. Table 5 and Table 6 include models such as Claude 3.7 Sonnet, but they are not the main comparison targets here."
+  },
+  "claims": [
+    {
+      "text": "1B to 27B",
+      "value": "27 billion",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "in scale from 1 to 27 billion parameters. This version introduces vision understanding abilities, a wider",
+      "as_written": "27B"
+    },
+    {
+      "text": "At least 128K",
+      "value": "128K",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "coverage of languages and longer context – at least 128K tokens. We also change the architecture of",
+      "as_written": "128K"
+    },
+    {
+      "text": "256 vectors",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "the vision embeddings into a fixed size of 256",
+      "as_written": "256"
+    },
+    {
+      "text": "Local window 1024",
+      "value": "1024",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "layer, and assign a smaller span of only 1024",
+      "as_written": "1024"
+    },
+    {
+      "text": "5:1",
+      "value": "5",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1 global for every 5 local layers.",
+      "as_written": "5:1"
+    },
+    {
+      "text": "Gemma 2 window 4096",
+      "value": "4096",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "The “1:1, sw=4096” is used",
+      "as_written": "4096"
+    },
+    {
+      "text": "Vision encoder 417M",
+      "value": "417M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "417M",
+      "as_written": "417"
+    },
+    {
+      "text": "1B embedding parameters 302M",
+      "value": "302M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "302M",
+      "as_written": "302"
+    },
+    {
+      "text": "4B embedding parameters 675M",
+      "value": "675M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "675M",
+      "as_written": "675"
+    },
+    {
+      "text": "12B embedding parameters 1,012M",
+      "value": "1,012M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1,012M",
+      "as_written": "1,012"
+    },
+    {
+      "text": "27B embedding parameters 1,416M",
+      "value": "1,416M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1,416M",
+      "as_written": "1,416"
+    },
+    {
+      "text": "1B non-embedding parameters 698M",
+      "value": "698M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "698M",
+      "as_written": "698"
+    },
+    {
+      "text": "4B non-embedding parameters",
+      "value": "3,209M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "3,209M",
+      "as_written": "3,209"
+    },
+    {
+      "text": "12B non-embedding parameters",
+      "value": "10,759M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "10,759M",
+      "as_written": "10,759"
+    },
+    {
+      "text": "27B non-embedding parameters",
+      "value": "25,600M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "25,600M",
+      "as_written": "25,600"
+    },
+    {
+      "text": "256k",
+      "value": "256k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Our vocabulary has 256k entries.",
+      "as_written": "256k"
+    },
+    {
+      "text": "262k",
+      "value": "262k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "vocabulary has 262k entries. This tokenizer is",
+      "as_written": "262k"
+    },
+    {
+      "text": "1B 32K",
+      "value": "32K",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "the 1B model that has 32K. We increase RoPE base",
+      "as_written": "32K"
+    },
+    {
+      "text": "RoPE base 10k to 1M",
+      "value": "1M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "frequency from 10k to 1M on global self-attention",
+      "as_written": "1M"
+    },
+    {
+      "text": "Local RoPE base 10k",
+      "value": "10k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "frequency from 10k to 1M on global self-attention",
+      "as_written": "10k"
+    },
+    {
+      "text": "Vocabulary of more than 260,000",
+      "value": "262k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "vocabulary has 262k entries. This tokenizer is",
+      "as_written": "260,000"
+    },
+    {
+      "text": "DeepSeek-V3 671B",
+      "value": "671B",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "671B/37B",
+      "as_written": "671B"
+    },
+    {
+      "text": "400M SigLIP",
+      "value": "400M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Vision encoder. We use a 400M variant of the",
+      "as_written": "400M"
+    },
+    {
+      "text": "896 × 896",
+      "value": "896",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Gemma vision encoder takes as input square images resized to 896 x 896, and is finetuned on",
+      "as_written": "896"
+    },
+    {
+      "text": "14T and 12T",
+      "value": "14T",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "we train on 14T tokens for Gemma 3 27B, 12T",
+      "as_written": "14 trillion"
+    },
+    {
+      "text": "4T and 2T",
+      "value": "4T",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "for the 12B version, 4T for the 4B, and 2T tokens for the 1B. The increase in tokens accounts",
+      "as_written": "4 trillion"
+    },
+    {
+      "text": "256 logits",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Distillation. We sample 256 logits per token,",
+      "as_written": "256"
+    },
+    {
+      "text": "About 5,000 steps",
+      "value": "5,000",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "typically 5,000, using Quantization Aware Training (QAT) (Jacob et al., 2018). We use probabilities from the non-quantized checkpoint as",
+      "as_written": "5000"
+    },
+    {
+      "text": "27B bf16 54.0",
+      "value": "54.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "54.0",
+      "as_written": "54"
+    },
+    {
+      "text": "27B int4 14.1",
+      "value": "14.1",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "14.1",
+      "as_written": "14.1"
+    },
+    {
+      "text": "+KV 72.7",
+      "value": "72.7",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "72.7",
+      "as_written": "72.7"
+    },
+    {
+      "text": "int4 +KV 32.8",
+      "value": "32.8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "32.8",
+      "as_written": "32.8"
+    },
+    {
+      "text": "Arena 1338",
+      "value": "1338",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "IT (1338) is among the top 10 best models, with a",
+      "as_written": "1338"
+    },
+    {
+      "text": "DeepSeek-V3 1318",
+      "value": "1318",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "as DeepSeek-V3 (1318), LLaMA 3 405B (1257),",
+      "as_written": "1318"
+    },
+    {
+      "text": "Qwen2.5-70B 1257",
+      "value": "1257",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "and Qwen2.5-70B (1257), which are much larger",
+      "as_written": "1257"
+    },
+    {
+      "text": "Gemma 2 1220",
+      "value": "1220",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "models. Finally, the Elo of Gemma 3 is significantly higher than Gemma 2, at 1220. Note that",
+      "as_written": "1220"
+    },
+    {
+      "text": "Llama 3.1 405B 1269",
+      "value": "1269",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1269",
+      "as_written": "1269"
+    },
+    {
+      "text": "March 8",
+      "value": "March 8, 2025",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "results received on March 8, 2025.",
+      "as_written": "March 8"
+    },
+    {
+      "text": "60% and 15%",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "60%, while this is reduced to less than 15% with",
+      "as_written": "60%"
+    },
+    {
+      "text": "Scaling factor 8",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "find a scaling factor of 8 to work well in practice.",
+      "as_written": "8"
+    },
+    {
+      "text": "Pan & Scan +17.0",
+      "value": "17.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "(+17.0)",
+      "as_written": "+17.0"
+    },
+    {
+      "text": "Pan & Scan +8.2",
+      "value": "8.2",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "(+8.2)",
+      "as_written": "+8.2"
+    },
+    {
+      "text": "DocVQA 31.9 to 59.8",
+      "value": "59.8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "59.8",
+      "as_written": "59.8"
+    },
+    {
+      "text": "DocVQA 31.9",
+      "value": "31.9",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "31.9",
+      "as_written": "31.9"
+    },
+    {
+      "text": "About 24×",
+      "value": "24x",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "memorization of roughly 24x on average.",
+      "as_written": "24×"
+    },
+    {
+      "text": "ShieldGemma 2 4B",
+      "value": "4B",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "models drive a number of socially beneficial applications, such as our own ShieldGemma 2, a 4B",
+      "as_written": "4B"
+    },
+    {
+      "text": "MATH 75.6",
+      "value": "75.6",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "75.6",
+      "as_written": "75.6"
+    },
+    {
+      "text": "MATH 55.6",
+      "value": "55.6",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "55.6",
+      "as_written": "55.6"
+    },
+    {
+      "text": "MATH 89.0",
+      "value": "89.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "89.0",
+      "as_written": "89.0"
+    },
+    {
+      "text": "LCB 39.0",
+      "value": "39.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "39.0",
+      "as_written": "39.0"
+    },
+    {
+      "text": "HiddenMath 56.0",
+      "value": "56.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "56.0",
+      "as_written": "56.0"
+    },
+    {
+      "text": "Table 8 caption",
+      "value": "pre-trained checkpoint",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "pre-trained checkpoint. Boosts are on tasks associated with images with varying aspect ratios, or",
+      "as_written": "pre-trained checkpoint"
+    },
+    {
+      "text": "50 tokens",
+      "value": "50",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "content using a prefix of length 50 and a suffix of",
+      "as_written": "50"
+    },
+    {
+      "text": "10% edit distance",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "if they match up to an edit distance of 10%.",
+      "as_written": "10%"
+    },
+    {
+      "text": "The abstract's 'comparable'",
+      "value": "Gemini-1.5-Pro",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "competitive with Gemma2-27B-IT and Gemma3-27B-IT comparable to Gemini-1.5-Pro",
+      "as_written": "'comparable'"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "2c261cd4b2bf7b48"
+}
