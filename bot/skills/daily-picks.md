@@ -8,9 +8,7 @@
 
 1. 同步：`git switch main && git pull -q && git -C data pull -q --rebase`。
 2. 看状态：`node scripts/bot.mjs status`。
-3. **补抓浏览器才能看的站**。用浏览器打开下面几个列表页，找最近 48 小时的新发布：
-   - Qwen 博客 https://qwen.ai/blog
-   - MiniMax 新闻 https://www.minimax.io/news
+3. **补抓浏览器才能看的站**。Qwen（官方 RSS）、MiniMax 中文博客、DeepSeek 新闻页已由脚本自动抓取，不必再例行打开；只在源健康报警或怀疑漏抓时去核对。用浏览器打开下面几个列表页，找最近 48 小时的新发布：
    - 字节 Seed 博客 https://research.doubao.com/blog
    - 腾讯混元 HY https://hy.tencent.ai
 
