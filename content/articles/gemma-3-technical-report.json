@@ -1,0 +1,987 @@
+{
+  "slug": "gemma-3-technical-report",
+  "category": "paper",
+  "publisher": "Google DeepMind",
+  "date": "2025-03-12",
+  "title": "精读《Gemma 3》：五层局部配一层全局，把长上下文的显存压到约五分之一",
+  "summary": "Gemma 3 加上了看图、12.8 万 token 长上下文和更多语言，靠“五层局部注意力配一层全局”压住显存，27B 初步进了 Chatbot Arena 前十。我们算回了芯片分配和显存表，也发现正文引用的 Arena 分数和表格不符，摘要的“相当”在它自己的基准表里站不太住。",
+  "ai_summary": "《Gemma 3 Technical Report》（Google DeepMind，2025）介绍了 1B 到 27B 四个开放权重模型。新版本加入 4 亿参数的冻结 SigLIP 视觉编码器（图片压成 256 个 token）、12.8 万 token 上下文和更好的多语言支持；为控制键值缓存，局部和全局注意力层改为五比一，局部窗口缩到 1024，并用 QK-norm 取代软上限。所有模型都用知识蒸馏训练，并发布量化感知训练的 4 位版本。27B 在 Chatbot Arena 初步得 1338 分，排名第 9；数学能力大幅提升，知识型基准仍落后于 Gemini 1.5 Pro。",
+  "brief": [
+    "问题：怎样让能在单卡上跑的开放模型也能看图、读十几万字、支持更多语言，而显存不爆？",
+    "方法：五层局部注意力（窗口 1024）配一层全局；冻结的 SigLIP 编码器把图片压成 256 个 token；蒸馏只取 256 个候选词；发布量化感知训练的 4 位权重。",
+    "结果：27B 在 Arena 初步得 1338 分，排第 9；MATH 从上一代 27B 的 55.6 升到 89.0；4 位量化后 27B 权重 14.1 GB。",
+    "细节：正文引用的 Arena 分数与表 5 不符；摘要的两处“相当”在表 6 里大多不成立；同一基准在两张表里数字不同。"
+  ],
+  "paper": {
+    "title": "Gemma 3 Technical Report",
+    "authors": "Gemma Team, Google DeepMind",
+    "org": "Google DeepMind",
+    "venue": "技术报告（arXiv 预印本）",
+    "year": 2025,
+    "arxiv": "2503.19786",
+    "url": "https://arxiv.org/abs/2503.19786"
+  },
+  "cover": {
+    "headline": "五比一局部注意力 · 看图",
+    "highlight": "为长上下文省显存",
+    "big": {
+      "value": "1338",
+      "unit": "Elo",
+      "label": "27B 在 Chatbot Arena 的初步得分，排第 9"
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这篇报告到底做了什么",
+      "blocks": [
+        {
+          "p": "《Gemma 3 Technical Report》是 Google DeepMind 的 Gemma 团队在 2025 年 3 月发布的技术报告，介绍第三代 Gemma 开放权重模型：1B、4B、12B、27B 四个尺寸。和《Gemma 2》精读讲的上一代相比，它补上了三样东西：**看图**（1B 以外的版本）、**长上下文**（12.8 万 token，1B 是 3.2 万）、**更多语言**。"
+        },
+        {
+          "p": "这三样都会让推理时的显存暴涨，尤其是长上下文。报告最核心的一处改动就是为了压住显存：把“局部注意力层”和“全局注意力层”的比例从一比一改成五比一，局部窗口也从 4096 缩到 1024。所有尺寸照旧用知识蒸馏训练，后训练换了一套新流程，数学、代码、多语言都涨了一大截。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "Gemma 3 用“五层只看附近、一层看全局”的结构把长上下文的键值缓存压到原来的约五分之一，加一个冻结的 4 亿参数视觉编码器让模型能看图，再用蒸馏和新的后训练流程，让 27B 在 Chatbot Arena 的初步排名里进了前十，高于大得多的 DeepSeek-V3 和 Llama 3.1 405B。复核时我们发现，正文引用的 Arena 分数和它自己的表对不上，摘要里“4B 能和上一代 27B 一较高下”“27B 能和 Gemini 1.5 Pro 相当”的说法，在它自己的基准表里也站不太住。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**键值缓存（KV cache）**：模型生成每个新词时，要回头看前面所有词。为了不重复计算，前面每个词在每一层的“键”和“值”都存着，这就是键值缓存。上下文越长，它占的显存越多，常常比模型本身还大。",
+              "**局部和全局注意力**：全局层看整段上下文；局部层只看最近的一小段（滑动窗口）。局部层只需要存窗口内的键值。《Gemma 2》精读讲过两种层交替的做法。",
+              "**量化**：把每个参数从 16 位存成 8 位或 4 位，模型体积缩小到一半或四分之一，代价是精度略降。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "架构：为长上下文省显存",
+      "blocks": [
+        {
+          "p": "Gemma 3 仍是只有解码器的 Transformer，沿用分组查询注意力和前后双重 RMSNorm。和 Gemma 2 相比，有三处关键变化："
+        },
+        {
+          "p": "**五比一的局部和全局**：每五层局部注意力配一层全局注意力，模型第一层是局部层；局部窗口只有 1024 个 token。这样只有六分之一的层需要存整段上下文的键值。",
+          "plain": {
+            "title": "只有少数几层看全文",
+            "text": "Gemma 2 是一层看附近、一层看全文，交替出现；Gemma 3 改成连续五层只看附近，第六层才看全文，而且“附近”的范围也缩小了。",
+            "pic": "gm3-ratio"
+          }
+        },
+        {
+          "p": "**省下多少显存**：报告用 2B 的实验模型测过，在 3.2 万 token 的上下文下，全部用全局注意力时键值缓存会让推理显存多出 60%，改成局部为主、窗口 1024 后不到 15%。我们按层数比例粗算：五比一、窗口 1024 时，键值缓存大约只有全部全局时的五分之一。",
+          "plain": {
+            "title": "缓存缩到大约五分之一",
+            "text": "全局层要记住三万多个词，局部层只记一千个。五层局部加一层全局，总共要记的东西大约只剩原来的五分之一。（本站按层数估算。）",
+            "pic": "gm3-kv"
+          }
+        },
+        {
+          "p": "**用 QK-norm 取代软上限**：Gemma 2 给注意力分数加的 tanh 软上限被去掉，改成对查询和键先做归一化（QK-norm），同样是为了让训练稳定。"
+        },
+        {
+          "p": "**长上下文怎么来的**：局部层的旋转位置编码（RoPE）基数保持 1 万，全局层的基数从 1 万提高到 100 万。模型先在 3.2 万 token 的序列上预训练，最后阶段再把 4B、12B、27B 扩到 12.8 万，用位置插值重新缩放 RoPE，缩放因子取 8。报告也坦白：超过 12.8 万之后，效果会很快变差。",
+          "plain": {
+            "title": "两种位置设置，再拉长一次",
+            "text": "看附近的层不需要很长的“尺子”，看全文的层换了一把更长的尺子。先在短文本上练，最后再把尺子拉长，就能读十几万字。",
+            "pic": "gm3-rope"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "四个尺寸的参数构成",
+            "subtitle": "摘自报告表 1，单位：百万",
+            "columns": [
+              "",
+              "1B",
+              "4B",
+              "12B",
+              "27B"
+            ],
+            "rows": [
+              [
+                "视觉编码器",
+                "0",
+                "417",
+                "417",
+                "417"
+              ],
+              [
+                "词表参数",
+                "302",
+                "675",
+                "1,012",
+                "1,416"
+              ],
+              [
+                "非词表参数",
+                "698",
+                "3,209",
+                "10,759",
+                "25,600"
+              ],
+              [
+                "训练 token",
+                "2 万亿",
+                "4 万亿",
+                "12 万亿",
+                "14 万亿"
+              ]
+            ],
+            "note": "1B 没有视觉编码器，只能处理文字。训练 token 比 Gemma 2 多，一部分是因为加进了图片。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "看图：一个冻结的视觉编码器",
+      "blocks": [
+        {
+          "p": "**SigLIP 编码器**：视觉部分是一个 4 亿参数的 SigLIP 编码器（用类似 CLIP 的方法训练的视觉 Transformer，站内有《CLIP》精读和《ViT》精读），4B、12B、27B 共用同一个，训练时保持冻结。输入图片统一缩放到 896 × 896，编码后压缩成固定的 256 个“软 token”，再交给语言模型。为了省训练成本，每张图的编码都提前算好。",
+          "plain": {
+            "title": "图片先变成 256 个“词”",
+            "text": "不管图片多大，都先缩成一样大的正方形，再翻译成 256 个模型能读的向量，像把一张图写成 256 个特殊的词放进句子里。",
+            "pic": "gm3-vision"
+          }
+        },
+        {
+          "p": "**平移扫描（Pan & Scan）**：固定的正方形分辨率处理不好长条图片和高清图，小字会糊掉、小东西会消失。报告借鉴《LLaVA》精读讲的做法，推理时把图片切成大小相同、互不重叠的几块，每块单独以 896 × 896 送进编码器。这只在推理时用，可以关掉换速度。",
+          "plain": {
+            "title": "长图切成几块分别看",
+            "text": "一张很宽的发票照片，直接缩成正方形字就看不清了。切成两三块分别看，每块都保持清晰。",
+            "pic": "gm3-panscan"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "平移扫描带来的提升",
+            "subtitle": "摘自报告表 8",
+            "columns": [
+              "模型",
+              "DocVQA",
+              "InfoVQA",
+              "TextVQA"
+            ],
+            "rows": [
+              [
+                "4B",
+                "72.8",
+                "44.1",
+                "58.9"
+              ],
+              [
+                "4B + 平移扫描",
+                "81.0（+8.2）",
+                "57.0（+12.9）",
+                "60.8（+1.9）"
+              ],
+              [
+                "27B",
+                "85.6",
+                "59.4",
+                "68.6"
+              ],
+              [
+                "27B + 平移扫描",
+                "90.4（+4.8）",
+                "76.4（+17.0）",
+                "70.2（+1.6）"
+              ]
+            ],
+            "note": "提升最大的是信息图问答（InfoVQA），也就是要读图里文字的任务。"
+          }
+        },
+        {
+          "p": "报告还测了视觉编码器的输入分辨率：在一个短训练的 2B 实验模型上，分辨率从 256 提到 896，DocVQA 从 31.9 升到 59.8。高分辨率的编码器输出更多向量，再用平均池化压回 256 个。"
+        }
+      ]
+    },
+    {
+      "h": "训练：蒸馏、多语言和量化",
+      "blocks": [
+        {
+          "p": "**蒸馏只取 256 个候选**：每个位置，从老师的概率分布里按概率抽 256 个候选词，学生只学这 256 个上的分布，其余词的概率设为零、再重新归一化。词表有 26 万多个词，全部存下来太贵，抽样能省下大量存储和计算。",
+          "plain": {
+            "title": "只记老师最看好的 256 个答案",
+            "text": "老师对 26 万个词都有一个概率，大多数小得可以忽略。只按概率挑 256 个、把它们的比例重新算成一百分，学生学这些就够了。（示意图。）",
+            "pic": "gm3-distill"
+          }
+        },
+        {
+          "p": "**分词器换成 Gemini 2.0 的**：词表 262k，对非英语语言更均衡。训练数据里加了更多单语和平行语料，并用一种参考 Chung 等人工作的策略缓解不同语言数据量的不平衡。"
+        },
+        {
+          "p": "**量化感知训练（QAT）**：除了原始权重，Google 还发布了量化版本。做法不是训练完直接截断精度，而是用量化后的模型再微调约 5000 步，以原始模型的输出概率为目标。27B 用 16 位存需要 54 GB，换成 4 位只要 14.1 GB；加上 3.2 万 token 的键值缓存，分别是 72.7 GB 和 32.8 GB。",
+          "plain": {
+            "title": "四位存储，一张消费级显卡就能放下",
+            "text": "量化把每个参数从 16 位压到 4 位，27B 的权重从 54 GB 降到 14.1 GB，但长上下文的键值缓存还要另算 18.7 GB。",
+            "pic": "gm3-memory"
+          }
+        },
+        {
+          "p": "**大老师还是小老师**：一个常见的说法是，训练小模型最好用小一点的老师。报告做了对比：训练时间短时，小老师确实更好；训练时间一长，大老师反超。作者猜测，之前的研究多在短训练下做，用差一点的老师带来的“正则化”效果盖过了好老师的优势。",
+          "plain": {
+            "title": "练得越久，越该跟大老师学",
+            "text": "短时间突击，小老师讲得浅，学生更容易跟上；长期学下去，还是大老师懂得多更有用。（示意图，趋势来自报告图 8。）",
+            "pic": "gm3-teacher"
+          }
+        },
+        {
+          "p": "**后训练**：用更大的指令微调模型做老师继续蒸馏，再做强化学习，奖励来自人类偏好训练的奖励模型（多个奖励模型的权重平均）、代码执行结果，以及数学题的标准答案。对话格式和 Gemma 2 相同，但报告特别提醒：文本开头要显式加上 [BOS] 符号，不能把字符串 “[BOS]” 当普通文字写进去。"
+        }
+      ]
+    },
+    {
+      "h": "评测：初步进了 Arena 前十",
+      "blocks": [
+        {
+          "p": "**Chatbot Arena**：截至 2025 年 3 月 8 日的初步结果，Gemma 3 27B 得 1338 分，排第 9，高于 DeepSeek-V3（1318，总参数 6710 亿）和 Llama 3.1 405B（1269），也明显高于上一代 Gemma 2 27B 的 1220。报告提醒，这些分数只看文字对话，不涉及看图能力。",
+          "plain": {
+            "title": "二百七十亿参数，排在六千多亿参数前面",
+            "text": "真人盲评里，Gemma 3 27B 被评得比 DeepSeek-V3 和 Llama 3.1 405B 都好。不过这只是文字聊天，而且是刚上榜时的初步分数。",
+            "pic": "gm3-arena"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "指令微调模型的基准成绩（节选）",
+            "subtitle": "摘自报告表 6，零样本",
+            "columns": [
+              "基准",
+              "Gemini 1.5 Pro",
+              "Gemma 2 27B",
+              "Gemma 3 4B",
+              "Gemma 3 27B"
+            ],
+            "rows": [
+              [
+                "MMLU-Pro",
+                "75.8",
+                "56.9",
+                "43.6",
+                "67.5"
+              ],
+              [
+                "LiveCodeBench",
+                "34.2",
+                "20.4",
+                "12.6",
+                "29.7"
+              ],
+              [
+                "GPQA Diamond",
+                "59.1",
+                "34.3",
+                "30.8",
+                "42.4"
+              ],
+              [
+                "SimpleQA",
+                "24.9",
+                "9.2",
+                "4.0",
+                "10.0"
+              ],
+              [
+                "Global MMLU-Lite",
+                "80.8",
+                "68.6",
+                "54.5",
+                "75.1"
+              ],
+              [
+                "MATH",
+                "86.5",
+                "55.6",
+                "75.6",
+                "89.0"
+              ],
+              [
+                "HiddenMath",
+                "52.0",
+                "14.8",
+                "43.0",
+                "60.3"
+              ],
+              [
+                "MMMU（看图）",
+                "65.9",
+                "—",
+                "48.8",
+                "64.9"
+              ]
+            ],
+            "note": "报告说不和外部模型直接比较，因为各家评测设置不同，建议读者看第三方排行榜。"
+          }
+        },
+        {
+          "p": "这张表最大的变化在数学：Gemma 3 4B 的 MATH 是 75.6，高于上一代 27B 的 55.6；27B 达到 89.0，超过 Gemini 1.5 Pro。多语言（Global MMLU-Lite）和看图（MMMU）也接近 Gemini 1.5 Pro。但知识型的基准（MMLU-Pro、GPQA、SimpleQA）差距仍然明显。"
+        }
+      ]
+    },
+    {
+      "h": "记忆和安全",
+      "blocks": [
+        {
+          "p": "**记忆**：方法同 Gemma 2，给模型 50 个 token 的训练数据开头，看它能不能续出后 50 个。Gemma 3 的记忆率比此前的 Gemma 和 Gemini 模型都低得多；近似记忆（允许 10% 编辑距离）平均是逐字记忆的约 24 倍；在被判为记忆的输出里，没有检出任何个人信息。"
+        },
+        {
+          "p": "**安全评估**：报告说，按“充分评估了更强的模型，通常就足以说明较弱的模型”的原则，这次只做了精简的评估：基线的违规率测试，以及因为理科能力提升而专门做的化学、生物、放射性和核知识测试，结论是这些领域的知识水平低。和 Gemma 2 报告里详细的网络攻防、自我复制、说服力实验相比，这一部分短了很多。"
+        },
+        {
+          "p": "报告还提到基于 Gemma 3 做的 ShieldGemma 2：一个 4B 的图像安全分类器，给图片打上危险内容、色情、暴力等标签。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "训练用的芯片分配",
+            "subtitle": "摘自报告表 2，乘积由本站计算",
+            "columns": [
+              "模型",
+              "芯片",
+              "数据 × 序列 × 副本",
+              "乘积"
+            ],
+            "rows": [
+              [
+                "1B",
+                "512 块 TPUv5e",
+                "16 × 16 × 2",
+                "512"
+              ],
+              [
+                "4B",
+                "2048 块 TPUv5e",
+                "16 × 16 × 8",
+                "2048"
+              ],
+              [
+                "12B",
+                "6144 块 TPUv4",
+                "16 × 16 × 24",
+                "6144"
+              ],
+              [
+                "27B",
+                "6144 块 TPUv5p",
+                "24 × 8 × 32",
+                "6144"
+              ]
+            ],
+            "note": "四个乘积都等于芯片数。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "键值缓存的估算和表 3 的一致性",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "算出来",
+              "说明"
+            ],
+            "rows": [
+              [
+                "五比一、窗口 1024，3.2 万上下文",
+                "约为全部全局的 19%",
+                "1/6 + 5/6 × 1024/32768"
+              ],
+              [
+                "同样结构，12.8 万上下文",
+                "约 17%",
+                "上下文越长，省得越多"
+              ],
+              [
+                "Gemma 2 的一比一、窗口 4096，3.2 万上下文",
+                "约 56%",
+                "1/2 + 1/2 × 4096/32768"
+              ],
+              [
+                "表 3 中 27B 的键值缓存（含缓存 − 不含）",
+                "四种格式都是 18.7 GB",
+                "键值缓存不随权重格式变化"
+              ],
+              [
+                "表 3 中 4B、12B 的键值缓存",
+                "4.7 GB、14.9 GB",
+                "四种格式也都一致"
+              ]
+            ],
+            "note": "表 3 的说明写键值缓存按 8 位量化，所以四列里缓存大小相同，前后一致。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "其他复核",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "算出来",
+              "报告的说法"
+            ],
+            "rows": [
+              [
+                "词表大小",
+                "262,144 = 256 × 1024",
+                "表 1 说 256k，分词器一节说 262k，两者其实是同一个数"
+              ],
+              [
+                "1B 的词表参数 ÷ 262,144",
+                "1152，正好整除",
+                "—"
+              ],
+              [
+                "4B、12B、27B 的词表参数 ÷ 262,144",
+                "约 2575、3860、5402，除不尽",
+                "表 1 的“词表参数”里可能还算进了别的部分，报告没说明"
+              ],
+              [
+                "训练 token ÷（语言模型参数 × 20）",
+                "1B 约 100 倍，4B、12B 约 51 倍，27B 约 26 倍",
+                "报告没有给出这个比例"
+              ],
+              [
+                "表 8 平移扫描的增幅",
+                "+8.2、+12.9、+1.9、+4.8、+17.0、+1.6",
+                "一致"
+              ],
+              [
+                "表 3 的 16 位权重大小",
+                "1B 2.0、4B 7.8–8.6、12B 23.5–24.4、27B 54.0–54.9 GB",
+                "2.0、8.0、24.0、54.0，大致等于参数量 × 2 字节"
+              ]
+            ],
+            "note": "16 位大小的区间下限只算语言模型，上限再加上 4 亿参数的视觉编码器。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**更小的衍生版本**：Google 后来在 Gemma 3 系列里又发布了面向手机等设备的 Gemma 3n，以及更小的 270M 版本，延续“实用尺寸”的路线。",
+            "**量化版本成了标配**：这份报告把量化感知训练的权重和原始权重一起发布，此后开放模型同时提供官方 4 位版本越来越常见。",
+            "**局部注意力为主的结构**：用大量局部注意力层配少量全局层来压缩键值缓存的思路，在之后的一些开放模型里也能看到。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**正文引用的 Arena 分数和表 5 对不上**：正文说 Gemma 3 高于 “LLaMA 3 405B (1257)” 和 “Qwen2.5-70B (1257)”。表 5 里 Llama 3.1 405B 是 1269，1257 是 Llama 3.3 70B 和 Qwen2.5-72B 的分数；Qwen 那个模型也是 72B，不是 70B。",
+            "**摘要的两个“相当”偏乐观**：摘要说 Gemma 3 4B 能和 Gemma 2 27B 一较高下、Gemma 3 27B 和 Gemini 1.5 Pro 相当。按表 6，4B 在 9 个两者都有成绩的基准里只赢 3 个（MATH、HiddenMath、FACTS）；27B 在 10 个基准里只有 MATH 和 HiddenMath 两项超过 Gemini 1.5 Pro，Bird-SQL 打平，其余 7 项都更低，GPQA 低了 16.7 分，SimpleQA 低了 14.9 分。",
+            "**同一基准，两张表的数字不一样**：表 6 和附录表 18 都有 LiveCodeBench 和 HiddenMath，但数字不同。比如 Gemma 3 27B 的 LiveCodeBench 在表 6 是 29.7、表 18 是 39.0，HiddenMath 是 60.3 和 56.0。报告没有解释，可能用的是不同版本或时间段的题目。",
+            "**局部和全局的比例写反了**：图 4 的说明写“一比一和一比三的局部比全局”，图例写的却是 L:G=3:1；第 5.2 节正文也说“1:3 加窗口 1024”。按全文的写法（5:1 是局部比全局），这里应该是三比一。",
+            "**平移扫描用的是哪个模型**：表 8 的说明写在“预训练检查点”上测的，正文却说比较的是 “27B IT 模型”，即指令微调版。",
+            "**安全评估明显缩水**：Gemma 2 报告有网络攻防、代码漏洞、自我复制、说服力四类危险能力实验，Gemma 3 只保留了化学、生物、放射性和核知识测试。报告给出的理由是“评估更强的模型就足以覆盖较弱的模型”，但没有说明参照的是哪个更强的模型和哪次评估。",
+            "**12.8 万之外很快变差**：报告自己的图 7 显示，模型能泛化到 12.8 万 token，但再往上就迅速退化。用的时候不要指望靠改配置就能读更长的文本。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "表 2 四个模型的“数据 × 序列 × 副本”都等于芯片数。",
+              "表 3 中键值缓存大小在四种权重格式下完全一致（1B 0.9、4B 4.7、12B 14.9、27B 18.7 GB）。",
+              "表 8 的六个增幅都等于两行之差。",
+              "1B 的词表参数正好等于 262,144 × 1152。",
+              "256k 和 262k 指的都是 262,144 个词。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Gemma 3 为什么把局部和全局层的比例从一比一改成五比一？",
+            "options": [
+              "让模型能看图",
+              "减少长上下文时键值缓存占的显存",
+              "让训练更快收敛",
+              "兼容新的分词器"
+            ],
+            "answer": 1,
+            "why": "只有全局层要存整段上下文的键值，减少全局层就能大幅省显存。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "Gemma 3 的图片是怎么交给语言模型的？",
+            "options": [
+              "每个像素一个 token",
+              "SigLIP 编码器把图片压成固定 256 个软 token",
+              "先转成文字描述",
+              "按图片大小生成不同数量的 token"
+            ],
+            "answer": 1,
+            "why": "图片统一缩到 896 × 896，再压成 256 个向量。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "报告关于“大老师还是小老师”的结论是什么？",
+            "options": [
+              "永远用小老师",
+              "永远用大老师",
+              "训练短时小老师更好，训练长时大老师更好",
+              "老师大小没有影响"
+            ],
+            "answer": 2,
+            "why": "趋势会随训练长度反转。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "表 3 里 27B 的 4 位量化权重加上 3.2 万 token 的键值缓存一共约多少？",
+            "options": [
+              "14.1 GB",
+              "18.7 GB",
+              "32.8 GB",
+              "72.7 GB"
+            ],
+            "answer": 2,
+            "why": "权重 14.1 GB，键值缓存 18.7 GB。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么上下文越长，五比一的结构省下的显存比例越大？",
+            "平移扫描为什么对读图里文字的任务帮助最大？",
+            "蒸馏时只保留 256 个候选词，会丢掉什么信息？",
+            "Arena 排名高，为什么不等于在所有基准上都强？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Gemma 3 Technical Report（arXiv:2503.19786v1）",
+      "publisher": "arXiv",
+      "date": "2025-03-25",
+      "url": "https://arxiv.org/abs/2503.19786"
+    },
+    "note": "本文依据 arXiv 第一版。键值缓存比例、芯片乘积、词表参数的整除、训练量倍数和基准胜负统计由本站计算。Gemma 3n、270M 版本等后续情况来自公开资料，不在本报告里。表 5 和表 6 里出现了 Claude 3.7 Sonnet 等模型，但它们不是本文的主要对比对象。"
+  },
+  "claims": [
+    {
+      "text": "1B 到 27B。",
+      "value": "27 billion",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "in scale from 1 to 27 billion parameters. This version introduces vision understanding abilities, a wider",
+      "as_written": "27B"
+    },
+    {
+      "text": "至少 128K。",
+      "value": "128K",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "coverage of languages and longer context – at least 128K tokens. We also change the architecture of",
+      "as_written": "12.8 万"
+    },
+    {
+      "text": "256 个向量。",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "the vision embeddings into a fixed size of 256",
+      "as_written": "256"
+    },
+    {
+      "text": "局部 1024。",
+      "value": "1024",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "layer, and assign a smaller span of only 1024",
+      "as_written": "1024"
+    },
+    {
+      "text": "五比一。",
+      "value": "5",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1 global for every 5 local layers.",
+      "as_written": "五比一"
+    },
+    {
+      "text": "Gemma 2 窗口 4096。",
+      "value": "4096",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "The “1:1, sw=4096” is used",
+      "as_written": "4096"
+    },
+    {
+      "text": "视觉编码器 417M。",
+      "value": "417M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "417M",
+      "as_written": "417"
+    },
+    {
+      "text": "1B 词表 302M。",
+      "value": "302M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "302M",
+      "as_written": "302"
+    },
+    {
+      "text": "4B 词表 675M。",
+      "value": "675M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "675M",
+      "as_written": "675"
+    },
+    {
+      "text": "12B 词表 1,012M。",
+      "value": "1,012M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1,012M",
+      "as_written": "1,012"
+    },
+    {
+      "text": "27B 词表 1,416M。",
+      "value": "1,416M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1,416M",
+      "as_written": "1,416"
+    },
+    {
+      "text": "1B 非词表 698M。",
+      "value": "698M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "698M",
+      "as_written": "698"
+    },
+    {
+      "text": "4B 非词表。",
+      "value": "3,209M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "3,209M",
+      "as_written": "3,209"
+    },
+    {
+      "text": "12B 非词表。",
+      "value": "10,759M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "10,759M",
+      "as_written": "10,759"
+    },
+    {
+      "text": "27B 非词表。",
+      "value": "25,600M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "25,600M",
+      "as_written": "25,600"
+    },
+    {
+      "text": "256k。",
+      "value": "256k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Our vocabulary has 256k entries.",
+      "as_written": "256k"
+    },
+    {
+      "text": "262k。",
+      "value": "262k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "vocabulary has 262k entries. This tokenizer is",
+      "as_written": "262k"
+    },
+    {
+      "text": "1B 32K。",
+      "value": "32K",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "the 1B model that has 32K. We increase RoPE base",
+      "as_written": "3.2 万"
+    },
+    {
+      "text": "RoPE 1 万到 100 万。",
+      "value": "1M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "frequency from 10k to 1M on global self-attention",
+      "as_written": "100 万"
+    },
+    {
+      "text": "RoPE 局部 1 万。",
+      "value": "10k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "frequency from 10k to 1M on global self-attention",
+      "as_written": "1 万"
+    },
+    {
+      "text": "词表 26 万多。",
+      "value": "262k",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "vocabulary has 262k entries. This tokenizer is",
+      "as_written": "26 万"
+    },
+    {
+      "text": "DeepSeek-V3 671B。",
+      "value": "671B",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "671B/37B",
+      "as_written": "6710 亿"
+    },
+    {
+      "text": "400M SigLIP。",
+      "value": "400M",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Vision encoder. We use a 400M variant of the",
+      "as_written": "4 亿"
+    },
+    {
+      "text": "896 × 896。",
+      "value": "896",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Gemma vision encoder takes as input square images resized to 896 x 896, and is finetuned on",
+      "as_written": "896"
+    },
+    {
+      "text": "14T 和 12T。",
+      "value": "14T",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "we train on 14T tokens for Gemma 3 27B, 12T",
+      "as_written": "14 万亿"
+    },
+    {
+      "text": "4T 和 2T。",
+      "value": "4T",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "for the 12B version, 4T for the 4B, and 2T tokens for the 1B. The increase in tokens accounts",
+      "as_written": "4 万亿"
+    },
+    {
+      "text": "256 个 logits。",
+      "value": "256",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "Distillation. We sample 256 logits per token,",
+      "as_written": "256"
+    },
+    {
+      "text": "约 5000 步。",
+      "value": "5,000",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "typically 5,000, using Quantization Aware Training (QAT) (Jacob et al., 2018). We use probabilities from the non-quantized checkpoint as",
+      "as_written": "5000"
+    },
+    {
+      "text": "27B bf16 54.0。",
+      "value": "54.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "54.0",
+      "as_written": "54"
+    },
+    {
+      "text": "27B int4 14.1。",
+      "value": "14.1",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "14.1",
+      "as_written": "14.1"
+    },
+    {
+      "text": "+KV 72.7。",
+      "value": "72.7",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "72.7",
+      "as_written": "72.7"
+    },
+    {
+      "text": "int4 +KV 32.8。",
+      "value": "32.8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "32.8",
+      "as_written": "32.8"
+    },
+    {
+      "text": "Arena 1338。",
+      "value": "1338",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "IT (1338) is among the top 10 best models, with a",
+      "as_written": "1338"
+    },
+    {
+      "text": "DeepSeek-V3 1318。",
+      "value": "1318",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "as DeepSeek-V3 (1318), LLaMA 3 405B (1257),",
+      "as_written": "1318"
+    },
+    {
+      "text": "Qwen2.5-70B 1257。",
+      "value": "1257",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "and Qwen2.5-70B (1257), which are much larger",
+      "as_written": "1257"
+    },
+    {
+      "text": "Gemma 2 1220。",
+      "value": "1220",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "models. Finally, the Elo of Gemma 3 is significantly higher than Gemma 2, at 1220. Note that",
+      "as_written": "1220"
+    },
+    {
+      "text": "Llama 3.1 405B 1269。",
+      "value": "1269",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "1269",
+      "as_written": "1269"
+    },
+    {
+      "text": "3 月 8 日。",
+      "value": "March 8, 2025",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "results received on March 8, 2025.",
+      "as_written": "3 月 8 日"
+    },
+    {
+      "text": "60% 和 15%。",
+      "value": "60%",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "60%, while this is reduced to less than 15% with",
+      "as_written": "60%"
+    },
+    {
+      "text": "缩放因子 8。",
+      "value": "8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "find a scaling factor of 8 to work well in practice.",
+      "as_written": "8"
+    },
+    {
+      "text": "平移扫描 +17.0。",
+      "value": "17.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "(+17.0)",
+      "as_written": "+17.0"
+    },
+    {
+      "text": "平移扫描 +8.2。",
+      "value": "8.2",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "(+8.2)",
+      "as_written": "+8.2"
+    },
+    {
+      "text": "DocVQA 31.9 到 59.8。",
+      "value": "59.8",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "59.8",
+      "as_written": "59.8"
+    },
+    {
+      "text": "DocVQA 31.9。",
+      "value": "31.9",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "31.9",
+      "as_written": "31.9"
+    },
+    {
+      "text": "约 24 倍。",
+      "value": "24x",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "memorization of roughly 24x on average.",
+      "as_written": "24 倍"
+    },
+    {
+      "text": "ShieldGemma 2 4B。",
+      "value": "4B",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "models drive a number of socially beneficial applications, such as our own ShieldGemma 2, a 4B",
+      "as_written": "4B"
+    },
+    {
+      "text": "MATH 75.6。",
+      "value": "75.6",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "75.6",
+      "as_written": "75.6"
+    },
+    {
+      "text": "MATH 55.6。",
+      "value": "55.6",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "55.6",
+      "as_written": "55.6"
+    },
+    {
+      "text": "MATH 89.0。",
+      "value": "89.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "89.0",
+      "as_written": "89.0"
+    },
+    {
+      "text": "LCB 39.0。",
+      "value": "39.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "39.0",
+      "as_written": "39.0"
+    },
+    {
+      "text": "HiddenMath 56.0。",
+      "value": "56.0",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "56.0",
+      "as_written": "56.0"
+    },
+    {
+      "text": "Table 8 说明。",
+      "value": "pre-trained checkpoint",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "pre-trained checkpoint. Boosts are on tasks associated with images with varying aspect ratios, or",
+      "as_written": "预训练检查点"
+    },
+    {
+      "text": "50 个 token。",
+      "value": "50",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "content using a prefix of length 50 and a suffix of",
+      "as_written": "50"
+    },
+    {
+      "text": "10% 编辑距离。",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "if they match up to an edit distance of 10%.",
+      "as_written": "10%"
+    },
+    {
+      "text": "摘要的“相当”。",
+      "value": "Gemini-1.5-Pro",
+      "source_url": "https://arxiv.org/abs/2503.19786",
+      "quote": "competitive with Gemma2-27B-IT and Gemma3-27B-IT comparable to Gemini-1.5-Pro",
+      "as_written": "相当"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
