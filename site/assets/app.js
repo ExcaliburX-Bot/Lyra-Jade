@@ -7,7 +7,7 @@ const SITE = { brand: "玲珑玉 Lyra-Jade", today: "2026-11-18", pageSize: 30 }
    2. 多语言文案
    ========================================================= */
 const I18N = {
-  zh:{searchOrAsk:"搜索解读",loginSignup:"登录 / 免费注册",syncHint:"收藏、阅读进度跨设备同步",navJiedu:"AI 解读",changelog:"进化日志",
+  zh:{sideCollapse:"收起侧栏",sideExpand:"展开侧栏",searchOrAsk:"搜索解读",loginSignup:"登录 / 免费注册",syncHint:"收藏、阅读进度跨设备同步",navJiedu:"AI 解读",changelog:"进化日志",
     themeSystem:"跟随系统",themeLight:"浅色",themeDark:"深色",themeNote:"",styleTitle:"风格",styleJade:"雅致",styleJadeNote:"宋体标题、玉色点缀，默认",styleVivid:"鲜明",styleVividNote:"彩色封面",styleCoss:"简约",styleCossNote:"黑白灰，适合长读",sysNow:"现在是{x}",
     login:"登录",member:"会员",subscribe:"订阅",search:"搜索",submit:"投稿",podFeed:"播客订阅源",
     eyebrow:"AI 信息侦查员 · 每日更新",h1a:"AI 精华，",h1b:"讲到你懂。",
@@ -34,7 +34,7 @@ const I18N = {
     bodyH1:"发生了什么",bodyH2:"为什么值得关注",bodyH3:"怎么用起来",
     bodyP:"（示例正文）这里是文章正文的占位内容。接入 CMS 或 Markdown 文件后，会显示完整的解读：先用一两段讲清楚事情本身，再拆开关键数字和对比，最后给出普通人能直接上手的做法。",
     srcItems:["官方公告 / 发布博客","论文或技术报告原文","独立评测与第三方数据"]},
-  en:{searchOrAsk:"Search explainers",loginSignup:"Log in / Sign up free",syncHint:"Sync bookmarks and progress across devices",navJiedu:"AI Explained",changelog:"Changelog",
+  en:{sideCollapse:"Collapse sidebar",sideExpand:"Expand sidebar",searchOrAsk:"Search explainers",loginSignup:"Log in / Sign up free",syncHint:"Sync bookmarks and progress across devices",navJiedu:"AI Explained",changelog:"Changelog",
     themeSystem:"System",themeLight:"Light",themeDark:"Dark",themeNote:"",styleTitle:"Style",styleJade:"Refined",styleJadeNote:"Serif headings, jade accents, default",styleVivid:"Vivid",styleVividNote:"Color covers",styleCoss:"Minimal",styleCossNote:"Black and white, easy on long reads",sysNow:"Currently {x}",
     login:"Log in",member:"Membership",subscribe:"Subscribe",search:"Search",submit:"Submit",podFeed:"Podcast feed",
     eyebrow:"Your AI scout · Updated daily",h1a:"The best of AI, ",h1b:"made clear.",
@@ -61,7 +61,7 @@ const I18N = {
     bodyH1:"What happened",bodyH2:"Why it matters",bodyH3:"How to use it",
     bodyP:"",
     srcItems:["Official announcement / blog","Original paper or tech report","Independent benchmarks and third-party data"]},
-  ja:{searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
+  ja:{sideCollapse:"サイドバーを折りたたむ",sideExpand:"サイドバーを広げる",searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
     themeSystem:"システムに従う",themeLight:"ライト",themeDark:"ダーク",themeNote:"記事ページでは右下の Aa から読書テーマを変更できます",sysNow:"現在：{x}",
     login:"ログイン",member:"メンバー",subscribe:"購読",search:"検索",submit:"投稿",podFeed:"ポッドキャスト配信",
     eyebrow:"AI 情報スカウト · 毎日更新",h1a:"AI のエッセンスを、",h1b:"わかるまで。",
@@ -136,7 +136,7 @@ const artUrl = a => `${HOME}a/${a.slug}.html`;
 const S = { lang:window.SITE_LANG==="en"?"en":"zh", cat:"all", view:"time", q:"", shown:SITE.pageSize, theme:document.documentElement.dataset.themeDefault||"dark", style:"jade" };
 try{ const P=JSON.parse(localStorage.getItem("wg-prefs")||"{}"); Object.assign(S, P); if(P.sv!==2) S.style=P.style==="coss"?"coss":"jade"; S.q=""; S.shown=SITE.pageSize; S.cat="all"; }catch(e){}
 S.lang=window.SITE_LANG==="en"?"en":"zh"; // 语言跟着页面走：中文在根目录，英文在 en/ 下
-const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style,sv:2}))}catch(e){}};
+const save=()=>{try{localStorage.setItem("wg-prefs",JSON.stringify({lang:S.lang,view:S.view,theme:S.theme,style:S.style,side:S.side,sv:2}))}catch(e){}};
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const t=(k,v={})=>{let s=(I18N[S.lang][k]??I18N.zh[k]??k);if(typeof s==="string")for(const x in v)s=s.replaceAll(`{${x}}`,v[x]);return s};
 const catName=k=>{const c=CATS.find(c=>c.k===k);return c?c[S.lang]:k};
@@ -335,7 +335,7 @@ function markTitle(el){
 document.addEventListener("click",e=>{const el=e.target.closest(".card,.feat a");if(el)markTitle(el)},true);
 window.addEventListener("pageshow",()=>$$("[style*=view-transition-name]").forEach(x=>x.style.viewTransitionName=""));
 
-function renderAll(){renderStatic();if(LIST){renderFeed();renderArchive()}}
+function renderAll(){renderStatic();if(LIST){renderFeed();renderArchive()}if(typeof syncSide==="function"&&booted)syncSide()}
 
 /* =========================================================
    6. 主题
@@ -416,7 +416,8 @@ document.addEventListener("click",e=>{
   if(d.cat){S.cat=d.cat;S.shown=SITE.pageSize;renderStatic();renderFeed();return}
   if(d.catAll){S.cat=d.catAll;S.view="time";S.shown=SITE.pageSize;save();renderStatic();renderFeed();$(".filters").scrollIntoView({behavior:"smooth"});return}
   if(d.view){S.view=d.view;save();renderStatic();renderFeed();return}
-  if(d.lang){S.lang=d.lang;save();renderAll();return}
+  if(d.lang){S.lang=d.lang;save();renderAll();
+booted=true;syncSide();return}
   if(d.theme){S.theme=d.theme;save();applyTheme();renderStatic();return}
   if(d.style){S.style=d.style;save();applyStyle();renderStatic();return}
   if("openSearch" in d){openSearch();return}
@@ -443,7 +444,37 @@ $("#sres").addEventListener("click",e=>{if(e.target.closest("a"))closeAll()});
 $("#sq").addEventListener("input",()=>{sAct=0;renderSearch()});
 let qT;if(LIST)$("#q").addEventListener("input",e=>{clearTimeout(qT);qT=setTimeout(()=>{S.q=e.target.value;S.shown=SITE.pageSize;renderFeed()},120)});
 if(LIST)$("#archive").addEventListener("toggle",renderArchive);
-$("#closeSide").addEventListener("click",()=>{if(innerWidth<=860)document.body.classList.remove("side-open");else document.body.classList.add("side-off")});
+/* 侧栏：窄屏是抽屉；宽屏点按钮在“图标 + 文字”和“只留图标”之间切换（⌘\ 或 Ctrl+\ 也可以） */
+let booted=false;
+const HTML=document.documentElement, isMini=()=>HTML.classList.contains("side-mini");
+const MAC=/Mac|iPhone|iPad/.test(navigator.platform||"");
+const sideLabel=el=>(el.querySelector("span:not(.tp-mark)")||el).textContent.trim();
+function syncSide(){
+  const m=isMini(), b=$("#closeSide"), k=MAC?"⌘\\":"Ctrl+\\";
+  b.setAttribute("aria-expanded",String(!m));
+  b.setAttribute("aria-label",t(m?"sideExpand":"sideCollapse"));
+  b.dataset.tip=t(m?"sideExpand":"sideCollapse")+"  "+k;
+  // 折叠后文字看不见，给链接补上可读名称
+  $$(".side-nav a,.side-search,.side-foot .btn").forEach(a=>{if(m)a.setAttribute("aria-label",sideLabel(a));else a.removeAttribute("aria-label")});
+}
+function setMini(on){HTML.classList.toggle("side-mini",on);S.side=on?"mini":"full";save();syncSide();hideTip()}
+const tip=document.createElement("div");tip.className="side-tip";tip.setAttribute("aria-hidden","true");document.body.appendChild(tip);
+function hideTip(){tip.classList.remove("show")}
+function showTip(el){
+  if(innerWidth<=860)return;
+  const txt=el.dataset.tip||(isMini()?sideLabel(el):"");
+  if(!txt){hideTip();return}
+  const r=el.getBoundingClientRect();
+  tip.textContent=txt;tip.style.top=(r.top+r.height/2)+"px";tip.style.left=(r.right+8)+"px";tip.classList.add("show");
+}
+const tipTarget=e=>e.target.closest?.(".side-nav a,.side-search,.side-foot .btn,#closeSide");
+$(".side").addEventListener("mouseover",e=>{const el=tipTarget(e);el?showTip(el):hideTip()});
+$(".side").addEventListener("mouseleave",hideTip);
+$(".side").addEventListener("focusin",e=>{const el=tipTarget(e);if(el&&el.matches(":focus-visible"))showTip(el)});
+$(".side").addEventListener("focusout",hideTip);
+$(".side-nav").addEventListener("scroll",hideTip,{passive:true});
+addEventListener("keydown",e=>{if(e.key==="\\"&&(e.metaKey||e.ctrlKey)&&innerWidth>860){e.preventDefault();setMini(!isMini())}});
+$("#closeSide").addEventListener("click",()=>{if(innerWidth<=860)document.body.classList.remove("side-open");else setMini(!isMini())});
 $("#openSide").addEventListener("click",()=>{if(innerWidth<=860)document.body.classList.add("side-open");else document.body.classList.remove("side-off")});
 $("#sideScrim").addEventListener("click",()=>document.body.classList.remove("side-open"));
 $("#toTop").addEventListener("click",()=>window.scrollTo({top:0,behavior:"smooth"}));
