@@ -66,7 +66,7 @@ open -e ~/LyraJadeStudio/config.env
 
 - `WG_PROVIDER`：写稿用哪家，`xai`、`anthropic` 或 `deepseek`。
 - `R2_ACCOUNT_ID`、`R2_PUBLIC_BASE`：R2 的账户 ID 和公开地址（不带结尾斜杠）。
-- 其他保持默认即可：每天最多 5 件、初筛 7 分及格。
+- 其他保持默认即可：不限件数（初筛 7 分及格的都写；想设上限就填 `IDEAS_MAX`）。
 
 ## 四、检查和试跑
 

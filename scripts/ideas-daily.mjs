@@ -8,7 +8,7 @@
      node scripts/ideas-daily.mjs --leads         只收线索、初筛，打印排序，不写稿
      node scripts/ideas-daily.mjs --dry-run       写稿、校验、存文件，但不推送、不开 PR
      node scripts/ideas-daily.mjs                 完整运行
-   其他参数：--max 5（最多写几件）--no-media（不处理画面）
+   其他参数：--max N（最多写几件；不写或 0 表示不限，合格的都写）--no-media（不处理画面）
    配置全部来自环境变量（studio/run.sh 从配置文件和钥匙串读好再传进来） */
 import fs from "node:fs";
 import os from "node:os";
@@ -28,9 +28,10 @@ const argv = process.argv.slice(2);
 const flag = f => argv.includes(f);
 const opt = (f, d) => { const i = argv.indexOf(f); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const env = process.env;
+const UNSCREENED_CAP = 10; // 没有初筛时的保护上限
 const CFG = {
   repo: env.IDEAS_REPO || "ExcaliburX-Bot/Lyra-Jade",
-  max: Number(opt("--max", env.IDEAS_MAX || 5)),
+  max: Number(opt("--max", env.IDEAS_MAX || 0)) || Infinity, // 0 或不填 = 不限件数
   minScore: Number(env.IDEAS_MIN_SCORE || 7),
   sinceDays: Number(env.IDEAS_SINCE_DAYS || 2),
   sources: (env.IDEAS_SOURCES || "github,hn,papers").split(",").map(s => s.trim()).filter(Boolean),
@@ -140,7 +141,7 @@ async function main() {
   const dry = flag("--dry-run"), leadsOnly = flag("--leads");
   if (!leadsOnly && !fs.existsSync(path.join(DATA, ".git"))) throw new Error(`找不到 data 分支的检出（${DATA}）：先按 studio/README.md 运行 studio/install.sh`);
   const today = bjDay(), since = bjDay(CFG.sinceDays);
-  log(`灵感引擎 · ${today}（线索从 ${since} 起，最多写 ${CFG.max} 件，写稿模型 ${PROVIDER}/${DEFAULT_MODEL}${dry ? "，试运行" : ""}）`);
+  log(`灵感引擎 · ${today}（线索从 ${since} 起，${CFG.max === Infinity ? "不限件数" : `最多写 ${CFG.max} 件`}，写稿模型 ${PROVIDER}/${DEFAULT_MODEL}${dry ? "，试运行" : ""}）`);
 
   /* 1. 线索 + 去重 */
   const seen = loadSeen(), have = existingUrls();
@@ -152,7 +153,9 @@ async function main() {
   leads = leads.map((l, i) => ({ ...l, screen: scores?.[i] || null }));
   const ranked = scores
     ? balanceOrder(leads.filter(l => l.screen && l.screen.score >= CFG.minScore).sort((a, b) => b.screen.score - a.screen.score || (b.signal || 0) - (a.signal || 0)))
-    : leads.sort((a, b) => (b.srcs?.length || 1) - (a.srcs?.length || 1) || (b.signal || 0) - (a.signal || 0)).slice(0, CFG.max * 3);
+    // 本地模型不可用时没有初筛，不能“合格的都写”：最多取 UNSCREENED_CAP 条，免得把整张趋势榜都写一遍
+    : leads.sort((a, b) => (b.srcs?.length || 1) - (a.srcs?.length || 1) || (b.signal || 0) - (a.signal || 0)).slice(0, Math.min(CFG.max, UNSCREENED_CAP) * 3);
+  if (!scores) log(`  ⚠ 没有初筛（本地模型不可用），今天最多写 ${Math.min(CFG.max, UNSCREENED_CAP)} 件`);
   if (scores) leads.filter(l => l.screen && l.screen.score < CFG.minScore).forEach(l => { seen[l.url] = { date: today, status: "low", score: l.screen.score }; });
   log(`  初筛留下 ${ranked.length} 条：`);
   ranked.slice(0, 20).forEach(l => log(`    ${l.screen ? `[${l.screen.score} ${l.screen.band}]` : "[-]"} ${l.title} ${l.url}${l.screen?.why ? ` —— ${l.screen.why}` : ""}`));
@@ -160,8 +163,9 @@ async function main() {
 
   /* 3. 逐条写，直到写够 */
   const written = [], notes = [];
-  for (const lead of ranked.slice(0, CFG.max * 3)) {
-    if (written.length >= CFG.max) break;
+  const cap = scores ? CFG.max : Math.min(CFG.max, UNSCREENED_CAP);
+  for (const lead of (cap === Infinity ? ranked : ranked.slice(0, cap * 3))) {
+    if (written.length >= cap) break;
     log(`  ▶ ${lead.title}（${lead.url}）`);
     try {
       const r = await writeOne(lead, today, { dry });
