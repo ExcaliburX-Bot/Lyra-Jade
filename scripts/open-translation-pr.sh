@@ -40,4 +40,13 @@ if [ "$MODE" = "direct" ]; then
   gh label create auto-publish --color 0E8A16 --description "校验通过，自动上线" --force >/dev/null 2>&1 || true
   gh api "repos/$REPO/issues/$NUM/labels" -f "labels[]=auto-publish" >/dev/null || echo "::warning::没能打上 auto-publish 标签，这个 PR 需要人工合并"
 fi
+# 关掉被这个 PR 取代的旧翻译 PR：它们改的文件这次全都重新翻过了（中文稿改过或旧 PR 没能合并），留着只会互相冲突
+node -e 'for (const d of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))) console.log(d.file)' "$LIST" | sort > /tmp/tr-new-files.txt
+for OLD in $(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq ".[] | select(.head.ref | startswith(\"translate/\")) | select(.number != $NUM) | .number"); do
+  gh api --paginate "repos/$REPO/pulls/$OLD/files?per_page=100" --jq '.[].filename' | sort > /tmp/tr-old-files.txt
+  if [ -s /tmp/tr-old-files.txt ] && [ -z "$(comm -23 /tmp/tr-old-files.txt /tmp/tr-new-files.txt)" ]; then
+    gh api "repos/$REPO/issues/$OLD/comments" -f body="这些文章在 #$NUM 里重新翻译过了，这个 PR 由 #$NUM 取代，自动关闭。" >/dev/null || true
+    gh api -X PATCH "repos/$REPO/pulls/$OLD" -f state=closed >/dev/null && echo "已关闭被取代的 #$OLD" || echo "::warning::没能关闭被取代的 #$OLD"
+  fi
+done
 git switch "$BASE"

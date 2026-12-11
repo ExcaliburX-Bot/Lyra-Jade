@@ -38,24 +38,46 @@ function where(p) {
 
 /* 代码行里的注释：前半段（代码和注释符号）原样保留，后半段是注释正文 */
 const CODE_COMMENT = /^(.*?(?:#|\/\/)\s*)(.*)$/;
+/* 代码里引号中的字符串：只翻引号里面的中文，代码和引号原样保留 */
+const CODE_STRING = /(["'“「『])([^"'”」』\n]*?)(["'”」』])/g;
+/* 这些「代码块」其实是示例提示词、说明文件或纯文字：整行都翻，只保留行首的缩进和 # - * > 1. 这类标记 */
+const PROSE_LANGS = new Set(["text", "txt", "plain", "markdown", "md", "prompt"]);
+const PROSE_LINE = /^(\s*(?:[#>*+-]+\s+|\d+[.)]\s+)?)(.*)$/;
+export const ZH_ONLY_CATEGORIES = new Set(["tutorial"]);   /* 新版块暂时只做中文版：教程不翻 */
 
-/* 拆片段：所有含中文的字符串（跳过 SKIP 里的字段；代码只取其中的中文注释）。只读，不改文章 */
+/* 一行代码里要翻的片段：示例文字整行翻；真代码只翻注释和引号里的中文，剩下还有中文就整行翻 */
+function codeLineParts(ln, lang) {
+  if (PROSE_LANGS.has(String(lang || "").toLowerCase())) { const m = ln.match(PROSE_LINE); return [{ text: m[2], pre: m[1], post: "" }]; }
+  const parts = [];
+  const cm = ln.match(CODE_COMMENT);
+  const codePart = cm && CJK.test(cm[2]) ? cm[1] : ln;
+  if (cm && CJK.test(cm[2])) parts.push({ text: cm[2], pre: cm[1], post: "" });
+  let rest = codePart;
+  for (const m of codePart.matchAll(CODE_STRING)) if (CJK.test(m[2])) { parts.push({ text: m[2], span: m[0], open: m[1], close: m[3] }); rest = rest.replace(m[0], ""); }
+  if (CJK.test(rest)) { const m = ln.match(PROSE_LINE); return [{ text: m[2], pre: m[1], post: "" }]; }
+  return parts;
+}
+
+/* 拆片段：所有含中文的字符串（跳过 SKIP 里的字段；代码按行拆出要翻的部分）。只读，不改文章 */
 export function collectSegments(a) {
   const out = [];
-  const walk = (o, p) => {
+  const walk = (o, p, parent) => {
     if (typeof o === "string") {
       if (!CJK.test(o)) return;
-      if (p.at(-1) === "code") {   /* 代码本身不翻，只翻代码里带中文的注释（# 或 //），一行一个片段 */
-        o.split("\n").forEach((ln, i) => { const m = ln.match(CODE_COMMENT); if (m && CJK.test(m[2])) out.push({ id: `s${out.length + 1}`, path: p, where: where(p), text: m[2], line: i, pre: m[1] }); });
+      if (p.at(-1) === "code") {
+        o.split("\n").forEach((ln, i) => {
+          if (!CJK.test(ln)) return;
+          for (const part of codeLineParts(ln, parent?.lang)) out.push({ id: `s${out.length + 1}`, path: p, where: `${where(p)} (one line of a code or prompt example: translate only this text; keep code, symbols and placeholders exactly)`, line: i, ...part });
+        });
         return;
       }
       if (!SKIP.has(p.at(-1))) out.push({ id: `s${out.length + 1}`, path: p, where: where(p), text: o });
       return;
     }
-    if (Array.isArray(o)) return o.forEach((x, i) => walk(x, [...p, String(i)]));
-    if (o && typeof o === "object") for (const k of Object.keys(o)) { if (k !== "pipeline" && (!SKIP.has(k) || k === "code" || typeof o[k] === "object")) walk(o[k], [...p, k]); }
+    if (Array.isArray(o)) return o.forEach((x, i) => walk(x, [...p, String(i)], o));
+    if (o && typeof o === "object") for (const k of Object.keys(o)) { if (k !== "pipeline" && (!SKIP.has(k) || k === "code" || typeof o[k] === "object")) walk(o[k], [...p, k], o); }
   };
-  walk(a, []);
+  walk(a, [], null);
   return out;
 }
 
@@ -72,9 +94,13 @@ export function applySegments(a, segs, map) {
   for (const s of segs) {
     let o = b;
     for (const k of s.path.slice(0, -1)) o = o[k];
-    if (s.line !== undefined) {   /* 代码注释：只换掉那一行的注释正文 */
+    if (s.line !== undefined) {   /* 代码：只换掉那一行里要翻的部分 */
       const lines = String(o[s.path.at(-1)]).split("\n");
-      lines[s.line] = s.pre + String(map[s.id]).replace(/\s*\n\s*/g, " ");
+      const en = String(map[s.id]).replace(/\s*\n\s*/g, " ");
+      if (s.span) {   /* 引号里的字符串：中文引号换成英文引号 */
+        const q = c => ({ "「": "“", "『": "“", "」": "”", "』": "”" })[c] || c;
+        lines[s.line] = lines[s.line].replace(s.span, q(s.open) + en.replace(/^["“]|["”]$/g, "") + q(s.close));
+      } else lines[s.line] = s.pre + en + (s.post || "");
       o[s.path.at(-1)] = lines.join("\n");
     } else o[s.path.at(-1)] = map[s.id];
   }

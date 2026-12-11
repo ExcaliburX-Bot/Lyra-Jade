@@ -12,7 +12,7 @@ import path from "node:path";
 import { CONTENT, CONTENT_EN } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { loadSourceTexts } from "./lib/archive.mjs";
-import { translateArticle, sourceHash, numbersZh } from "./lib/translate.mjs";
+import { translateArticle, sourceHash, numbersZh, ZH_ONLY_CATEGORIES } from "./lib/translate.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -22,11 +22,11 @@ const out = arg("--out", dataFile("new-translations.json"));
 const mock = args.includes("--mock");
 const budgetMin = Number(arg("--budget", process.env.WG_TRANSLATE_BUDGET_MIN || 0)) || 0;
 
-/* 需要翻译的：已发布、且（没有英文版，或英文版是从旧的中文稿翻的） */
+/* 需要翻译的：已发布、不属于暂时只做中文版的栏目（教程），且（没有英文版，或英文版是从旧的中文稿翻的） */
 export function pending({ slugs = [] } = {}) {
   if (!fs.existsSync(CONTENT)) return [];
   return fs.readdirSync(CONTENT).filter(f => f.endsWith(".json")).map(f => readJson(path.join(CONTENT, f)))
-    .filter(a => a && a.status === "published")
+    .filter(a => a && a.status === "published" && !ZH_ONLY_CATEGORIES.has(a.category))
     .filter(a => slugs.length ? slugs.includes(a.slug) : readJson(path.join(CONTENT_EN, `${a.slug}.json`))?.translated_from !== sourceHash(a))
     .sort((x, y) => String(y.date).localeCompare(String(x.date)));
 }
