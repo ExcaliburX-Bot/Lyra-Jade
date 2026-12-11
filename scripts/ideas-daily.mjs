@@ -8,7 +8,7 @@
      node scripts/ideas-daily.mjs --leads         只收线索、初筛，打印排序，不写稿
      node scripts/ideas-daily.mjs --dry-run       写稿、校验、存文件，但不推送、不开 PR
      node scripts/ideas-daily.mjs                 完整运行
-   其他参数：--max 5（最多写几件）--no-media（不处理画面）
+   其他参数：--max 10（最多写几件）--no-media（不处理画面）
    配置全部来自环境变量（studio/run.sh 从配置文件和钥匙串读好再传进来） */
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +30,7 @@ const opt = (f, d) => { const i = argv.indexOf(f); return i >= 0 && argv[i + 1] 
 const env = process.env;
 const CFG = {
   repo: env.IDEAS_REPO || "ExcaliburX-Bot/Lyra-Jade",
-  max: Number(opt("--max", env.IDEAS_MAX || 5)),
+  max: Number(opt("--max", env.IDEAS_MAX || 10)),
   minScore: Number(env.IDEAS_MIN_SCORE || 7),
   sinceDays: Number(env.IDEAS_SINCE_DAYS || 2),
   sources: (env.IDEAS_SOURCES || "github,hn,papers").split(",").map(s => s.trim()).filter(Boolean),
