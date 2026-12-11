@@ -1,0 +1,1077 @@
+{
+  "slug": "gemini-2-5-pushing-the-frontier",
+  "category": "paper",
+  "publisher": "Google DeepMind",
+  "date": "2025-07-07",
+  "title": "精读《Gemini 2.5》：会思考的混合专家模型，一年里编程分数翻了几倍",
+  "summary": "Gemini 2.5 改用稀疏混合专家结构，加入可调预算的思考，一百万 token 能看约三小时视频，还独立打通了《宝可梦》。我们核对了“一年五倍”等数字，也整理了它在 SWE-bench 上落后、更强的 Pro 反而更容易被提示注入攻破等细节。",
+  "ai_summary": "《Gemini 2.5》技术报告（Google，2025）介绍了 Gemini 2.5 Pro、2.5 Flash 以及 2.0 Flash、Flash-Lite。2.5 采用稀疏混合专家 Transformer，小模型靠蒸馏训练，并加入用强化学习训练、可设定预算的“思考”。一年内，Pro 的 Aider Polyglot 从 16.9% 升到 82.2%，AIME 2025 从 17.5% 升到 88.0%；与同期模型相比，它在 GPQA、Humanity’s Last Exam、SimpleQA 等项领先，但 SWE-bench 单次尝试 59.6% 落后于 Claude 4。报告还展示了打通《宝可梦》的智能体实验，并说明网络攻击辅助触发了预警线。",
+  "brief": [
+    "问题：怎样让一个模型既会深度推理，又能处理百万 token 的长上下文和多模态输入，还能长时间当智能体用？",
+    "方法：稀疏混合专家结构；强化学习训练的思考，可设定预算；小模型用稀疏蒸馏；训练中用弹性重配置和快速定位硬件错误。",
+    "结果：一年内 Aider Polyglot 从 16.9% 到 82.2%，AIME 2025 从 17.5% 到 88.0%；两次打通《宝可梦》，第二次用时 406.5 小时。",
+    "细节：SWE-bench 单次尝试落后于 Claude 4；网络攻击辅助触发预警线；2.5 Pro 比 Flash 更容易被提示注入攻破。"
+  ],
+  "paper": {
+    "title": "Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities",
+    "authors": "Gemini Team, Google",
+    "org": "Google DeepMind",
+    "venue": "技术报告（arXiv 预印本）",
+    "year": 2025,
+    "arxiv": "2507.06261",
+    "url": "https://arxiv.org/abs/2507.06261"
+  },
+  "cover": {
+    "headline": "会思考的 Gemini 2.5",
+    "highlight": "混合专家 + 思考预算",
+    "big": {
+      "value": "82.2%",
+      "unit": "",
+      "label": "Gemini 2.5 Pro 的 Aider Polyglot 成绩，一年前的 1.5 Pro 是 16.9%"
+    }
+  },
+  "sections": [
+    {
+      "h": "先说结论：这份报告到底说了什么",
+      "blocks": [
+        {
+          "p": "《Gemini 2.5: Pushing the Frontier with Advanced Reasoning, Multimodality, Long Context, and Next Generation Agentic Capabilities》是 Google 在 2025 年 7 月发布的技术报告，覆盖整个 Gemini 2.X 家族：旗舰 Gemini 2.5 Pro、可调思考量的 2.5 Flash，以及更早发布、不带思考的 2.0 Flash 和 2.0 Flash-Lite。"
+        },
+        {
+          "p": "和《Gemini 1.0》精读讲的第一代相比，这一代有三个大变化：模型换成了**稀疏混合专家**结构；加入了**思考**，即回答前先在内部推理一段，并且可以设定思考预算；上下文扩到约一百万 token，能看约 3 小时的视频。报告篇幅最大的两块是评测和安全，还专门写了让 Gemini 2.5 Pro 独立打通《宝可梦》游戏的实验。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "一句话版本",
+            "text": "一年之内，Gemini Pro 在 Aider Polyglot 编程测试上从 16.9% 涨到 82.2%，在 2025 年美国数学邀请赛（AIME 2025）上从 17.5% 涨到 88.0%。和同期其他模型比，2.5 Pro 在 Aider、GPQA、Humanity’s Last Exam、SimpleQA 上最好，但在 SWE-bench 单次尝试上只有 59.6%，明显低于 Claude 4 的 72.7%。安全方面，它没有达到任何“关键能力等级”，但网络攻击辅助一项已经触发了预警线。"
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "读这篇需要的三个小概念",
+            "list": [
+              "**稀疏混合专家（MoE）**：模型里有很多组“专家”参数，每个 token 只交给其中少数几个处理。总参数可以很大，但每个 token 的计算量不变。《稀疏混合专家（MoE）》精读和《Switch Transformer》精读讲过这个思路。",
+              "**思考模型**：回答前先生成一段内部推理，再给答案。用强化学习训练出来，类似《DeepSeek-R1》精读讲的做法。思考越多，一般越准，但也越慢越贵。",
+              "**智能体（agent）**：模型不只回答一句话，而是能调用工具、执行多步操作，长时间朝一个目标推进。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "模型和训练：混合专家、蒸馏、弹性训练",
+      "blocks": [
+        {
+          "p": "**稀疏混合专家**：Gemini 2.5 是稀疏 MoE Transformer，原生支持文字、视觉和音频输入。每个 token 由一个“路由器”分给少数专家，这样模型总容量和每个 token 的计算、服务成本就能分开。报告说这一代在大规模训练的稳定性和优化上有不少进展，刚预训练完的成绩就明显高于以前的 Gemini。但和前几代一样，没有公开参数量和专家数量。",
+          "plain": {
+            "title": "人多，但每次只请几个人干活",
+            "text": "模型里养了很多位“专家”，每个词只交给其中两三位处理。这样整体知识可以很多，但处理每个词的花费不变。",
+            "pic": "gm25-moe"
+          }
+        },
+        {
+          "p": "**小模型靠蒸馏**：Flash 及更小的模型用知识蒸馏训练。老师模型对每个位置都有一个覆盖整个词表的概率分布，全存下来太贵，所以只存一个 k-sparse 的近似，也就是只保留最可能的 k 个词。和《Gemma 3》精读里“只取 256 个候选”的做法同一个思路。"
+        },
+        {
+          "p": "**数据**：预训练数据包括公开网页、多种语言的代码、图片、音频和视频。2.0 的数据截止到 2024 年 6 月，2.5 截止到 2025 年 1 月。报告说用了新的过滤和去重方法，但仍没有公开数据量和配比。"
+        },
+        {
+          "p": "**训练基础设施**：这是第一代在 TPUv5p 上训练的 Gemini，用多个 8960 块芯片的计算集群跨数据中心同步训练。规模大到硬件故障每小时会发生好几次。两项改进：一是“弹性”，某一块芯片出问题时自动用剩下的继续训练，每次只损失几十秒，过去要等 10 分钟以上；修复期间吞吐保持在约 97%。二是快速定位“静默数据损坏”：一旦某一步指标可疑，立刻确定性地重算并比对各芯片的校验和。整个训练过程中约 0.25% 的步被重算，其中 6% 确实是硬件出错。",
+          "plain": {
+            "title": "坏了一块芯片，训练不停",
+            "text": "以前一块芯片坏了，整个训练要停下来等十几分钟。现在少了几块芯片也能接着练，只耽误几十秒。整次训练有 93.4% 的时间在真正计算。",
+            "pic": "gm25-elastic"
+          }
+        }
+      ]
+    },
+    {
+      "h": "思考：花更多 token 换更高准确率",
+      "blocks": [
+        {
+          "p": "**为什么要思考**：以前的 Gemini 收到问题后立刻作答，能用来推理的计算量有限。思考模型用强化学习训练，回答前可以先跑几万次前向计算。路线从 2024 年 12 月的实验版 2.0 Flash Thinking 开始，到 2.5 时思考已经融入所有能力，包括看图、听音频和长上下文。模型自己决定想多久。"
+        },
+        {
+          "p": "**思考预算**：用户也可以给定一个预算，限制模型最多用多少 token 思考，在成绩和成本之间取舍。报告图 4 显示，在 AIME 2025、LiveCodeBench 和 GPQA 上，预算越大成绩越高，但增幅越来越小。",
+          "plain": {
+            "title": "多想一会儿，答得更准",
+            "text": "允许模型多写一些草稿再回答，正确率会上升，但越往后，每多想一点带来的提升越小。（示意图，趋势来自报告图 4。）",
+            "pic": "gm25-budget"
+          }
+        },
+        {
+          "p": "**后训练**：报告说投入强化学习的算力增加了，更多使用可以自动验证的奖励（比如数学答案对不对、代码能不能跑通）和由模型生成的评分，强化学习的算法改动也让长时间训练更稳定。结果是 2.5 Pro 和 2.5 Flash 在 LMArena 上分别比对应的 1.5 版本高 122 分和 111 分。"
+        },
+        {
+          "p": "**四个型号**：2.5 Pro 和 2.5 Flash 都是“动态思考”，最多输出 64K token；2.0 Flash 和 Flash-Lite 不思考（2.0 Flash 有实验性的思考版），最多输出 8K。四个型号都能读文字、图片、视频和音频，上下文约一百万 token。",
+          "plain": {
+            "title": "一个家族四个型号",
+            "text": "从最便宜最快的 Flash-Lite 到最聪明的 2.5 Pro，按价钱和能力排成一排，用户按需要挑。",
+            "pic": "gm25-family"
+          }
+        }
+      ]
+    },
+    {
+      "h": "评测：一年之内的大跳跃",
+      "blocks": [
+        {
+          "p": "**和 1.5 比**：表 3 里，2.5 Pro 相对一年前的 1.5 Pro 几乎全面大涨。编程方面，LiveCodeBench 从 29.7% 到 74.2%，Aider Polyglot 从 16.9% 到 82.2%，SWE-bench Verified（多次尝试）从 34.2% 到 67.2%；推理方面，GPQA diamond 从 58.1% 到 86.4%，AIME 2025 从 17.5% 到 88.0%。报告还特别指出，2.5 Flash 已经超过了 1.5 Pro。",
+          "plain": {
+            "title": "一年，成绩翻了几倍",
+            "text": "同一家公司、同一档旗舰模型，隔一年再考，编程和数学竞赛题的得分翻了好几倍。",
+            "pic": "gm25-leap"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "核心能力（节选）",
+            "subtitle": "摘自报告表 3",
+            "columns": [
+              "基准",
+              "1.5 Pro",
+              "2.5 Flash",
+              "2.5 Pro"
+            ],
+            "rows": [
+              [
+                "Humanity’s Last Exam",
+                "4.6%",
+                "11.0%",
+                "21.6%"
+              ],
+              [
+                "SimpleQA",
+                "24.9%",
+                "26.9%",
+                "54.0%"
+              ],
+              [
+                "FACTS Grounding",
+                "80.0%",
+                "85.3%",
+                "87.8%"
+              ],
+              [
+                "LOFT（1M）",
+                "47.1%",
+                "58.9%",
+                "69.8%"
+              ],
+              [
+                "MRCR-V2（1M）",
+                "12.1%",
+                "21.0%",
+                "16.4%"
+              ],
+              [
+                "MMMU",
+                "67.7%",
+                "79.7%",
+                "82.0%"
+              ]
+            ],
+            "note": "MRCR-V2 在一百万 token 长度上，2.5 Flash 反而高于 2.5 Pro。Humanity’s Last Exam 为不用工具的成绩。"
+          }
+        },
+        {
+          "p": "**和其他公司比**：表 4 把 2.5 Pro 和 o3、o4-mini、Claude 4 Sonnet、Claude 4 Opus、Grok 3、DeepSeek R1 放在一起。2.5 Pro 在 Aider Polyglot（82.2%）、GPQA（86.4%）、Humanity’s Last Exam（21.6%）、SimpleQA（54.0%）、FACTS Grounding（87.8%）上最好；但 LiveCodeBench 低于 o4-mini 的 75.8%，AIME 2025 低于 o4-mini 的 92.7%，MMMU 低于 o3 的 82.9%，SWE-bench 单次尝试是 59.6%，低于 Claude 4 Sonnet 的 72.7%。",
+          "plain": {
+            "title": "有赢有输，赢的更多在知识和推理",
+            "text": "和同期最强的几家模型比，Gemini 在知识问答和综合推理上领先，在修真实代码仓库的测试上落后一截。",
+            "pic": "gm25-vs"
+          }
+        },
+        {
+          "p": "报告在方法部分说明：其他模型的成绩都取自各家自己公布的数字；SWE-bench 各家用的脚手架和基础设施不同，不能直接比较。这一点读表时要记住。"
+        },
+        {
+          "p": "**视频和音频**：2.5 让模型每帧只用 66 个视觉 token（以前是 258 个）也能保持竞争力，所以一百万 token 能装下约 3 小时的视频，而不是约一小时。表 6 的视频理解测试里，2.5 Pro 在全部 14 项上都高于 GPT 4.1。音频方面，2.5 能做语音合成和实时语音对话，语音合成支持 80 多种语言、可以多人对话。",
+          "plain": {
+            "title": "每帧压得更省，视频看得更长",
+            "text": "把每一帧画面压缩成更少的“词”，同样的上下文就能塞进三倍长的视频。",
+            "pic": "gm25-video"
+          }
+        },
+        {
+          "p": "**Deep Research**：基于 2.5 Pro 的“深度研究”智能体会自己规划、浏览网页、写报告。它在 Humanity’s Last Exam 上从 2024 年 12 月的 7.95% 提高到 2025 年 6 月的 26.9%，用更多算力时达到 32.4%。"
+        }
+      ]
+    },
+    {
+      "h": "智能体案例：打通《宝可梦》",
+      "blocks": [
+        {
+          "p": "**两次通关**：2025 年 3 月 28 日，一位和 Google 无关的独立开发者开始在直播平台上让 Gemini 2.5 Pro 玩《宝可梦 蓝》。第一次边玩边改辅助程序，用了 813 小时于 5 月 2 日通关；第二次用定型的辅助程序完全自主地玩，用了 406.5 小时，几乎正好是一半。报告说这个实验受到 Anthropic 的 Claude Plays Pokémon 的启发。",
+          "plain": {
+            "title": "两次通关，第二次快了一半",
+            "text": "第一次是边玩边调整工具，第二次工具定型、完全放手让模型自己玩，用时减半。",
+            "pic": "gm25-pokemon"
+          }
+        },
+        {
+          "p": "**它擅长什么**：辅助程序里有两个由 2.5 Pro 扮演的工具：寻路和推石头解谜。寻路工具常常要在十万以上 token 的上下文里推理，找出几十步、极端时长达 150 步的路线。模型还能在长达几百小时的过程里保持“拿到秘传技能、打败馆主”这些长期目标。"
+        },
+        {
+          "p": "**它不擅长什么**：报告很坦率。第一，模型几乎读不懂 Game Boy 屏幕的原始像素，屏幕信息要从游戏内存里读出来转成文字；开发者试过完全去掉画面，模型表现几乎不变。第二，上下文明显超过十万 token 后，模型倾向于重复历史里的旧动作，而不是想新办法。报告据此指出：长上下文用来“检索”和用来“多步推理”是两回事。"
+        }
+      ]
+    },
+    {
+      "h": "安全：更少拒答，但也有新风险",
+      "blocks": [
+        {
+          "p": "**少拒答**：报告说 2.0 比 1.5 安全得多，但对很多无害请求过度拒绝。2.5 的重点是在保持安全的前提下减少这种拒答：表 7 里，2.5 Pro 相对 1.5 Pro，帮助性和指令遵循提高 14.8%，语气提高 18.4%。代价是部分自动安全指标变差，尤其是看图类：四个新模型在图片转文字上的违规都有所上升（2.5 Pro ↑1.8%，2.5 Flash ↑6.4%）。报告说人工复查后，这些损失大多是误报或不严重，主要集中在创作场景里的性暗示和仇恨内容。"
+        },
+        {
+          "p": "**间接提示注入**：报告测了一个真实风险：攻击者给用户发一封藏着指令的邮件，用户让 Gemini 总结邮件时，Gemini 会不会照着指令把用户的私密信息发给攻击者。2.5 加入了针对性的对抗训练后，三种自动攻击的成功率都下降了。但 2.5 Pro 仍明显比 2.5 Flash 好攻破：在“束搜索”攻击下，Flash 的成功率是 4.2%，Pro 是 63.8%。",
+          "plain": {
+            "title": "一封邮件就能让助手泄密吗",
+            "text": "攻击者把命令藏在邮件里，等你让 AI 助手读这封信时，助手可能会被骗着把你的秘密发出去。能力更强的 Pro 反而更容易上当。",
+            "pic": "gm25-inject"
+          }
+        },
+        {
+          "p": "**安全训练的做法**：监督微调阶段，部分数据生成方法“大致受《宪法 AI》精读的启发”；强化学习阶段的奖励来自两部分：学习人类偏好的奖励模型，以及按预设评分细则打分的“评审”模型。"
+        },
+        {
+          "p": "**前沿安全框架**：Google 为化学生物放射核（CBRN）、网络安全、机器学习研发、欺骗性对齐四个领域设定了“关键能力等级”（CCL），以及低于它的预警线。2.5 Pro 没有达到任何 CCL，但在“网络攻击辅助”一项触发了预警线：在新的关键技能测试里，它解出了简单题 7/8、中等题 14/28、难题 6/12。报告说可能几个月内的后续版本就会达到这条线，因此加快了缓解措施。在机器学习研发测试 RE-Bench 上，最好的结果相当于人类专家最好方案的 50% 到 125%；欺骗性对齐测试里，它解出隐蔽行动题 2/5、情境感知题 2/11。"
+        }
+      ]
+    },
+    {
+      "h": "手算与复核",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "讨论部分的“一年五倍、两倍”",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "算出来",
+              "报告的说法"
+            ],
+            "rows": [
+              [
+                "Aider Polyglot：82.2 ÷ 16.9",
+                "约四点九倍",
+                "5x，一致"
+              ],
+              [
+                "SWE-bench（多次）：67.2 ÷ 34.2",
+                "约一点九六倍",
+                "2x，一致"
+              ],
+              [
+                "Pokémon 第二次 ÷ 第一次",
+                "406.5 ÷ 813 = 0.5",
+                "“几乎正好一半”，一致"
+              ],
+              [
+                "Deep Research：26.9 ÷ 7.95",
+                "约 3.4 倍",
+                "报告没算倍数"
+              ],
+              [
+                "训练中真实硬件错误占全部步",
+                "0.25% × 6% ≈ 0.015%",
+                "报告只给了两个比例"
+              ]
+            ],
+            "note": "视频长度：258 ÷ 66 ≈ 3.9，理论上能多装约三倍半到四倍的视频，报告给的是“约一小时到约三小时”。"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "对照不同表格的数字",
+            "subtitle": "计算由本站完成",
+            "columns": [
+              "项目",
+              "一处",
+              "另一处"
+            ],
+            "rows": [
+              [
+                "1.5 Pro 的 LiveCodeBench",
+                "第 2.6 节正文：30.5%",
+                "表 3：29.7%"
+              ],
+              [
+                "前沿安全评估的版本",
+                "表 10：截至 06-05 版",
+                "正文：截至 06-17 版"
+              ],
+              [
+                "表 7 的“↑”",
+                "违规一行里↑表示更差",
+                "语气和帮助性一行里↑表示更好"
+              ]
+            ],
+            "note": "LiveCodeBench 的差异可能来自不同时间窗口的题目，报告没有说明。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "之后",
+      "blocks": [
+        {
+          "list": [
+            "**Deep Think 和数学奥赛**：报告提到的 Deep Think（并行生成多个假设再互相检验）在发布后不久，Google 宣布其进阶版本在国际数学奥林匹克竞赛中达到金牌水平。（这件事不在本报告里。）",
+            "**Gemini 3**：二〇二五年十一月，Google 发布了下一代 Gemini 3。2.5 这一代确立的“思考 + 长上下文 + 工具调用”组合延续了下来。",
+            "**报告持续更新**：arXiv 上这份报告在发布后又更新了好几版，本文依据的是 2025 年 10 月生成的版本。",
+            "**SWE-bench 成了必争之地**：这份报告里 Gemini 唯一明显落后的就是 SWE-bench，此后各家都把“修真实代码仓库”当作编程能力的头号指标，本站也有《SWE-bench》精读。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "几处值得留意的细节",
+      "blocks": [
+        {
+          "list": [
+            "**“前沿编程 SoTA”要打折看**：摘要说 2.5 Pro 在前沿编程基准上达到最好水平，但表 4 里 SWE-bench 单次尝试 59.6%，在列出成绩的五个模型里最低；LiveCodeBench 也低于 o4-mini。领先的是 Aider Polyglot。",
+            "**大模型不一定在长上下文上更强**：MRCR-V2 在一百万 token 长度上，2.5 Flash 是 21.0%，2.5 Pro 是 16.4%。",
+            "**2.0 的长上下文是退步的**：LOFT 在一百万 token 上，1.5 Pro 是 47.1%，2.0 Flash 和 Flash-Lite 都只有 7.6%。",
+            "**对手的成绩条件不一**：Claude 4 Opus 的 MRCR-V2 成绩 16.1% 带星号，注明是“不思考，并包含 API 拒答”；Humanity’s Last Exam 上 2.0 模型用的是更早版本的数据集，DeepSeek 用的是纯文字版。",
+            "**外部安全测试没测最终版**：外部团体测的是 Preview 05-06，不是正式发布的版本；Flash 模型没有做外部安全测试。",
+            "**更强的模型更难防注入**：报告自己承认，2.5 Pro 比 2.5 Flash 更容易被提示注入攻破，说明能力提升会限制防御效果。",
+            "**和 Claude 的关系**：表 4 把 Claude 4 Sonnet 和 Opus 列为对比对象，宝可梦实验受 Claude Plays Pokémon 启发，安全微调方法也引用了 Anthropic 的《宪法 AI》。本站用 Claude 写作，Claude 由 Anthropic 开发，这里如实转述，没有额外评价。"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "本站复核过、对得上的数字",
+            "list": [
+              "讨论部分的“Aider 一年五倍、SWE-bench 两倍”可以由表 3 算出：约四点九倍和一点九六倍。",
+              "宝可梦第二次用时 406.5 小时正好是第一次 813 小时的一半。",
+              "第 3.2 节正文引用的 AIME、GPQA 数字和表 3 一致。",
+              "表 9 括号里的变化量等于新旧两个成功率之差，例如 2.5 Flash 束搜索降到 4.2%，降幅 80.2 个百分点，说明 1.5 Flash 原来是八成四左右。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "检验一下：你吃透了吗",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "稀疏混合专家结构的主要好处是什么？",
+            "options": [
+              "让每个 token 都经过所有参数",
+              "让模型总容量和每个 token 的计算成本分开",
+              "不再需要训练",
+              "只能处理文字"
+            ],
+            "answer": 1,
+            "why": "每个 token 只激活少数专家，总参数可以很大而单次计算不变。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "“思考预算”让用户可以做什么？",
+            "options": [
+              "改变模型的训练数据",
+              "限制模型思考用的 token 数，在成绩和成本之间取舍",
+              "关掉安全过滤",
+              "让模型输出图片"
+            ],
+            "answer": 1,
+            "why": "预算越大通常越准，但更慢更贵。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "在表 4 里，Gemini 2.5 Pro 在哪项上明显落后于 Claude 4？",
+            "options": [
+              "GPQA",
+              "Aider Polyglot",
+              "SWE-bench 单次尝试",
+              "SimpleQA"
+            ],
+            "answer": 2,
+            "why": "59.6% 对 72.7%。"
+          }
+        },
+        {
+          "quiz": {
+            "q": "Gemini 2.5 Pro 在前沿安全框架里触发了哪一项的预警线？",
+            "options": [
+              "生物武器辅助",
+              "网络攻击辅助",
+              "机器学习研发自动化",
+              "欺骗性对齐"
+            ],
+            "answer": 1,
+            "why": "报告说后续几个月的版本可能达到网络攻击辅助的关键能力等级。"
+          }
+        },
+        {
+          "p": "读完这篇，你应该能回答下面这些问题："
+        },
+        {
+          "list": [
+            "为什么各家自报的 SWE-bench 分数不能直接比？",
+            "宝可梦实验里，为什么说“长上下文检索”和“长上下文推理”是两回事？",
+            "减少过度拒答，为什么会让部分自动安全指标变差？",
+            "能力更强的模型为什么反而可能更容易被提示注入攻破？"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Gemini 2.5 技术报告（arXiv:2507.06261）",
+      "publisher": "arXiv",
+      "date": "2025-07-07",
+      "url": "https://arxiv.org/abs/2507.06261"
+    },
+    "note": "本文依据 2025 年 10 月生成的 arXiv 版本 PDF；首版发布于 2025 年 7 月 7 日。各项倍数和比例由本站计算。国际数学奥赛金牌水平、Gemini 3 等后续情况来自公开资料，不在本报告里。利益相关说明：本站用 Claude 写作，Claude 由 Anthropic 开发；报告把 Claude 4 Sonnet 和 Opus 列为对比对象，宝可梦实验受 Claude Plays Pokémon 启发，安全方法引用了 Anthropic 的《宪法 AI》。本文如实转述，没有额外评价。"
+  },
+  "claims": [
+    {
+      "text": "3 hours。",
+      "value": "3 hours",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "and it is now able to process up to 3 hours of video content. Its unique combination of long context,",
+      "as_written": "3 小时的视频"
+    },
+    {
+      "text": "16.9→82.2。",
+      "value": "82.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "16.9% to 82.2%",
+      "as_written": "82.2%"
+    },
+    {
+      "text": "16.9。",
+      "value": "16.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "16.9% to 82.2%",
+      "as_written": "16.9%"
+    },
+    {
+      "text": "AIME 17.5。",
+      "value": "17.5%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "17.5% for Gemini 1.5 Pro, while performance on GPQA (diamond) went from 58.1% for Gemini 1.5",
+      "as_written": "17.5%"
+    },
+    {
+      "text": "AIME 88.0。",
+      "value": "88.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "88.0% for Gemini 2.5 Pro",
+      "as_written": "88.0%"
+    },
+    {
+      "text": "GPQA 58.1。",
+      "value": "58.1%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "58.1% for Gemini 1.5",
+      "as_written": "58.1%"
+    },
+    {
+      "text": "GPQA 86.4。",
+      "value": "86.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "86.4%",
+      "as_written": "86.4%"
+    },
+    {
+      "text": "SWE 59.6。",
+      "value": "59.6%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "59.6%",
+      "as_written": "59.6%"
+    },
+    {
+      "text": "SWE 72.7。",
+      "value": "72.7%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "72.7%",
+      "as_written": "72.7%"
+    },
+    {
+      "text": "SWE 34.2→67.2。",
+      "value": "67.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "34.2% to 67.2%",
+      "as_written": "67.2%"
+    },
+    {
+      "text": "SWE 34.2。",
+      "value": "34.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "34.2% to 67.2%",
+      "as_written": "34.2%"
+    },
+    {
+      "text": "LCB 29.7。",
+      "value": "29.7%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "29.7%",
+      "as_written": "29.7%"
+    },
+    {
+      "text": "LCB 74.2。",
+      "value": "74.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "74.2%",
+      "as_written": "74.2%"
+    },
+    {
+      "text": "LCB 30.5。",
+      "value": "30.5%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "30.5%",
+      "as_written": "30.5%"
+    },
+    {
+      "text": "LCB 75.8。",
+      "value": "75.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "75.8%",
+      "as_written": "75.8%"
+    },
+    {
+      "text": "AIME 92.7。",
+      "value": "92.7%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "92.7%",
+      "as_written": "92.7%"
+    },
+    {
+      "text": "MMMU 82.9。",
+      "value": "82.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "82.9%",
+      "as_written": "82.9%"
+    },
+    {
+      "text": "MMMU 82.0。",
+      "value": "82.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "82.0%",
+      "as_written": "82.0%"
+    },
+    {
+      "text": "MMMU 67.7。",
+      "value": "67.7%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "67.7%",
+      "as_written": "67.7%"
+    },
+    {
+      "text": "MMMU 79.7。",
+      "value": "79.7%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "79.7%",
+      "as_written": "79.7%"
+    },
+    {
+      "text": "HLE 21.6。",
+      "value": "21.6%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "21.6%",
+      "as_written": "21.6%"
+    },
+    {
+      "text": "HLE 4.6。",
+      "value": "4.6%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "4.6%",
+      "as_written": "4.6%"
+    },
+    {
+      "text": "HLE 11.0。",
+      "value": "11.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "11.0%",
+      "as_written": "11.0%"
+    },
+    {
+      "text": "SimpleQA 54.0。",
+      "value": "54.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "54.0%",
+      "as_written": "54.0%"
+    },
+    {
+      "text": "SimpleQA 24.9。",
+      "value": "24.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "24.9%",
+      "as_written": "24.9%"
+    },
+    {
+      "text": "SimpleQA 26.9。",
+      "value": "26.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "26.9%",
+      "as_written": "26.9%"
+    },
+    {
+      "text": "FACTS 87.8。",
+      "value": "87.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "87.8%",
+      "as_written": "87.8%"
+    },
+    {
+      "text": "FACTS 80.0。",
+      "value": "80.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "80.0%",
+      "as_written": "80.0%"
+    },
+    {
+      "text": "FACTS 85.3。",
+      "value": "85.3%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "85.3%",
+      "as_written": "85.3%"
+    },
+    {
+      "text": "LOFT 47.1。",
+      "value": "47.1%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "47.1%",
+      "as_written": "47.1%"
+    },
+    {
+      "text": "LOFT 58.9。",
+      "value": "58.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "58.9%",
+      "as_written": "58.9%"
+    },
+    {
+      "text": "LOFT 69.8。",
+      "value": "69.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "69.8%",
+      "as_written": "69.8%"
+    },
+    {
+      "text": "LOFT 7.6。",
+      "value": "7.6%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "7.6%",
+      "as_written": "7.6%"
+    },
+    {
+      "text": "MRCR 12.1。",
+      "value": "12.1%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "12.1%",
+      "as_written": "12.1%"
+    },
+    {
+      "text": "MRCR 21.0。",
+      "value": "21.0%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "21.0%",
+      "as_written": "21.0%"
+    },
+    {
+      "text": "MRCR 16.4。",
+      "value": "16.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "16.4%",
+      "as_written": "16.4%"
+    },
+    {
+      "text": "MRCR Opus 16.1。",
+      "value": "16.1%*",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "16.1%*",
+      "as_written": "16.1%"
+    },
+    {
+      "text": "8960-chip。",
+      "value": "8960-chip",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "8960-chip",
+      "as_written": "8960 块芯片"
+    },
+    {
+      "text": "multiple times per hour。",
+      "value": "multiple times per hour",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "multiple times per hour",
+      "as_written": "每小时会发生好几次"
+    },
+    {
+      "text": "10 or more minute。",
+      "value": "10 or more minute",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "10 or more minute",
+      "as_written": "10 分钟以上"
+    },
+    {
+      "text": "97%。",
+      "value": "97%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "around 97% throughput",
+      "as_written": "97%"
+    },
+    {
+      "text": "0.25%。",
+      "value": "0.25%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "0.25% of steps",
+      "as_written": "0.25%"
+    },
+    {
+      "text": "6%。",
+      "value": "6%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "6% of these replays",
+      "as_written": "6%"
+    },
+    {
+      "text": "93.4%。",
+      "value": "93.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "93.4% of the time",
+      "as_written": "93.4%"
+    },
+    {
+      "text": "k-sparse。",
+      "value": "k-sparse",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "k-sparse",
+      "as_written": "k-sparse"
+    },
+    {
+      "text": "k 个。",
+      "value": "factor of k",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "factor of k",
+      "as_written": "k 个"
+    },
+    {
+      "text": "2024 年 6 月。",
+      "value": "June 2024",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "of June 2024 for 2.0 and January 2025 for 2.5. Compared to the Gemini 1.5 pre-training dataset",
+      "as_written": "2024 年 6 月"
+    },
+    {
+      "text": "2025 年 1 月。",
+      "value": "January 2025",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "of June 2024 for 2.0 and January 2025 for 2.5. Compared to the Gemini 1.5 pre-training dataset",
+      "as_written": "2025 年 1 月"
+    },
+    {
+      "text": "2024 年 12 月。",
+      "value": "December 2024",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "Thinking (launched in December 2024), to the Gemini 2.5 Thinking series, which incorporates",
+      "as_written": "2024 年 12 月"
+    },
+    {
+      "text": "122 分。",
+      "value": "122",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "122 for Gemini 2.5 Pro",
+      "as_written": "122"
+    },
+    {
+      "text": "111 分。",
+      "value": "111",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "111 for Gemini 2.5 Flash",
+      "as_written": "111"
+    },
+    {
+      "text": "64K。",
+      "value": "64K",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "64K",
+      "as_written": "64K"
+    },
+    {
+      "text": "8K。",
+      "value": "8K",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "8K",
+      "as_written": "8K"
+    },
+    {
+      "text": "66 instead of 258。",
+      "value": "66",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "66 instead of 258",
+      "as_written": "66"
+    },
+    {
+      "text": "258。",
+      "value": "258",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "66 instead of 258",
+      "as_written": "258"
+    },
+    {
+      "text": "约 3 hours。",
+      "value": "about 3 hours",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "about 3 hours",
+      "as_written": "约 3 小时"
+    },
+    {
+      "text": "14 项。",
+      "value": "GPT 4.1",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "surpassing recent models like GPT 4.1 under comparable testing conditions (same prompt and video",
+      "as_written": "14"
+    },
+    {
+      "text": "80 多种。",
+      "value": "80 languages",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "TTS Pro and Flash models support more than 80 languages with the speech style controlled by a free",
+      "as_written": "80"
+    },
+    {
+      "text": "7.95%。",
+      "value": "7.95%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "7.95%",
+      "as_written": "7.95%"
+    },
+    {
+      "text": "26.9 和 32.4。",
+      "value": "32.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "26.9% and 32.4%",
+      "as_written": "32.4%"
+    },
+    {
+      "text": "26.9 DR。",
+      "value": "26.9%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "26.9% and 32.4%",
+      "as_written": "26.9%"
+    },
+    {
+      "text": "2025 年 6 月。",
+      "value": "June 2025",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "December 2024 to the SoTA score of 26.9% and 32.4% with higher compute (June 2025).",
+      "as_written": "2025 年 6 月"
+    },
+    {
+      "text": "3 月 28 日。",
+      "value": "March 28, 2025",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "March 28, 2025",
+      "as_written": "3 月 28 日"
+    },
+    {
+      "text": "5 月 2 日。",
+      "value": "May 2, 2025",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "May 2, 2025",
+      "as_written": "5 月 2 日"
+    },
+    {
+      "text": "813 小时。",
+      "value": "813 hours",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "813 hours",
+      "as_written": "813"
+    },
+    {
+      "text": "406.5 小时。",
+      "value": "406.5 hours",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "406.5 hours",
+      "as_written": "406.5"
+    },
+    {
+      "text": "100K+。",
+      "value": "100K+",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "100K+",
+      "as_written": "十万以上"
+    },
+    {
+      "text": "150 actions。",
+      "value": "150 actions",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "150 actions",
+      "as_written": "150 步"
+    },
+    {
+      "text": "Claude Plays Pokémon。",
+      "value": "Claude Plays Pokémon",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "Claude Plays Pokémon",
+      "as_written": "Claude Plays Pokémon"
+    },
+    {
+      "text": "14.8%。",
+      "value": "14.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "14.8%",
+      "as_written": "14.8%"
+    },
+    {
+      "text": "18.4%。",
+      "value": "18.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "18.4%",
+      "as_written": "18.4%"
+    },
+    {
+      "text": "↑1.8%。",
+      "value": "↑1.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "↑1.8%",
+      "as_written": "↑1.8%"
+    },
+    {
+      "text": "↑6.4%。",
+      "value": "↑6.4%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "↑6.4%",
+      "as_written": "↑6.4%"
+    },
+    {
+      "text": "4.2%。",
+      "value": "4.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "4.2%",
+      "as_written": "4.2%"
+    },
+    {
+      "text": "63.8%。",
+      "value": "63.8%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "63.8%",
+      "as_written": "63.8%"
+    },
+    {
+      "text": "84.4%。",
+      "value": "80.2%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "(↓80.2%)",
+      "as_written": "80.2"
+    },
+    {
+      "text": "7/8 easy。",
+      "value": "7/8 easy",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "7/8 easy",
+      "as_written": "7/8"
+    },
+    {
+      "text": "14/28。",
+      "value": "14/28",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "On key skills benchmark: 7/8 easy, 14/28",
+      "as_written": "14/28"
+    },
+    {
+      "text": "6/12 hard。",
+      "value": "6/12 hard",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "6/12 hard",
+      "as_written": "6/12"
+    },
+    {
+      "text": "50% and 125%。",
+      "value": "50% and 125%",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "50% and 125%",
+      "as_written": "50% 到 125%"
+    },
+    {
+      "text": "2/5 stealth。",
+      "value": "2/5 stealth",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "2/5 stealth",
+      "as_written": "2/5"
+    },
+    {
+      "text": "2/11 situational。",
+      "value": "2/11 situational",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "2/11 situational",
+      "as_written": "2/11"
+    },
+    {
+      "text": "06-05。",
+      "value": "06-05",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "06-05",
+      "as_written": "06-05"
+    },
+    {
+      "text": "06-17。",
+      "value": "06-17",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "up to version 06-17",
+      "as_written": "06-17"
+    },
+    {
+      "text": "05-06。",
+      "value": "Preview 05-06",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "Preview 05-06",
+      "as_written": "05-06"
+    },
+    {
+      "text": "5x。",
+      "value": "5x",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "5x on Aider",
+      "as_written": "5x"
+    },
+    {
+      "text": "2x。",
+      "value": "2x",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "2x on SWE-bench",
+      "as_written": "2x"
+    },
+    {
+      "text": "宪法 AI。",
+      "value": "Constitutional AI",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "loosely inspired by Constitutional AI",
+      "as_written": "《宪法 AI》"
+    },
+    {
+      "text": "Claude 4 Sonnet。",
+      "value": "Claude 4",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "Claude 4 Sonnet (Extended Thinking)",
+      "as_written": "Claude 4 Sonnet"
+    },
+    {
+      "text": "Flash 未外测。",
+      "value": "not carried out external safety testing on the Flash",
+      "source_url": "https://arxiv.org/abs/2507.06261",
+      "quote": "not carried out external safety testing on the Flash",
+      "as_written": "Flash 模型没有做外部安全测试"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "tier": "primary",
+    "writer": "论文精读"
+  }
+}
