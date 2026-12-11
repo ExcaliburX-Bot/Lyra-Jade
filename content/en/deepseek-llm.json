@@ -1,0 +1,983 @@
+{
+  "slug": "deepseek-llm",
+  "category": "paper",
+  "publisher": "DeepSeek",
+  "date": "2024-01-05",
+  "title": "DeepSeek LLM: First get learning rate and batch size right, then choose how to split compute",
+  "summary": "DeepSeek's first large-model report: 7B and 67B models trained on 2 trillion tokens of Chinese and English data, centered on scaling laws — how hyperparameters vary with compute, how compute splits between model and data, and how data quality changes that allocation. We used the paper's formulas to recover the Table 2 hyperparameters, and point out that the lead mostly comes from math and code, and that the headline numbers mix pre- and post-DPO versions.",
+  "ai_summary": "\"DeepSeek LLM: Scaling Open-Source Language Models with Longtermism\" (DeepSeek-AI, 2024) introduces DeepSeek LLM 7B and 67B, trained on about 2 trillion tokens of Chinese and English data. The authors fit power laws for how optimal learning rate and batch size change with compute, switch to non-embedding compute per token M as the measure of model size, re-estimate the optimal compute split between model and data, and find that higher data quality argues for spending more compute on the model. Architecture follows Llama; alignment uses SFT plus DPO. The 67B base beats Llama 2 70B on code, math, and Chinese, and 67B Chat beats GPT-3.5 on AlignBench and MT-Bench.",
+  "brief": [
+    "The problem: early scaling-law studies disagree and leave hyperparameters underspecified, so how should open-source models be scaled with evidence?",
+    "The method: first fit power laws for learning rate and batch size versus compute; replace parameter count with per-token compute M and fit the optimal split with IsoFLOP curves; compare three datasets; align with SFT plus DPO.",
+    "The result: the 67B base clearly beats Llama 2 70B on math, code, and Chinese; 67B Chat scores 8.35 on MT-Bench and 8.76 after DPO, and leads open-source models on held-out evaluations.",
+    "The fine print: on English tasks outside math and code it roughly ties Llama 2; on the same dataset its exponent is far from Kaplan's, so data quality cannot explain all of the disagreement; the headline numbers mix pre- and post-DPO versions."
+  ],
+  "paper": {
+    "title": "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism",
+    "authors": "Xiao Bi, Deli Chen, Guanting Chen et al. (DeepSeek-AI; 86 authors, ordered alphabetically by last name)",
+    "org": "DeepSeek-AI",
+    "venue": "arXiv preprint",
+    "year": 2024,
+    "arxiv": "2401.02954",
+    "url": "https://arxiv.org/abs/2401.02954"
+  },
+  "cover": {
+    "headline": "7B · 67B · 2T",
+    "highlight": "Set hyperparameters before allocating compute",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Small-model experiments"
+        },
+        {
+          "label": "Fitting scaling laws",
+          "tone": "hi"
+        },
+        {
+          "label": "7B · 67B"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "What this paper actually does",
+      "blocks": [
+        {
+          "p": "This is DeepSeek's first large-model technical report, posted to arXiv on January 5, 2024. The word \"Longtermism\" in the title was the frame the company set for itself at the time. The authors are ordered alphabetically by last name; there are 86 in total. The report releases base and chat models at 7B and 67B, both trained from scratch on about 2 trillion tokens of Chinese and English data."
+        },
+        {
+          "p": "Architecturally, DeepSeek LLM largely follows Llama 2: pre-norm RMSNorm, SwiGLU, rotary position embeddings, and grouped-query attention for 67B. The paper's real contributions are twofold. First, it spends much of its length revisiting scaling laws, from how learning rate and batch size should change with compute to how compute should be split between model and data. Second, it is unusually candid about alignment-stage experiments, including benchmark-gaming tricks they tried and why they rejected them."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The short version",
+            "text": "DeepSeek LLM trains 7B and 67B models on 2 trillion tokens of Chinese and English data. The authors first fit formulas for how the optimal learning rate and batch size vary with compute, then use \"per-token non-embedding compute\" as the model-size measure, re-estimate the optimal compute split between model and data, and find that higher data quality argues for spending more compute on the model. The 67B base substantially beats Llama 2 70B on code, math, and Chinese, and roughly matches it on other English tasks; after SFT and DPO, 67B Chat surpasses GPT-3.5 on AlignBench and MT-Bench."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Three concepts you need before reading",
+            "list": [
+              "**Scaling laws**: use small-model experiments to fit power laws for how loss falls and how model and data should be balanced as compute grows, then extrapolate to large models. See the Scaling Laws and Chinchilla close reads.",
+              "**IsoFLOP curves**: hold compute fixed, try different model size × data combinations, and find the point with the lowest loss; connect the low-loss points across compute budgets to get the optimal allocation curve.",
+              "**DPO**: a preference-alignment method that skips a reward model and directly tunes the model on pairs of good and bad responses. See the DPO close read."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Pre-training: data, architecture, and learning rate",
+      "blocks": [
+        {
+          "p": "**Data**: preprocessing has three steps — deduplication, filtering, and remixing. The authors' experience is that a larger deduplication scope is better: deduplicating within a single Common Crawl dump removes just over 20% of documents; deduplicating across 91 dumps removes close to 90%, about four times as much. The filtering stage assesses document quality along both linguistic and semantic dimensions; the remixing stage increases the share of underrepresented domains. The data is mainly Chinese and English, but the paper does not disclose exact sources or mix ratios.",
+          "plain": {
+            "title": "A wider net catches more duplicates",
+            "text": "The same web article gets crawled again at different times. Deduplicating within one dump removes just over 20%; pooling 91 dumps removes close to 90%.",
+            "pic": "dsk-dedup"
+          }
+        },
+        {
+          "p": "**Tokenizer**: byte-level BPE (see the BPE close read), trained on about 24GB of multilingual text. Pre-tokenization prevents merging across newline, punctuation, and CJK character categories, and splits digits individually; these follow GPT-2 and Llama respectively. The regular vocabulary has 100,000 tokens, plus 15 special tokens for 100,015 total; for compute efficiency and future expansion they set the model's vocabulary size to 102,400 at training time."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Model architecture",
+            "subtitle": "From Table 2 of the paper",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "Layers",
+                "30",
+                "95"
+              ],
+              [
+                "Hidden dimension",
+                "4,096",
+                "8,192"
+              ],
+              [
+                "Attention heads / key-value heads",
+                "32 / 32",
+                "64 / 8"
+              ],
+              [
+                "Context length",
+                "4,096",
+                "4,096"
+              ],
+              [
+                "Batch size (sequences)",
+                "2,304",
+                "4,608"
+              ],
+              [
+                "Peak learning rate",
+                "4.2e-4",
+                "3.2e-4"
+              ],
+              [
+                "Training tokens",
+                "2.0T",
+                "2.0T"
+              ]
+            ],
+            "note": "FFN intermediate dimension is about 8/3 of the hidden dimension. 7B uses standard multi-head attention; 67B uses grouped-query attention with 8 key-value heads."
+          }
+        },
+        {
+          "p": "**One architectural difference**: Llama 2 70B has 80 layers and a wider feed-forward layer; DeepSeek 67B uses 95 layers without widening the feed-forward layer, putting the extra parameters into depth. The authors say this works better and makes pipeline-parallel partitioning easier, but the paper gives no comparison experiment. For GQA, see the GQA close read."
+        },
+        {
+          "p": "**Multi-step learning rate**: the common approach is cosine decay, where the learning rate falls smoothly from peak to zero. DeepSeek uses three stages: warm up to peak over 2,000 steps and hold it; drop to 31.6% of peak after 80% of tokens; drop again to 10% after 90% of tokens. In a small experiment with 1.6 billion parameters and 100 billion tokens, the final loss was basically identical to cosine decay. The benefit: when you later want to train the same-size model on more data, the first stage (80% of tokens) can be reused rather than starting from scratch.",
+          "plain": {
+            "title": "A long plateau, then two step drops",
+            "text": "The learning rate stays at its maximum for the first 80% of training, then drops twice at the end. That means you can save the model after the first stage and resume from there if you later want to train on more data, skipping a full rerun.",
+            "pic": "dsk-lr"
+          }
+        },
+        {
+          "p": "**Training framework**: the in-house HAI-LLM framework integrates data, tensor, sequence, and 1F1B pipeline parallelism, and uses FlashAttention and ZeRO-1, with bf16 compute and fp32 gradient accumulation. Model weights and optimizer state are saved asynchronously every 5 minutes, so a machine failure costs at most 5 minutes of training."
+        }
+      ]
+    },
+    {
+      "h": "Scaling law 1: how learning rate and batch size change with compute",
+      "blocks": [
+        {
+          "p": "Earlier scaling-law studies mostly left hyperparameters unspecified, and the authors worry that if models at different compute budgets were not all trained optimally, the fitted trends will be biased. So they start with the two most important hyperparameters: batch size and learning rate."
+        },
+        {
+          "p": "They run a grid search over batch size and learning rate at each compute budget from 1e17 to 2e19 FLOPs, using the reusable first stage of the multi-step schedule to save compute. Any combination whose loss is within 0.25% of the minimum is treated as \"near-optimal\"; they then fit how those combinations vary with compute. The near-optimal region turns out to be quite wide, so picking anywhere inside the band works about as well."
+        },
+        {
+          "formula": {
+            "expr": "η_{opt} = 0.3118 · C^{−0.1250}",
+            "parts": [
+              {
+                "sym": "C",
+                "desc": "Compute budget (FLOPs)"
+              },
+              {
+                "sym": "η_{opt}",
+                "desc": "Near-optimal learning rate falls slowly as compute rises"
+              },
+              {
+                "sym": "B_{opt}",
+                "desc": "B_{opt} = 0.2920 · C^{0.3271}, the near-optimal batch size rises with compute (we read the unit as tokens; see the cross-check below)"
+              }
+            ],
+            "note": "The authors validate these formulas on a set of models at 1e20 FLOPs; the fitted values land in the middle of the optimal region."
+          }
+        },
+        {
+          "p": "Plugging the 7B and 67B compute budgets into these formulas gives learning rates and batch sizes close to the actual Table 2 settings (see \"Hand calculations and cross-checks\"). The authors also acknowledge that they only considered compute as a factor; under different model/data splits at the same compute, the optimal region can shift slightly, and this needs further study.",
+          "plain": {
+            "title": "More compute means smaller steps and bigger batches",
+            "text": "With a bigger budget, you should feed the model more data at each step and take smaller steps. These two rules can be described by two straight lines on a log-log plot, and the authors used them to set the 7B and 67B hyperparameters directly.",
+            "pic": "dsk-hyper"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Scaling law 2: how to split compute between model and data",
+      "blocks": [
+        {
+          "p": "Compute C is approximately 6 × parameter count N × token count D. Early landmark studies disagreed on how much to grow model and data when compute doubles: OpenAI's Kaplan et al. argued the bulk should go to the model (exponent around 0.73), while DeepMind's Chinchilla argued for roughly a 50/50 split (about 0.49 vs. 0.51)."
+        },
+        {
+          "p": "The authors argue one problem is the measure of \"model size.\" 6N counts only matrix multiplications and misses attention itself; if N includes the vocabulary, it also overcounts a part that contributes little to capability. So they switch to **non-embedding compute per token M**: M = 72 · layers · d² + 12 · layers · d · sequence length, where the first term is the per-layer matrix multiplications and the second is attention. Table 3 shows that for a small model with hidden dimension 512, 6N₁ is only 0.43 of M; even for a large 8,192-dimensional model, it is only 0.92.",
+          "plain": {
+            "title": "For small models, much of the compute is attention",
+            "text": "Estimating compute from parameters misses attention itself. The smaller the model and the longer the context, the larger the miss: for the smallest configuration it captures only just over 40% of the true compute.",
+            "pic": "dsk-mscale"
+          }
+        },
+        {
+          "formula": {
+            "expr": "M_{opt} = 0.1715 · C^{0.5243}",
+            "parts": [
+              {
+                "sym": "C = M · D",
+                "desc": "Compute after replacing 6N with M"
+              },
+              {
+                "sym": "M_{opt}",
+                "desc": "Optimal per-token compute at that budget, i.e. model scale"
+              },
+              {
+                "sym": "D_{opt}",
+                "desc": "D_{opt} = 5.8316 · C^{0.4757}, the optimal number of training tokens at that budget"
+              }
+            ],
+            "note": "The two coefficients multiply to about 1 and the two exponents sum to 1, consistent with C = M · D."
+          }
+        },
+        {
+          "p": "The fit uses Chinchilla's IsoFLOP method: pick 8 compute budgets between 1e17 and 3e20 FLOPs, try about 10 model/data splits per budget, and measure loss on a 100-million-token held-out validation set. The exponent 0.5243 means that as compute grows, model scale should grow slightly faster than data, sitting between Kaplan and Chinchilla. Extrapolating the loss curves from these small runs accurately predicted the final losses of the 7B and 67B models; the authors say this spans about 1,000× compute."
+        },
+        {
+          "p": "**Data quality changes the optimal split**: the authors redo the fit on three datasets: early internal data, current internal data, and OpenWebText2 used by Kaplan. Quality improves in that order, and the model exponent a also rises in order (0.450, 0.524, 0.578). Their explanation: high-quality data has clearer logic and becomes more predictable with sufficient training, so compute should tilt toward the model. From this they speculate that earlier studies disagreed partly because they used different data quality.",
+          "plain": {
+            "title": "The better the data, the more compute should go to the model",
+            "text": "For the same added compute, the cleaner the data, the more it pays to enlarge the model rather than read more data. Early internal data, current data, and OpenWebText2 line up in that order.",
+            "pic": "dsk-alloc"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Alignment: SFT, DPO, and the choices they didn't make",
+      "blocks": [
+        {
+          "p": "**Data**: about 1.5 million Chinese and English instruction examples. Helpfulness data makes up 1.2 million of them: general language tasks 31.2%, math 46.6%, and code 22.2%; safety data adds 300,000.",
+          "plain": {
+            "title": "Math is nearly half of the alignment data",
+            "text": "Of the 1.2 million examples that teach the model to be helpful, math accounts for nearly half, code for just over a fifth, and chat/writing only about 30%. Too much math makes small models prone to getting stuck repeating the same passage.",
+            "pic": "dsk-sft"
+          }
+        },
+        {
+          "p": "**SFT**: 7B trains for 4 epochs with learning rate 1e-5; 67B trains for only 2 epochs at 5e-6 because it overfits badly. Besides benchmark scores, the authors explicitly measure a \"repetition rate\": on 3,868 prompts, they count how often responses get stuck endlessly repeating a passage. More math SFT data means more repetition. For 7B, the fix is two-stage fine-tuning: first stage on all data, second stage on conversation data only, which lowers repetition from 2.0% to 1.4% with basically unchanged benchmark scores. For 67B, repetition is already below 1% after the first stage, and the second stage actually hurts, so they run only one stage."
+        },
+        {
+          "p": "**DPO**: they use their own chat model to generate candidate responses, build preference pairs by helpfulness and harmlessness, and train for 1 epoch with learning rate 5e-6 and batch size 512. The authors find DPO mainly improves open-ended generation and has almost no effect on standard benchmarks."
+        },
+        {
+          "p": "**No multiple-choice data**: they tried adding 20 million Chinese multiple-choice questions during alignment. For the 7B chat model, MMLU rose from 49.4 to 60.9, C-Eval from 47.0 to 71.3, and CMMLU from 49.7 to 73.8; but TriviaQA barely moved, and their in-house generative Chinese Q&A score fell slightly. Their judgment: the model only became better at multiple-choice tests, and users chatting with it would not find it smarter. So they avoid multiple-choice data in both pre-training and fine-tuning to prevent overfitting to benchmarks.",
+          "plain": {
+            "title": "Multiple-choice boosts scores, not intelligence",
+            "text": "After 20 million more multiple-choice questions, multiple-choice exams jumped by 10 to 20 points; but on tasks where the model has to write its own answer, scores didn't budge. That's why the authors refuse to game the benchmarks this way.",
+            "pic": "dsk-mc"
+          }
+        },
+        {
+          "p": "**No instruction data at the end of pre-training**: mixing 5 million instruction examples (mostly multiple-choice) into the final 10% of pre-training improves base-model benchmark scores, but the final effect is about the same as adding the same data during SFT. Since they don't want multiple-choice data and don't have enough non-multiple-choice instruction data, they skip instruction data in pre-training."
+        },
+        {
+          "p": "**System prompts**: they slightly modify Llama 2's system prompt, which states a training data cutoff of May 2023. With it, 7B's MT-Bench slips slightly from 7.15 to 7.11, while 67B rises from 8.35 to 8.58. The authors' explanation: large models understand the intent of a system prompt, while small models can't, and the mismatch between training and test setup hurts them.",
+          "plain": {
+            "title": "Same opening line: big models benefit, small models lose",
+            "text": "Add the same \"You are a helpful, honest assistant...\" preamble at the start of chat, and 67B's scores rise clearly while 7B's fall slightly.",
+            "pic": "dsk-sysprompt"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Results",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Base-model comparison (selected)",
+            "subtitle": "From Table 5 of the paper; the authors re-evaluated all models with their own evaluation framework",
+            "columns": [
+              "Benchmark",
+              "Llama 2 70B",
+              "DeepSeek 67B"
+            ],
+            "rows": [
+              [
+                "MMLU",
+                "69.0",
+                "71.3"
+              ],
+              [
+                "TriviaQA",
+                "79.5",
+                "78.9"
+              ],
+              [
+                "RACE-High",
+                "54.3",
+                "50.7"
+              ],
+              [
+                "DROP",
+                "69.2",
+                "67.9"
+              ],
+              [
+                "MATH",
+                "13.5",
+                "18.7"
+              ],
+              [
+                "GSM8K",
+                "58.4",
+                "63.4"
+              ],
+              [
+                "HumanEval",
+                "28.7",
+                "42.7"
+              ],
+              [
+                "MBPP",
+                "45.6",
+                "57.4"
+              ],
+              [
+                "BBH",
+                "62.9",
+                "68.7"
+              ],
+              [
+                "C-Eval",
+                "51.4",
+                "66.1"
+              ],
+              [
+                "CMMLU",
+                "53.1",
+                "70.8"
+              ],
+              [
+                "CHID",
+                "55.5",
+                "92.1"
+              ]
+            ],
+            "note": "Across the 18 English tasks in Table 5 (excluding Pile perplexity), 67B wins 10, ties 1, and loses 7; it wins all 7 Chinese tasks."
+          }
+        },
+        {
+          "p": "**Base models**: both trained on about 2 trillion tokens, Llama 2 mostly on English and DeepSeek on Chinese plus English. They are roughly tied on English understanding tasks; DeepSeek 67B is clearly stronger on math, code, BBH, and Chinese tasks. The authors also note that Llama 2 was not trained specifically on Chinese, yet it does well on Chinese math benchmarks like CMath, suggesting math reasoning transfers across languages; but CHID, which tests idiom usage, requires genuinely having read a lot of Chinese.",
+          "plain": {
+            "title": "The lead is almost all math and code",
+            "text": "Subtract Llama 2 70B from 67B task by task: code, math, and reasoning lead by 5 to over 10 points; knowledge QA and reading comprehension actually trail slightly.",
+            "pic": "dsk-split"
+          }
+        },
+        {
+          "p": "**Chat model**: after SFT, math and code jump sharply: 67B's GSM8K goes from 63.4 to 84.1, and HumanEval from 42.7 to 73.8. The authors believe the base model is underfit on these tasks, and the SFT data supplied the missing knowledge; but they also say SFT tends to teach the \"format\" of reasoning rather than reasoning ability itself. On the other hand, fill-in-the-blank and sentence-completion tasks such as HellaSwag generally decline after fine-tuning, with 67B's CLUEWSC dropping from 81.0 to 60.0."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Open-ended evaluation",
+            "subtitle": "From Tables 7 and 8 of the paper",
+            "columns": [
+              "Model",
+              "AlignBench (Chinese)",
+              "MT-Bench (English)"
+            ],
+            "rows": [
+              [
+                "GPT-4 (1106)",
+                "8.01",
+                "9.26"
+              ],
+              [
+                "DeepSeek 67B Chat DPO",
+                "6.69",
+                "8.76"
+              ],
+              [
+                "DeepSeek 67B Chat",
+                "6.43",
+                "8.35"
+              ],
+              [
+                "GPT-3.5 (0613)",
+                "6.08",
+                "8.39"
+              ],
+              [
+                "Llama 2 70B Chat",
+                "—",
+                "6.86"
+              ]
+            ],
+            "note": "AlignBench is scored by GPT-4 against reference answers, out of 10; the two DeepSeek rows were run by the authors themselves, and the rest are taken from the AlignBench paper. For MT-Bench, all scores other than DeepSeek's are taken from Ivison et al."
+          }
+        },
+        {
+          "p": "**Open-ended evaluation**: on Chinese AlignBench, 67B Chat's total score ranks behind the two GPT-4 versions and above GPT-3.5 and the Chinese closed-source models available at the time; after DPO, nearly every subcategory improves, and the \"Chinese understanding\" item (7.47) even beats the latest GPT-4 (7.33). On the English MT-Bench, 67B Chat scores 8.35, comparable to GPT-3.5's 8.39; after DPO it rises to 8.76, second only to GPT-4."
+        },
+        {
+          "p": "**Held-out evaluation**: to rule out data contamination, the authors use a few sets of questions that did not exist when the models were trained: LeetCode weekly contest problems from July to November 2023 (126 problems), the Hungarian national high-school math exam problems used by Grok-1 (33 problems), and the IFEval instruction-following benchmark released in November 2023 (about 500 prompts). 67B Chat scores 17.5, 58, and 55.5 respectively, the best among the open-source models listed but still far from GPT-4's 48.4, 68, and 79.3. The authors note that some small models score well on standard benchmarks, such as ChatGLM3's 72.3 on GSM8K, but fall clearly behind on new questions."
+        },
+        {
+          "p": "**Safety**: a 20-person expert team built a safety taxonomy and hand-wrote 2,400 test prompts covering inducement, role-playing, multi-turn dialogue, and similar attack styles. More than 90% of 67B Chat's responses were judged safe across all five categories, with refusals counting as safe. On the public Do-Not-Answer dataset it scores 97.8, ahead of ChatGPT and GPT-4."
+        }
+      ]
+    },
+    {
+      "h": "Hand calculations and cross-checks",
+      "blocks": [
+        {
+          "fig": {
+            "type": "table",
+            "title": "Can the hyperparameter formulas reproduce Table 2?",
+            "subtitle": "Computed from C = M · D with D set to 2T; our calculations.",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "Per-token compute M",
+                "About 4.23e10",
+                "About 4.97e11"
+              ],
+              [
+                "Compute C",
+                "About 8.5e22",
+                "About 9.9e23"
+              ],
+              [
+                "Learning rate from formula",
+                "About 4.25e-4",
+                "About 3.12e-4"
+              ],
+              [
+                "Actual Table 2 learning rate",
+                "4.2e-4",
+                "3.2e-4"
+              ],
+              [
+                "Formula-derived batch size (tokens)",
+                "About 9.2M",
+                "About 20.7M"
+              ],
+              [
+                "Actual Table 2 batch size × 4,096",
+                "About 9.44M",
+                "About 18.87M"
+              ]
+            ],
+            "note": "The paper does not state the units of B; read as tokens, it matches Table 2 closely, which suggests the authors really did set the hyperparameters from the formula. M is computed with equation (2). Because 67B uses grouped-query attention but the 72 · layers · d² term is written for standard multi-head attention, the formula overestimates its compute by a little over 10%; the paper does not say whether it corrected for this."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Are 7B and 67B \"compute-optimal\" under the paper's own allocation formula?",
+            "subtitle": "Plugging C into equation (4); our calculations.",
+            "columns": [
+              "",
+              "7B",
+              "67B"
+            ],
+            "rows": [
+              [
+                "Optimal token count from formula",
+                "About 0.47T",
+                "About 1.52T"
+              ],
+              [
+                "Actual training tokens",
+                "2.0T",
+                "2.0T"
+              ],
+              [
+                "Optimal M from formula",
+                "About 1.8e11 (about 4× the actual)",
+                "About 6.6e11 (about 1.3× the actual)"
+              ],
+              [
+                "Relative to the largest experimental budget, 3e20",
+                "About 280×",
+                "About 3,300×"
+              ]
+            ],
+            "note": "67B lands roughly at the authors' own optimum; 7B reads about 4× more data, a deliberate trade-off for cheaper inference. The paper says the extrapolation \"spans 1,000× compute\"; in fact 7B spans less than 300× and 67B over 3,000×."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Other numbers that check out",
+            "subtitle": "Totals and ratios calculated by us.",
+            "columns": [
+              "Item",
+              "Value"
+            ],
+            "rows": [
+              [
+                "0.1715 × 5.8316; 0.5243 + 0.4757",
+                "1.0001; 1"
+              ],
+              [
+                "Dedup across 91 dumps ÷ single-dump dedup",
+                "89.8 ÷ 22.2 ≈ 4.0× (the paper's \"four times\")"
+              ],
+              [
+                "Second stage of multi-step LR: 31.6%",
+                "≈ √0.1; each of the two drops multiplies by about 0.316"
+              ],
+              [
+                "Helpfulness data shares: 31.2 + 46.6 + 22.2",
+                "100"
+              ],
+              [
+                "Safety test prompts: 500 + 500 + 300 + 300 + 800",
+                "2,400"
+              ],
+              [
+                "Responses judged safe: 486 + 473 + 281 + 290 + 767",
+                "2,297, about 95.7%"
+              ],
+              [
+                "Parameter count (7B / 67B, estimated from architecture)",
+                "About 6.9B / about 67B"
+              ]
+            ],
+            "note": "6N₁ ÷ M = 6d ÷ (6d + sequence length), so it depends only on hidden dimension and sequence length: with d = 512 and sequence length 4,096 it is 3,072 ÷ 7,168 ≈ 0.43, matching Table 3."
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Where 67B leads Llama 2 70B",
+            "subtitle": "Average score differences (points), computed from Table 5; our calculations.",
+            "columns": [
+              "Task group",
+              "7B vs Llama 2 7B",
+              "67B vs Llama 2 70B"
+            ],
+            "rows": [
+              [
+                "Average of 18 English tasks",
+                "+2.0",
+                "+2.4"
+              ],
+              [
+                "The 12 tasks outside the six math, code, BBH, and AGIEval tasks",
+                "−0.2",
+                "−0.2"
+              ],
+              [
+                "Average of 7 Chinese tasks",
+                "+18.5",
+                "+16.9"
+              ]
+            ],
+            "note": "The authors say 67B's advantage over Llama 2 70B is larger than 7B's over Llama 2 7B, attributing this to more severe \"language conflict\" in small models. By the average differences, the English edge is only 0.4 points larger and the Chinese edge is actually 1.6 points smaller, so this claim is weakly supported."
+          }
+        }
+      ]
+    },
+    {
+      "h": "What came next",
+      "blocks": [
+        {
+          "list": [
+            "**A run of specialized reports starting the same month**: the code and mixture-of-experts reports promised at the end of the paper arrived quickly — DeepSeekMoE and DeepSeek-Coder in January 2024, followed by DeepSeekMath in February. GRPO, introduced in the latter, later became the core reinforcement-learning algorithm for DeepSeek-R1.",
+            "**DeepSeek-V2 changed the architecture**: in May 2024, DeepSeek-V2 switched to mixture of experts and multi-head latent attention (MLA), with 236B total parameters and 21B activated per token. That sharply reduced training and inference costs and sparked that year's wave of price cuts among Chinese LLM API providers.",
+            "**Then V3 and R1**: DeepSeek-V3 in December 2024 and DeepSeek-R1 in January 2025 put the company on the global stage; see the DeepSeek-V3 Technical Report and DeepSeek-R1 close reads. The multi-step learning rate and the practice of setting hyperparameters from compute budgets in this paper still appear in the V2 and V3 reports.",
+            "**\"Data quality changes the optimal split\"**: this observation has since been cited by many studies, but the larger trend is that open-source models generally train on far more tokens than the Chinchilla optimum, trading extra data for smaller and cheaper inference."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Details worth noting",
+      "blocks": [
+        {
+          "list": [
+            "**\"Data quality explains the early disagreement\" is under-supported**: on the same OpenWebText2, the authors fit a model exponent of 0.578 while Kaplan et al. got 0.73, a gap larger than the differences across the three datasets. That suggests the methodology itself, such as whether hyperparameters were tuned to their optimum and how model size is measured, is also a major source of the early disagreement, not just data quality. Moreover, the \"quality ranking\" of the three datasets is only the authors' internal assessment; no metric is given.",
+            "**\"Larger advantage\" and \"language conflict\"**: the authors say 67B's edge over Llama 2 70B is larger than 7B's over Llama 2 7B, but by Table 5's average differences the English lead is only 0.4 points larger and the Chinese lead is actually smaller. The explanation that small models suffer more from language conflict lacks direct experiments.",
+            "**The \"1,000× compute\" claim is imprecise**: the largest experimental budget is 3e20; by the paper's own formula, 7B and 67B use about 280× and 3,300× that amount respectively. Accurate extrapolation is good, but the two points span very different ranges, so summarizing them as 1,000× is misleading.",
+            "**M's formula ignores GQA**: equation (2) is written for standard multi-head attention, but 67B uses GQA with eight key-value heads, which cuts the attention projections by more than half. The formula therefore overestimates per-token compute by more than 10%. The paper doesn't say how it computed 67B's M for the plots.",
+            "**The headline numbers come from different versions**: the standard benchmark table, with GSM8K 84.1 and HumanEval 73.8, uses pre-DPO 67B Chat, while the most eye-catching open-ended result, MT-Bench 8.76, uses the post-DPO version. Appendix Table 17 shows that after DPO, MATH drops from 32.6 to 30.2 and HumanEval from 73.8 to 71.3. The paper also doesn't say which version was released publicly.",
+            "**Evaluation baselines come from different sources**: in MT-Bench and AlignBench, DeepSeek's scores were produced by the authors themselves, while the comparison scores were taken from other papers. The judge model version and evaluation timing may differ, so gaps of a few points are not necessarily comparable.",
+            "**\"Significantly better than ToRA\" is only 0.3**: in Appendix Table 16 on tool-assisted reasoning, 67B Chat scores 51.1 on MATH and ToRA-Code 34B scores 50.8. The gaps on GSM8K and Chinese math are larger, but the paper's \"significantly better\" claim does not hold for MATH.",
+            "**Selective safety comparisons**: on Do-Not-Answer, DeepSeek's 97.8 is only 0.1 ahead of ChatGPT's 97.7, yet the paper says it \"ranks among the safest models\". In the same table, Llama 2 7B Chat (99.4) and Claude (98.3) both score higher, which the paper doesn't mention.",
+            "**\"Relatively good\" for 7B on held-out tasks is a stretch**: in Table 9, 7B Chat's LeetCode score is higher than ChatGLM3 and Baichuan 2, but its Hungarian math exam score is lower than ChatGLM3 and its IFEval score is lower than Baichuan 2 13B.",
+            "**Missing data details**: the composition of the 2 trillion tokens, the Chinese-English ratio, the filtering criteria, and the sources of the SFT and DPO data are not disclosed; nor does the paper provide an ablation for the claim that adding depth rather than width works better."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Numbers we cross-checked and confirmed",
+            "list": [
+              "Estimated from the Table 2 architecture, 7B has about 6.9B parameters and 67B about 67B.",
+              "Plugging the 7B and 67B compute budgets into the hyperparameter formulas gives learning rates and batch sizes within 10% of the Table 2 values.",
+              "M, N₁, N₂, and the ratios in Table 3 can all be recovered from equation (2).",
+              "The two coefficients in equation (4) multiply to about 1 and the exponents sum to 1, consistent with C = M · D.",
+              "The \"four times\" deduplication result, the alignment data proportions, and the total number of safety test prompts all check out."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Check yourself: did you get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Why does DeepSeek use a multi-step learning rate instead of cosine decay?",
+            "options": [
+              "Final loss is clearly lower",
+              "Final performance is similar, but the first stage can be reused for continued training later",
+              "Training is faster",
+              "To work with GQA"
+            ],
+            "answer": 1,
+            "why": "In small experiments, the two schedules end at essentially the same loss; the multi-step schedule's advantage is reuse."
+          }
+        },
+        {
+          "quiz": {
+            "q": "What does the paper use instead of parameter count N to measure model scale?",
+            "options": [
+              "Total parameter count",
+              "Per-token non-embedding compute M (includes attention compute, excludes the vocabulary)",
+              "Layers × width",
+              "Training steps"
+            ],
+            "answer": 1,
+            "why": "C = M · D is more accurate than C = 6ND, especially for small models."
+          }
+        },
+        {
+          "quiz": {
+            "q": "According to the paper's findings, where should more of the added compute go when data quality is higher?",
+            "options": [
+              "Data volume",
+              "Model scale",
+              "Context length",
+              "Fine-tuning"
+            ],
+            "answer": 1,
+            "why": "The model exponent a rises from 0.450 to 0.578."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why did the authors ultimately decide against adding multiple-choice data?",
+            "options": [
+              "It would lower multiple-choice scores",
+              "It only improves multiple-choice benchmarks; generative tasks don't move, so there's no real benefit for users",
+              "The data is too expensive",
+              "It would increase repetition"
+            ],
+            "answer": 1,
+            "why": "TriviaQA stayed flat, and Chinese Q&A dipped slightly."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "Why does estimating compute as 6N produce large errors for small models?",
+            "By the paper's formula, is 2 trillion tokens too many or too few for 7B? Why do open-source models often do this?",
+            "What problem does two-stage fine-tuning solve, and why doesn't 67B need it?",
+            "When comparing DeepSeek's open-ended evaluation scores with other models', what comparability issues should you watch out for?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "DeepSeek LLM: Scaling Open-Source Language Models with Longtermism (arXiv:2401.02954v1)",
+      "publisher": "arXiv",
+      "date": "2024-01-05",
+      "url": "https://arxiv.org/abs/2401.02954"
+    },
+    "note": "This article is based on the first arXiv version. The substitutions into the hyperparameter and optimal-allocation formulas, parameter estimates, average differences, and totals were calculated by us. Later developments such as DeepSeekMoE, DeepSeek-Coder, DeepSeekMath, and DeepSeek-V2/V3/R1 come from DeepSeek's public releases and are not in the paper. Disclosure: the paper's safety evaluation includes Anthropic's Claude as one of the compared models; this article was written with the help of Anthropic's Claude."
+  },
+  "claims": [
+    {
+      "text": "2 trillion tokens.",
+      "value": "2",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "To support the pre-training phase, we have developed a dataset that currently consists of 2",
+      "as_written": "2 trillion"
+    },
+    {
+      "text": "Single-dump deduplication rate: 22.2%.",
+      "value": "22.2",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "22.2",
+      "as_written": "22.2"
+    },
+    {
+      "text": "91-dump deduplication rate: 89.8%.",
+      "value": "89.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "89.8",
+      "as_written": "89.8"
+    },
+    {
+      "text": "Four times.",
+      "value": "four times",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "that deduplicating across 91 dumps eliminates four times more documents than a single dump",
+      "as_written": "four times"
+    },
+    {
+      "text": "Tokenizer training corpus: 24GB.",
+      "value": "24 GB",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "24 GB, and we augmented the final vocabulary with 15 special tokens, bringing the total",
+      "as_written": "24 GB"
+    },
+    {
+      "text": "Vocabulary size: 100,015.",
+      "value": "100015",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "size to 100015. To ensure computational efficiency during training and to reserve space for",
+      "as_written": "100015"
+    },
+    {
+      "text": "Training vocabulary size: 102,400.",
+      "value": "102400",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "vocabulary size to 102400 for training.",
+      "as_written": "102400"
+    },
+    {
+      "text": "At 80%, drops to 31.6%.",
+      "value": "31.6%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "2000 warmup steps, and then decreases to 31.6% of the maximum value after processing 80% of",
+      "as_written": "31.6%"
+    },
+    {
+      "text": "80%.",
+      "value": "80%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "2000 warmup steps, and then decreases to 31.6% of the maximum value after processing 80% of",
+      "as_written": "80%"
+    },
+    {
+      "text": "At 90%, drops to 10%.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the training tokens. It further reduces to 10% of the maximum value after 90% of the tokens.",
+      "as_written": "10%"
+    },
+    {
+      "text": "90%.",
+      "value": "90%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the training tokens. It further reduces to 10% of the maximum value after 90% of the tokens.",
+      "as_written": "90%"
+    },
+    {
+      "text": "Within 0.25% counts as near-optimal.",
+      "value": "0.25%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "by no more than 0.25% as near-optimal hyperparameters.",
+      "as_written": "0.25%"
+    },
+    {
+      "text": "Learning rate formula coefficient: 0.3118.",
+      "value": "0.3118",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.3118",
+      "as_written": "0.3118"
+    },
+    {
+      "text": "Batch size formula coefficient: 0.2920.",
+      "value": "0.2920",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.2920",
+      "as_written": "0.2920"
+    },
+    {
+      "text": "M_base: 0.1715.",
+      "value": "0.1715",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.1715",
+      "as_written": "0.1715"
+    },
+    {
+      "text": "a: 0.5243.",
+      "value": "0.5243",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.5243",
+      "as_written": "0.5243"
+    },
+    {
+      "text": "Early data a: 0.450.",
+      "value": "0.450",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.450",
+      "as_written": "0.450"
+    },
+    {
+      "text": "OpenWebText2 a: 0.578.",
+      "value": "0.578",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.578",
+      "as_written": "0.578"
+    },
+    {
+      "text": "OpenAI: 0.73.",
+      "value": "0.73",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "0.73",
+      "as_written": "0.73"
+    },
+    {
+      "text": "1,000× compute.",
+      "value": "1000",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "the performance of models with 1000× compute budget. This provides both confidence and",
+      "as_written": "1000×"
+    },
+    {
+      "text": "1.5 million instruction examples.",
+      "value": "1.5 million",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "We collect around 1.5 million instruction data instances in English and Chinese, covering a wide",
+      "as_written": "1.5 million"
+    },
+    {
+      "text": "General: 31.2%.",
+      "value": "31.2%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "with a distribution of 31.2% for general language tasks, 46.6% for mathematical problems, and",
+      "as_written": "31.2%"
+    },
+    {
+      "text": "Math: 46.6%.",
+      "value": "46.6%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "with a distribution of 31.2% for general language tasks, 46.6% for mathematical problems, and",
+      "as_written": "46.6%"
+    },
+    {
+      "text": "Code: 22.2%.",
+      "value": "22.2%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "22.2% for coding exercises. The safety data consists of 300K instances, covering various sensitive",
+      "as_written": "22.2%"
+    },
+    {
+      "text": "Repetition rate: 2.0%.",
+      "value": "2.0%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "approach is that the stage-1 model exhibits a repetition ratio of 2.0%, which is reduced to 1.4%",
+      "as_written": "2.0%"
+    },
+    {
+      "text": "Repetition rate: 1.4%.",
+      "value": "1.4%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "approach is that the stage-1 model exhibits a repetition ratio of 2.0%, which is reduced to 1.4%",
+      "as_written": "1.4%"
+    },
+    {
+      "text": "67B repetition rate: below 1%.",
+      "value": "1%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "repetition ratio is already below 1% following the first stage fine-tuning, and the second stage",
+      "as_written": "1%"
+    },
+    {
+      "text": "Instruction data mixed into the final 10% of pre-training.",
+      "value": "10%",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "multi-choice questions, during the final 10% of the pre-training stage. We observed that the base",
+      "as_written": "10%"
+    },
+    {
+      "text": "MT-Bench: 8.35.",
+      "value": "8.35",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.35",
+      "as_written": "8.35"
+    },
+    {
+      "text": "MT-Bench: 8.76.",
+      "value": "8.76",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.76",
+      "as_written": "8.76"
+    },
+    {
+      "text": "GPT-3.5 MT-Bench: 8.39.",
+      "value": "8.39",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.39",
+      "as_written": "8.39"
+    },
+    {
+      "text": "With system prompt: 8.58.",
+      "value": "8.58",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "8.58",
+      "as_written": "8.58"
+    },
+    {
+      "text": "Do-Not-Answer: 97.8.",
+      "value": "97.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "97.8",
+      "as_written": "97.8"
+    },
+    {
+      "text": "MMLU: 71.3.",
+      "value": "71.3",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "71.3",
+      "as_written": "71.3"
+    },
+    {
+      "text": "HumanEval: 73.8.",
+      "value": "73.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "73.8",
+      "as_written": "73.8"
+    },
+    {
+      "text": "GSM8K: 84.1.",
+      "value": "84.1",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "84.1",
+      "as_written": "84.1"
+    },
+    {
+      "text": "LeetCode: 126 problems.",
+      "value": "126",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "consists of 126 problems with over 20 test cases for each. The evaluation metric employed is akin",
+      "as_written": "126"
+    },
+    {
+      "text": "Safety prompts: 2,400.",
+      "value": "2400",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "preset positions, and etc.. Ultimately, we obtained a safety test set comprising 2400 questions. In",
+      "as_written": "2400"
+    },
+    {
+      "text": "MATH: 51.1.",
+      "value": "51.1",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "51.1",
+      "as_written": "51.1"
+    },
+    {
+      "text": "ToRA: 50.8.",
+      "value": "50.8",
+      "source_url": "https://arxiv.org/abs/2401.02954",
+      "quote": "50.8",
+      "as_written": "50.8"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "457a05e0d23ae53a"
+}
