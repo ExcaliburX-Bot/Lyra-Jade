@@ -18,7 +18,7 @@ import { coverObject } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
-import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml } from "./lib/tutorials.mjs";
+import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
 import { loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -153,8 +153,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "quest.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|quest\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -266,10 +266,12 @@ function buildLang(L) {
     const main = `<article class="reader" id="reader">
     ${a.category === "tutorial" ? (g => `<a href="../${g ? `l/${g.k}.html#course` : "learn.html"}" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to Learn by doing" : g ? `返回${esc(g.title)}` : "返回边做边学"}</a>`)(lessonGoal(a.slug)) : a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : a.category === "pick" ? `<a href="../picks.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to editor's picks" : "返回精选好文"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
     <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(NOT_NEWS.has(a.category) ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}${nchk ? `<a class="chk" href="../about.html#ai" title="${en ? "Each figure is matched against our archived copy of the source before publishing" : "发布前，每个数字都和存档的原文逐条比对过"}"><svg class="i"><use href="#i-check"/></svg>${esc(T.chk)}</a>` : ""}</div>
+    ${a.category === "tutorial" && !en ? `<link rel="stylesheet" href="../assets/learn.css">${questBarHtml(a.slug, SERIES, { goals: LEARN })}` : ""}
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
     ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
     ${pathNav(a)}${en ? "" : seriesNavHtml(a.slug, SERIES, { goals: LEARN }) + learnNavHtml(`a:${a.slug}`, LEARN)}
+    ${a.category === "tutorial" && !en ? `<script defer src="../assets/quest.js"></script>` : ""}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
     <p class="md-tools">${en ? "Take it with you:" : "带走这篇："}<button class="linkish" data-md-copy="${esc(a.slug)}.md">${en ? "Copy as Markdown" : "复制 Markdown"}</button><a href="${esc(a.slug)}.md" download>${en ? "Download .md" : "下载 .md"}</a><span>${en ? "for your notes or your own AI" : "贴进笔记，或交给你自己的 AI"}</span></p>
     <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${T.disclose}</p></aside>

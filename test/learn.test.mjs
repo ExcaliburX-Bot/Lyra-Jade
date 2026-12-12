@@ -67,7 +67,9 @@ test("页面片段：方向目录、单个方向（课程在前）、底部导�
   const d = detailHtml(G[0], { goals: G, groups });
   assert.ok(d.includes(`data-refs="a:t1 a:t2 ${urlKey("https://e.org/a")} a:p1"`));
   assert.ok(d.includes('id="course"') && d.indexOf('href="../a/t1.html"') < d.indexOf('href="https://e.org/a"'), "本站课程排在资料前面");
-  assert.ok(d.includes("从第 1 课开始") && d.includes('href="#stage-2"') && d.includes('id="stages"'));
+  assert.ok(d.includes("开始闯关：第 1 关") && d.includes('href="#stage-2"') && d.includes('id="stages"'));
+  assert.ok(d.includes("data-seal") && d.includes("通关") && d.includes("怎么拿星") && d.includes('data-slug="t1"') && d.includes("data-hud"), "关卡地图：HUD、三星规则、通关印章");
+  assert.ok(d.includes("<b>课一</b>") === false && d.includes("第 1 关 · 约"), "课名旁标第几关");
   assert.ok(d.includes('href="https://e.org/a" target="_blank"') && d.includes('href="../a/p1.html"'));
   assert.ok(d.includes("练手") && d.includes("Anthropic 出品") && d.includes("利益相关说明") && !d.includes("不该出现"));
   const nav = learnNavHtml("a:p1", G);

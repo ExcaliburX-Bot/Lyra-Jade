@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml } from "../scripts/lib/tutorials.mjs";
+import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "../scripts/lib/tutorials.mjs";
 import { validateArticle } from "../scripts/lib/validate.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -35,7 +35,11 @@ test("系列导航：上一课 / 下一课，标题和收尾都指回边做边�
   const nav = seriesNavHtml("t1", S, { goals });
   assert.ok(nav.includes("第 1 / 2 课") && nav.includes('href="t2.html"') && nav.includes('href="../l/image.html#course"') && nav.includes("边做边学 · 做图和海报"));
   const end = seriesNavHtml("t2", S, { goals });
-  assert.ok(end.includes("这套课学完了") && end.includes('href="../l/image.html#stages"'));
+  assert.ok(end.includes("主线通关") && end.includes('href="../l/image.html#stages"') && end.includes('data-s="q"') && end.includes("回关卡地图"));
+  assert.ok(nav.includes("下一关：") && nav.includes('data-qend="t1"'));
+  const bar = questBarHtml("t2", S, { goals });
+  assert.ok(bar.includes("第 2 关") && bar.includes("/ 2") && bar.includes('data-quest="t2"') && bar.includes('href="t1.html"') && bar.includes('data-s="p"'));
+  assert.equal(questBarHtml("n1", S, { goals }), "");
   assert.ok(!nav.includes("tutorials.html") && !end.includes("tutorials.html"));
   assert.equal(seriesNavHtml("n1", S, { goals }), "");
 });

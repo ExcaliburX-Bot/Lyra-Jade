@@ -123,17 +123,19 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
     <h1>想学什么？<em>挑一个方向</em>，照着学、跟着做。</h1>
     <p class="lr-lede">每个方向先是我们自己写的课：一课只教一件事，有练手和自测；再往下是一份份打开核对过的官方文档、开源教程和论文精读，从入门排到进阶。不放新闻。学过的会打勾，只记在你自己的浏览器里。</p>
   </header>
+  <div class="lr-resume" data-resume hidden><span class="lr-resume-i" aria-hidden="true">★</span><div><b data-resume-t></b><small data-resume-s></small></div><a class="btn lr-next" data-resume-go href="#">继续闯关 →</a></div>
   <nav class="lr-toc" aria-label="学习方向目录">${G.map(gr => `<div class="lr-toc-g">
     <a class="lr-toc-h" href="#g-${esc(gr.k)}"><b>${esc(gr.title)}</b>${gr.desc ? `<small>${esc(gr.desc)}</small>` : ""}</a>
-    <ul>${gr.goals.map(g => `<li><a href="l/${esc(g.k)}.html" data-refs="${refs(g)}"><i>${no(g.no)}</i><span>${esc(g.title)}</span><small>${counts(g)}</small><em class="lr-toc-ok" aria-label="全部看过">✓</em></a></li>`).join("")}</ul>
+    <ul>${gr.goals.map(g => `<li><a href="l/${esc(g.k)}.html" data-refs="${refs(g)}" data-lessons="${esc(g.lessons.map(l => l.key.slice(2)).join(" "))}"><i>${no(g.no)}</i><span>${esc(g.title)}</span><small>${counts(g)}</small><em class="lr-toc-ok" aria-label="主线通关"><b>通关</b></em></a></li>`).join("")}</ul>
   </div>`).join("")}</nav>
   ${G.map(gr => `<section class="lr-group" id="g-${esc(gr.k)}">
     <div class="lr-sec-h"><h2>${esc(gr.title)}</h2>${gr.desc ? `<p>${esc(gr.desc)}</p>` : ""}</div>
-    <div class="lr-grid">${gr.goals.map(g => `<a class="lr-card" href="l/${esc(g.k)}.html" data-refs="${refs(g)}">
+    <div class="lr-grid">${gr.goals.map(g => `<a class="lr-card" href="l/${esc(g.k)}.html" data-refs="${refs(g)}" data-lessons="${esc(g.lessons.map(l => l.key.slice(2)).join(" "))}">
       <div class="lr-card-top"><span class="lr-no">${no(g.no)}</span><small>${counts(g)}</small></div>
+      ${g.nLessons ? `<span class="lr-seal" aria-hidden="true"><b>通关</b></span>` : ""}
       <h2>${esc(g.title)}</h2>
       <p>${esc(g.goal)}</p>
-      ${g.nLessons ? `<div class="lr-course-tag"><b>本站课程</b>${g.course.map(s => esc(s.title)).join("、")} · ${g.nLessons} 课</div>` : ""}
+      ${g.nLessons ? `<div class="lr-course-tag"><b>主线 ${g.nLessons} 关</b>${g.course.map(s => esc(s.title)).join("、")}<span class="lr-card-stars" data-card-stars></span></div>` : ""}
       <div class="lr-chips">${chips(g)}</div>
       <div class="lr-prog"><span class="lr-bar"><b style="width:0"></b></span><small data-prog>还没开始</small></div>
     </a>`).join("")}</div>
@@ -151,40 +153,54 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
 <script defer src="{{BASE}}assets/learn.js"></script>`;
 }
 
+/* 关卡地图里的课名去掉「做视频第 2 课：」这样的前缀，节点旁边已经写了第几关 */
+export const shortTitle = t => String(t).replace(/^.{0,10}第\s*\d+\s*课[：:]\s*/, "");
+/* 路线左右摆动的位置：0 居中，正数往右，负数往左（CSS 里乘以振幅） */
+const SWAY = [0, 1, 2, 1, 0, -1, -2, -1];
+
 export function detailHtml(g, { goals, groups = [] }) {
   const G = groupGoals(goals, groups), gr = G.find(x => x.goals.some(y => y.k === g.k));
   const other = [...(gr ? gr.goals : []), ...goals].filter((x, i, arr) => x.k !== g.k && arr.findIndex(y => y.k === x.k) === i).slice(0, 3);
-  let n = 0;
   const href = x => x.kind === "ext" ? esc(x.href) : `../${esc(x.href)}`;
   const first = g.flat[0];
+  let step = 0, ch = 0;
+  const chap = (kind, title, sub, id) => `<header class="qm-ch"${id ? ` id="${id}"` : ""}><span class="qm-ch-n">第 ${++ch} 章 · ${kind}</span><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ""}</header>`;
+  const main = g.course.map((s, ci) => `${chap("主线", esc(s.title), `${esc(s.desc)}`, ci ? `course-${esc(s.k)}` : "course")}
+    <ol class="qm-path" data-path>${s.lessons.map((l, i) => { step++; return `<li class="qm-lv" data-ref="a:${esc(l.slug)}" data-slug="${esc(l.slug)}" style="--x:${SWAY[i % SWAY.length]}">
+      <a class="qm-node" href="../a/${esc(l.slug)}.html" aria-label="第 ${l.n} 关：${esc(shortTitle(l.title))}"><b>${l.n}</b><i class="qm-ok" aria-hidden="true">✓</i><span class="qm-flag" aria-hidden="true">下一关</span></a>
+      <a class="qm-card" href="../a/${esc(l.slug)}.html"><small>第 ${l.n} 关 · 约 ${l.min} 分钟</small><b>${esc(shortTitle(l.title))}</b><p>${esc(l.summary)}</p>
+        <span class="qm-stars" data-stars><i title="读完">★</i><i title="自测全对">★</i><i title="练手打卡">★</i><em data-stars-t>还没开始</em></span></a>
+    </li>`; }).join("")}
+      <li class="qm-lv qm-seal-lv" data-seal style="--x:${SWAY[s.lessons.length % SWAY.length]}"><span class="qm-seal" aria-hidden="true"><b>通关</b></span>
+        <div class="qm-card qm-card-seal"><small>主线终点</small><b data-seal-t>读完全部 ${s.n} 关，盖上通关印章</b><p data-seal-p>集齐 ${s.n * 3} 颗星就是满星通关。</p></div></li>
+    </ol>
+    ${(s.next || []).length ? `<p class="lt-next"><b>接下来写</b>${s.next.map(esc).join(" · ")}</p>` : ""}`).join("");
+  const side = g.stages.map((st, si) => `<section class="qm-side" id="stage-${si + 1}">
+    ${chap(g.nLessons ? "支线" : "关卡", esc(st.name), "", "")}
+    <ol class="qm-path qm-path-s" data-path>${st.items.map((x, i) => { step++; const ext = x.kind === "ext";
+      return `<li class="qm-lv qm-res" data-ref="${esc(x.key)}" style="--x:${SWAY[(i + 2) % SWAY.length]}">
+      <a class="qm-node" href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""} aria-label="${esc(x.title)}"><b>${step}</b><i class="qm-ok" aria-hidden="true">✓</i><span class="qm-flag" aria-hidden="true">下一站</span></a>
+      <a class="qm-card" href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""}><small><span class="lr-lab ${ext ? "lr-x" : "lr-site"}">${esc(x.label)}</span>${x.coi ? `<span class="lr-coi" title="这份资料出自 Anthropic，本页由 Anthropic 的 Claude 参与整理">Anthropic 出品</span>` : ""}</small><b>${esc(x.title)}${ext ? extIcon : ""}</b><p>${esc(x.why)}</p>${x.do ? `<p class="lr-do"><em>练手</em>${esc(x.do)}</p>` : ""}<small class="qm-meta">${esc(x.meta)}${x.proof ? ` · ${esc(x.proof)}` : ""}${x.paid ? ` · ${esc(x.paid)}` : ""}</small></a>
+    </li>`; }).join("")}</ol>
+  </section>`).join("");
   return `<link rel="stylesheet" href="{{BASE}}assets/learn.css">
-<article class="reader learn" id="reader" data-refs="${refs(g)}">
+<article class="reader learn qm-page" id="reader" data-refs="${refs(g)}" data-goal="${esc(g.k)}">
   <a href="../learn.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>全部方向</a>
   <div class="tags"><span class="tag">边做边学 ${no(g.no || 1)}${gr && gr.k !== "more" ? ` · ${esc(gr.title)}` : ""}</span><span class="muted">${counts(g)}</span></div>
   <h1>${esc(g.title)}</h1>
   <p class="lede">${esc(g.goal)}</p>
   <div class="lr-who"><b>适合</b>${esc(g.who)}</div>
   <p class="body">${esc(g.desc)}</p>
-  ${g.nLessons || g.stages.length > 0 ? `<nav class="lr-in" aria-label="本页目录">${g.nLessons ? `<a href="#course"><i>课</i>本站课程 · ${g.nLessons} 课</a>` : ""}${g.stages.map((s, si) => `<a href="#stage-${si + 1}"><i>${si + 1}</i>${esc(s.name)}</a>`).join("")}</nav>` : ""}
-  <div class="lr-go"><a class="btn lr-next" href="${href(first)}"${first.kind === "ext" ? ' target="_blank" rel="noopener"' : ""} data-next>${first.kind === "lesson" ? "从第 1 课开始" : "从第一份开始"} →</a><span class="lr-prog"><span class="lr-bar"><b style="width:0"></b></span><small data-prog>还没开始</small></span></div>
-  ${g.course.map((s, ci) => `<section class="lr-course" id="${ci ? `course-${esc(s.k)}` : "course"}">
-    <div class="lr-course-h"><span class="lr-lab lr-site">本站课程</span><h2>${esc(s.title)}</h2><small>${s.n} 课${s.planned > s.n ? ` · 计划 ${s.planned} 课` : ""}</small></div>
-    <p class="lr-course-d">${esc(s.desc)}</p>
-    <ol>${s.lessons.map(l => { n++; return `<li data-ref="a:${esc(l.slug)}"><a href="../a/${esc(l.slug)}.html">
-      <i class="lr-n">${n}</i>
-      <div><b>${esc(l.title)}</b><p>${esc(l.summary)}</p><small>第 ${l.n} 课 · 约 ${l.min} 分钟</small></div>
-      <em class="lr-done" aria-label="看过">✓</em></a></li>`; }).join("")}</ol>
-    ${(s.next || []).length ? `<p class="lt-next"><b>接下来写</b>${s.next.map(esc).join(" · ")}</p>` : ""}
-  </section>`).join("")}
-  ${g.stages.length ? `<div class="lr-res-h" id="stages"><h2>${g.nLessons ? "学完课程，接着看这些" : "照着这些资料学"}</h2><p>按顺序从入门排到进阶，每份都是我们打开看过的。</p></div>` : ""}
-  ${g.stages.map((s, si) => `<section class="lr-stage" id="stage-${si + 1}">
-    <h2><span>${si + 1}</span>${esc(s.name)}</h2>
-    <ol>${s.items.map(x => { n++; const ext = x.kind === "ext";
-      return `<li data-ref="${esc(x.key)}"><a href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""}>
-      <i class="lr-n">${n}</i>
-      <div><span class="lr-lab ${ext ? "lr-x" : "lr-site"}">${esc(x.label)}</span>${x.coi ? `<span class="lr-coi" title="这份资料出自 Anthropic，本页由 Anthropic 的 Claude 参与整理">Anthropic 出品</span>` : ""}<b>${esc(x.title)}${ext ? extIcon : ""}</b><p>${esc(x.why)}</p>${x.do ? `<p class="lr-do"><em>练手</em>${esc(x.do)}</p>` : ""}<small>${esc(x.meta)}${x.proof ? ` · ${esc(x.proof)}` : ""}${x.paid ? ` · ${esc(x.paid)}` : ""}</small></div>
-      <em class="lr-done" aria-label="看过">✓</em></a></li>`; }).join("")}</ol>
-  </section>`).join("")}
+  <div class="qm-hud" data-hud>
+    <svg class="qm-ring" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19"/><circle class="qm-ring-v" cx="22" cy="22" r="19" pathLength="100" stroke-dasharray="0 100"/></svg>
+    <div class="qm-hud-t"><b data-hud-pct>0%</b><span>${g.nLessons ? `<em>主线 <i data-hud-main>0</i>/${g.nLessons} 关</em><em>★ <i data-hud-star>0</i>/${g.nLessons * 3}</em>` : ""}${g.nRes ? `<em>${g.nLessons ? "支线" : "关卡"} <i data-hud-side>0</i>/${g.nRes}</em>` : ""}</span></div>
+    <a class="btn lr-next qm-go" href="${href(first)}"${first.kind === "ext" ? ' target="_blank" rel="noopener"' : ""} data-next>${first.kind === "lesson" ? "开始闯关：第 1 关" : "从第一站开始"} →</a>
+  </div>
+  ${g.nLessons ? `<p class="qm-rule"><b>怎么拿星</b>每一关三颗星：<span>★ 读到课末尾</span><span>★ 自测题全部答对</span><span>★ 做完练手点“打卡”</span>。关卡不上锁，想先看哪关都行；进度只记在你自己的浏览器里。</p>` : ""}
+  <nav class="lr-in" aria-label="本页目录">${g.course.map((s, ci) => `<a href="#${ci ? `course-${esc(s.k)}` : "course"}"><i>主</i>${esc(s.title)} · ${s.n} 关</a>`).join("")}${g.stages.map((st, si) => `<a href="#stage-${si + 1}"><i>${si + 1}</i>${esc(st.name)}</a>`).join("")}</nav>
+  <div class="qm">${main}
+  ${g.stages.length ? `<div class="lr-res-h" id="stages"><h2>${g.nLessons ? "支线：学完主线，接着看这些" : "照着这些资料一站站学"}</h2><p>按顺序从入门排到进阶，每份都是我们打开看过的。点开过的会点亮。</p></div>` : ""}
+  ${side}</div>
   ${g.flat.some(x => x.coi) ? `<p class="lr-note">利益相关说明：标「Anthropic 出品」的资料出自 Anthropic；本页由 Anthropic 的 Claude 参与整理。这些资料是因为对这个方向确实有用才收进来，同一段里也尽量放了别家或开源的资料。</p>` : ""}
   ${other.length ? `<div class="lr-more"><h3>${gr && gr.k !== "more" ? `同一板块和其他方向` : "其他方向"}</h3><div class="lr-grid">${other.map(o => `<a class="lr-card lr-card-s" href="${esc(o.k)}.html"><h2>${esc(o.title)}</h2><p>${esc(o.goal)}</p><div class="lr-chips">${chips(o)}</div></a>`).join("")}</div></div>` : ""}
 </article>
