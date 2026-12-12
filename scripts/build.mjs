@@ -185,7 +185,9 @@ function buildLang(L) {
   const featured = (news.find(a => a.verified && a._day >= bjDay(new Date(Date.now() - 2 * 864e5).toISOString())) || news[0])?.slug || null;
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
-  const data = { articles: index, featured, today, topics };
+  /* 搜索弹窗也要能搜到灵感和学习方向（只有中文版有这两个栏目），这里放一份精简的索引 */
+  const find = en ? null : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })) };
+  const data = { articles: index, featured, today, topics, ...(find ? { find } : {}) };
 
   /* 首页 */
   const rail = railHtml({ lang: L.lang, ideas: IDEAS, markets: MARKETS, papers: list.filter(a => a.category === "paper"), side: SIDE });
