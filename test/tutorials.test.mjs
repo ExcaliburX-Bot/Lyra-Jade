@@ -1,9 +1,9 @@
-/* 教程：系列配置和文章对得上；总览页、系列导航；教程不算新闻 */
+/* 教程：系列配置和文章对得上；系列导航（系列课没有单独的总览页，排在边做边学对应方向的最前面）；教程不算新闻 */
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { loadSeries, resolveSeries, seriesProblems, hubHtml, seriesNavHtml } from "../scripts/lib/tutorials.mjs";
+import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml } from "../scripts/lib/tutorials.mjs";
 import { validateArticle } from "../scripts/lib/validate.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -25,16 +25,23 @@ test("教程文章通过校验：有练手、有自测、没有错误", () => {
   }
 });
 
-test("总览页和系列导航", () => {
+test("系列导航：上一课 / 下一课，标题和收尾都指回边做边学的方向页", () => {
   const A = [{ slug: "t1", title: "第 1 课", summary: "s1", category: "tutorial" }, { slug: "t2", title: "第 2 课", summary: "s2", category: "tutorial" }, { slug: "n1", title: "新闻", category: "product" }];
   const raw = [{ k: "demo", title: "示例系列", goal: "g", desc: "d", learn: "image", lessons: ["t1", "t2", "gone"], next: ["第 3 课"] }];
   assert.match(seriesProblems(raw, { articles: A }).join("\n"), /gone 找不到/);
   const S = resolveSeries(raw, { articles: A });
   assert.equal(S[0].n, 2);
-  const h = hubHtml(S, { learn: [{ k: "image", title: "做图和海报" }] });
-  assert.ok(h.includes('href="a/t1.html"') && h.includes("接下来写") && h.includes('href="l/image.html"'));
-  const nav = seriesNavHtml("t1", S);
-  assert.ok(nav.includes("第 1 / 2 课") && nav.includes('href="t2.html"'));
-  assert.ok(seriesNavHtml("t2", S).includes("这套课学完了"));
-  assert.equal(seriesNavHtml("n1", S), "");
+  const goals = [{ k: "image", title: "做图和海报", stages: [{ name: "一" }] }];
+  const nav = seriesNavHtml("t1", S, { goals });
+  assert.ok(nav.includes("第 1 / 2 课") && nav.includes('href="t2.html"') && nav.includes('href="../l/image.html#course"') && nav.includes("边做边学 · 做图和海报"));
+  const end = seriesNavHtml("t2", S, { goals });
+  assert.ok(end.includes("这套课学完了") && end.includes('href="../l/image.html#stages"'));
+  assert.ok(!nav.includes("tutorials.html") && !end.includes("tutorials.html"));
+  assert.equal(seriesNavHtml("n1", S, { goals }), "");
+});
+
+test("每套系列课都挂在边做边学的一个方向上", () => {
+  const series = loadSeries(path.join(ROOT, "content/tutorials.json"));
+  const learn = JSON.parse(fs.readFileSync(path.join(ROOT, "content/learn.json"), "utf8"));
+  for (const s of series) assert.ok(learn.goals.some(g => g.k === s.learn), `${s.k} 的 learn「${s.learn}」不是边做边学里的方向`);
 });
