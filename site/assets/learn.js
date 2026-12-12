@@ -11,10 +11,15 @@
     var n = refs.filter(function (r) { return read[r]; }).length, m = refs.length;
     var bar = box && box.querySelector(".lr-bar b"), txt = box && box.querySelector("[data-prog]");
     if (bar) bar.style.width = Math.round(100 * n / m) + "%";
-    if (txt) txt.textContent = n === 0 ? "还没开始" : n === m ? "全部看过 ✓" : "看过 " + n + " / " + m + " 份";
+    if (txt) txt.textContent = n === 0 ? "还没开始" : n === m ? "全部看过 ✓" : "学过 " + n + " / " + m + " 项";
     return n;
   }
   document.querySelectorAll(".lr-card[data-refs]").forEach(function (c) { prog(c, c.dataset.refs.split(" ")); });
+  /* 总览页的方向目录：一个方向全部学过就打勾，学了一部分就标个点 */
+  document.querySelectorAll(".lr-toc a[data-refs]").forEach(function (a) {
+    var r = a.dataset.refs.split(" "), n = r.filter(function (k) { return read[k]; }).length;
+    a.classList.toggle("done", n > 0 && n === r.length); a.classList.toggle("doing", n > 0 && n < r.length);
+  });
   var page = document.querySelector(".learn[data-refs]");
   if (!page) return;
   var refs = page.dataset.refs.split(" "), go = page.querySelector(".lr-go");
@@ -29,7 +34,7 @@
       var a = first.querySelector("a");
       btn.href = a.getAttribute("href");
       if (a.target) { btn.target = "_blank"; btn.rel = "noopener"; } else { btn.removeAttribute("target"); }
-      btn.textContent = "接着学第 " + first.querySelector(".lr-n").textContent + " 份 →";
+      btn.textContent = "接着学第 " + first.querySelector(".lr-n").textContent + " 项 →";
     } else btn.textContent = "全部看过了，从头再看 →";
   }
   page.querySelectorAll("li[data-ref] a").forEach(function (a) {

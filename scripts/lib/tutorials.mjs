@@ -1,6 +1,7 @@
 /* 教程：我们自己写的系列课，一篇只教一件事（content/tutorials.json 定系列和顺序，每课是 category 为 tutorial 的文章）。
    每课的结构：一分钟速览 → 为什么 → 照着做 → 常见坑 → 练手 → 自测；依据官方文档和高质量教程重写，数字回查原文存档。
-   生成教程总览页（tutorials.html）和每课底部的「系列导航」。只有中文版。
+   系列课不再有单独的总览页：每套按 learn 字段排在「边做边学」对应方向页的最前面（见 learn.mjs），
+   tutorials.html 改成跳转页。这里生成每课底部的「系列导航」。只有中文版。
    教程和论文精读一样不算新闻：不进首页、专题和今日精选（见 build.mjs 的 NOT_NEWS） */
 import fs from "node:fs";
 import { esc } from "../../site/assets/components.js";
@@ -36,34 +37,17 @@ export function seriesProblems(series, { articles = [] } = {}) {
   return out;
 }
 
-export function hubHtml(series, { learn = [] } = {}) {
-  const goal = k => learn.find(g => g.k === k);
-  const total = series.reduce((s, x) => s + x.n, 0);
-  return `<link rel="stylesheet" href="{{BASE}}assets/learn.css">
-<div class="lr wrap">
-  <header class="lr-head">
-    <div class="lr-eyebrow"><span>教程</span><i></i><span>${series.length} 套系列课 · ${total} 课</span></div>
-    <h1>不止看懂，<em>还要做出来</em>。</h1>
-    <p class="lr-lede">我们自己写的系列课。一课只教一件事：先说为什么，再一步步照着做，最后有练手任务和自测题。内容依据官方文档和高质量教程重写，文中数字逐条对照原文存档，每课末尾列出处。</p>
-  </header>
-  ${series.map(s => { const g = goal(s.learn);
-    return `<section class="lt-series" id="${esc(s.k)}">
-    <div class="lt-h"><div><h2>${esc(s.title)}</h2><p>${esc(s.desc)}</p></div><small>${s.n} 课${s.planned > s.n ? ` · 计划 ${s.planned} 课` : ""}</small></div>
-    <ol class="lt-list">${s.lessons.map(l => `<li data-ref="a:${esc(l.slug)}"><a href="a/${esc(l.slug)}.html"><i>${String(l.n).padStart(2, "0")}</i><div><b>${esc(l.title)}</b><p>${esc(l.summary)}</p><small>约 ${l.min} 分钟</small></div><em class="lr-done" aria-label="看过">✓</em></a></li>`).join("")}</ol>
-    ${(s.next || []).length ? `<p class="lt-next"><b>接下来写</b>${s.next.map(esc).join(" · ")}</p>` : ""}
-    ${g ? `<p class="lt-goal">想把这件事学完整？<a href="l/${esc(g.k)}.html">边做边学 · ${esc(g.title)} →</a> 那里按顺序排好了官方文档和开源教程。</p>` : ""}
-  </section>`; }).join("")}
-</div>
-<script>(function(){var r={};try{(JSON.parse(localStorage.getItem("lj-read"))||[]).forEach(function(k){r[k]=1})}catch(e){}document.querySelectorAll(".lt-list li[data-ref]").forEach(function(li){if(r[li.dataset.ref])li.classList.add("read")})})();</script>`;
-}
-
 /* 教程文章页底部：这是系列第几课，上一课 / 下一课 */
-export function seriesNavHtml(slug, series, { up = "../" } = {}) {
+export function seriesNavHtml(slug, series, { up = "../", goals = [] } = {}) {
   const s = series.find(x => x.lessons.some(l => l.slug === slug));
   if (!s) return "";
+  const g = goals.find(x => x.k === s.learn);
+  const home = g ? `${up}l/${esc(g.k)}.html` : `${up}learn.html`;
   const i = s.lessons.findIndex(l => l.slug === slug), last = i === s.lessons.length - 1;
   const link = (l, dir) => !l ? `<span class="pn-${dir} pn-none"></span>`
     : `<a class="pn-${dir}" href="${esc(l.slug)}.html"><small>${dir === "prev" ? "← 上一课" : "下一课 →"}</small><b>${esc(l.title)}</b></a>`;
-  return `<nav class="pathnav" aria-label="教程系列"><div class="pn"><div class="pn-h"><a href="${up}tutorials.html#${esc(s.k)}"><span class="tr-n">教程</span>${esc(s.title)}</a><small>第 ${i + 1} / ${s.lessons.length} 课</small></div>
-    <div class="pn-row">${link(s.lessons[i - 1], "prev")}${last ? `<a class="pn-next pn-end" href="${up}tutorials.html"><small>这套课学完了</small><b>看看别的系列 →</b></a>` : link(s.lessons[i + 1], "next")}</div></div></nav>`;
+  const end = g && g.stages.length ? `<a class="pn-next pn-end" href="${home}#stages"><small>这套课学完了</small><b>接着看「${esc(g.title)}」的精选资料 →</b></a>`
+    : `<a class="pn-next pn-end" href="${up}learn.html"><small>这套课学完了</small><b>挑下一个方向 →</b></a>`;
+  return `<nav class="pathnav" aria-label="系列课"><div class="pn"><div class="pn-h"><a href="${home}#course"><span class="tr-n">边做边学${g ? ` · ${esc(g.title)}` : ""}</span>${esc(s.title)}</a><small>第 ${i + 1} / ${s.lessons.length} 课</small></div>
+    <div class="pn-row">${link(s.lessons[i - 1], "prev")}${last ? end : link(s.lessons[i + 1], "next")}</div></div></nav>`;
 }
