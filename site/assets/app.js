@@ -513,6 +513,13 @@ addEventListener("scroll",()=>$("#toTop").classList.toggle("show",scrollY>900),{
 applyTheme();
 applyStyle();
 renderAll();
+/* X 官方帖子卡片：快滚到眼前才加载 platform.x.com 的脚本，深浅色跟随本站 */
+(()=>{const xs=$$(".x-embed blockquote.twitter-tweet");if(!xs.length)return;
+  const go=()=>{xs.forEach(b=>b.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light");
+    if(document.getElementById("x-widgets"))return;const s=document.createElement("script");s.id="x-widgets";s.async=true;s.charset="utf-8";s.src="https://platform.x.com/widgets.js";document.body.appendChild(s)};
+  if(!("IntersectionObserver" in window))return go();
+  const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){io.disconnect();go()}},{rootMargin:"600px 0px"});xs.forEach(b=>io.observe(b));
+})();
 
 /* 小白版的连接线：宽屏时旁注在正文左侧空白，从每条旁注画一条线连到它解释的那一块（合并的卡里每一条各连一根）；悬停时高亮这一对 */
 (function(){

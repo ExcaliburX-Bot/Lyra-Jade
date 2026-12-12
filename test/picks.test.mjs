@@ -20,6 +20,8 @@ test("精选好文：要有原文题录、要标 essay；页面开头是原文�
   assert.match(html, /精读的原文/);
   assert.match(html, /读原文 ↗/);
   assert.match(html, /co-orig[\s\S]*原文怎么说/);
+  assert.match(html, /<blockquote class="twitter-tweet" data-dnt="true"[^>]*>[\s\S]*href="https:\/\/x\.com\/a\/status\/1"/);
+  assert.doesNotMatch(renderArticleBody({ ...pick, original: { ...pick.original, url: "https://example.com/post" } }), /twitter-tweet/);
 });
 
 test("精选好文：不进厂商专题，先只做中文版", () => {
