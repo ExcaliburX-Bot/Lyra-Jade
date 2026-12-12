@@ -577,18 +577,20 @@ renderAll();
   bar.addEventListener("click",e=>{if(e.target.closest(".tocbar-b"))toggleBar(!bar.classList.contains("open"));else if(e.target.closest("[data-goto]"))toggleBar(false)});
   document.addEventListener("click",e=>{if(!e.target.closest(".tocbar"))toggleBar(false)});
 
-  /* 放哪：正文右边留得出 236px 就放右边；留不出但屏幕够宽，就把正文往左挪一点；再窄就用顶栏下那一条 */
+  /* 放哪：目录要有 200px 宽才放得下完整的小节标题（RAIL 含两侧留白）。正文右边留得出就放右边；
+     留不出但屏幕够宽，就把正文往左挪；再窄就用顶栏下那一条，免得目录被挤成一列四五个字 */
+  const RAIL=236;
   function layout(){
     reader.style.marginLeft="";
     const vw=document.documentElement.clientWidth;
     let mode="bar";
     if(vw>=1100){
       let r=reader.getBoundingClientRect(),room=vw-(r.right-48)-40;
-      if(room<236){
-        const main=$("main").getBoundingClientRect(),need=236-room,left=r.left-main.left;
+      if(room<RAIL){
+        const main=$("main").getBoundingClientRect(),need=RAIL-room,left=r.left-main.left;
         if(left-need>=24){reader.style.marginLeft=(left-need)+"px";r=reader.getBoundingClientRect();room=vw-(r.right-48)-40}
       }
-      if(room>=236){mode="rail";rail.style.left=(r.right-48+40)+"px";rail.style.width=Math.min(260,room-28)+"px"}
+      if(room>=RAIL){mode="rail";rail.style.left=(r.right-48+40)+"px";rail.style.width=Math.min(260,room-36)+"px"}
     }
     if(mode!=="rail")reader.style.marginLeft="";
     document.body.classList.toggle("rail-on",mode==="rail");

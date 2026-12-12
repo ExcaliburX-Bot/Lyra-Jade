@@ -233,13 +233,13 @@ function xEmbed(o) {
 
 /* 正文里的固定文案（中 / 英）。构建时由 renderArticleBody 的 lang 决定，浏览器里看页面的 lang */
 const UI = {
-  zh: { ai: "AI 总结", brief: "一分钟速览", src: "来源", srcLink: "查看主材料 ↗",
+  zh: { ai: "AI 总结", brief: "一分钟速览", sumView: "总结的样式", sumList: "要点", sumPara: "一段话", src: "来源", srcLink: "查看主材料 ↗",
     more: "延伸", note: "本站说明", cite: "出处 ↗", sample: n => `第 ${n} 次采样`,
     co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点", orig: "原文怎么说" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
     paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版",
     original: "精读的原文", readOriginal: "读原文 ↗", ocStamp: "转述<br>不转载", xEmbedCap: "X 官方嵌入的原帖卡片，由 X 提供、会连接 X；长文正文请点卡片到 X 上读。", ocBy: "作者", ocWhere: "发表于", ocWhen: "日期", ocSeen: "热度",
     stamp: { solid: "站得住", mixed: "一半一半", discount: "要打折扣", tool: "拿去就用" }, originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
-  en: { ai: "AI summary", brief: "In one minute", src: "Source", srcLink: "Read the original ↗",
+  en: { ai: "AI summary", brief: "In one minute", sumView: "Summary view", sumList: "Key points", sumPara: "Paragraph", src: "Source", srcLink: "Read the original ↗",
     more: "Further reading", note: "Editor's note", cite: "Source ↗", sample: n => `Sample ${n}`,
     co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point", orig: "What the original says" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
     paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms",
@@ -249,13 +249,23 @@ const UI = {
 let LANG = "zh", ASSETS = "../assets/";
 const L = () => UI[LANG] || UI.zh;
 
+/* 文章开头的速览：AI 总结和一分钟速览合成一个框，默认看要点，可切到一段话版本；只有一种时就只显示那一种 */
+function quickHtml(a, u) {
+  const list = (a.brief || []).filter(Boolean), para = a.ai_summary || "";
+  if (!list.length && !para) return "";
+  const ul = list.length ? `<ul class="aisum-list" data-sum-panel="list">${list.map(b => `<li>${esc(b)}</li>`).join("")}</ul>` : "";
+  const p = para ? `<p data-sum-panel="para"${list.length ? " hidden" : ""}>${esc(para)}</p>` : "";
+  const tabs = list.length && para ? `<div class="aisum-tabs" role="group" aria-label="${u.sumView}"><button type="button" class="on" aria-pressed="true" data-sum="list">${u.sumList}</button><button type="button" aria-pressed="false" data-sum="para">${u.sumPara}</button></div>` : "";
+  const label = para ? u.ai : u.brief;   /* 只有要点没有 AI 总结的老稿，标题沿用“一分钟速览” */
+  return `<section class="aisum" aria-label="${label}"><div class="aisum-h"><span class="aisum-ic">✦</span>${label}${tabs}</div>${ul}${p}</section>`;
+}
+
 /* 文章正文：速览、小节目录、各小节（文字 + 图）、来源块 */
 export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}) {
   LANG = lang; ASSETS = assets; PLN = 0;
   const s = a.sources || {}, u = L();
-  return `${a.original ? originalCard(a.original) + xEmbed(a.original) : a.paper ? paperCard(a.paper) : ""}${a.ai_summary ? `<section class="aisum" aria-label="${u.ai}"><div class="aisum-h"><span class="aisum-ic">✦</span>${u.ai}</div><p>${esc(a.ai_summary)}</p></section>` : ""}
+  return `${a.original ? originalCard(a.original) + xEmbed(a.original) : a.paper ? paperCard(a.paper) : ""}${quickHtml(a, u)}
     <p class="lede">${esc(a.summary)}</p>
-    <div class="brief"><strong>${u.brief}</strong><ul>${(a.brief || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>
     <div class="rtoc">${a.sections.map((x, i) => `<button data-goto="sec${i}">${num(i)} ${esc(x.h)}</button>`).join("")}</div>
     ${a.sections.map((x, i) => `<h2 class="sec${x.stamp ? " has-stamp" : ""}" id="sec${i}"><span>${num(i)}</span>${esc(x.h)}${x.stamp && u.stamp?.[x.stamp] ? `<em class="stamp st-${x.stamp}">${u.stamp[x.stamp]}</em>` : ""}</h2>${blocks(x.blocks)}`).join("")}
     <div class="srcbox">
@@ -295,6 +305,12 @@ function setupBeforeAfter(fig, rm) {
 let figIO = null;
 export function initFigures(root) {
   LANG = String(document.documentElement.lang || "").startsWith("en") ? "en" : "zh";
+  root.querySelectorAll(".aisum-tabs").forEach(t => t.addEventListener("click", e => {
+    const b = e.target.closest("[data-sum]"); if (!b) return;
+    const box = t.closest(".aisum");
+    t.querySelectorAll("[data-sum]").forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+    box.querySelectorAll("[data-sum-panel]").forEach(el => { el.hidden = el.dataset.sumPanel !== b.dataset.sum; });
+  }));
   root.querySelectorAll(".quiz").forEach(q => q.addEventListener("click", e => {
     const o = e.target.closest(".qz-o"); if (!o) return;
     const ok = +o.dataset.i === +q.dataset.answer;
