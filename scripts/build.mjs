@@ -14,7 +14,7 @@ import { coverHtml, ogCardHtml } from "./lib/cover.mjs";
 import { sourceHash } from "./lib/translate.mjs";
 import { qrSvg } from "./lib/qr.mjs";
 import { topicsOf, topicList } from "./lib/topics.mjs";
-import { coverObject } from "./lib/cover-object.mjs";
+import { coverObject, coverObjectsByDay } from "./lib/cover-object.mjs";
 import { renderArticleBody, esc } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
@@ -166,6 +166,9 @@ function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogTyp
   fs.writeFileSync(out, versioned(fill(tpl, { ...vars, MAIN: fill(main, vars) })));
 }
 
+/* 封面物件按中文版的发布日分配：同一天的卡片尽量不用同一个物件（英文版沿用） */
+const OBJ_BY_DAY = coverObjectsByDay(articles);
+
 function buildLang(L) {
   const list = L.list, en = L.lang === "en";
   const index = list.map((a, i) => ({
@@ -174,7 +177,7 @@ function buildLang(L) {
     v: parseInt(sha(a.slug, 4), 16) % 5, h: parseInt(sha(a.slug + "h", 4), 16) % 360,
     cv: coverHtml(a),  /* 按内容生成的封面（见 lib/cover.mjs） */
     tp: a._topics,     /* 专题（见 lib/topics.mjs） */
-    ob: coverObject(articles.find(x => x.slug === a.slug) || a),  /* 封面主题物件（见 lib/cover-object.mjs；英文版沿用中文版） */
+    ob: OBJ_BY_DAY.get(a.slug) || coverObject(articles.find(x => x.slug === a.slug) || a),  /* 封面主题物件（见 lib/cover-object.mjs；同一天尽量不撞；英文版沿用中文版） */
     ...(a.category === "pick" && a.original ? { pk: { o: a.original.title, by: a.original.author, v: a.original.venue || "",   /* 精选好文：剪报卡片用的原文题录和各种结论章的数量 */
       st: Object.fromEntries(["solid", "tool", "mixed", "discount"].map(k => [k, (a.sections || []).filter(s => s.stamp === k).length])) } } : {})
   }));

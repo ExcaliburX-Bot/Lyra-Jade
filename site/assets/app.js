@@ -353,6 +353,11 @@ function reveal(){
     el.style.setProperty("--rv",Math.min(sib%6,5));el.classList.add("rv");revealIO.observe(el);
   });
   $$(".cover:not(.watched)").forEach(c=>{c.classList.add("watched");revealIO.observe(c)});
+  /* 兜底：开始滚动 3 秒后检查一次，如果屏幕里还有没淡入的卡片（滚动监听失灵），就让所有卡片直接显示 */
+  if(!reveal.armed){reveal.armed=true;addEventListener("scroll",()=>setTimeout(()=>{
+    const stuck=$$(".rv:not(.shown)").some(el=>{const r=el.getBoundingClientRect();return r.top<innerHeight*.8&&r.bottom>0});
+    if(stuck)document.documentElement.classList.add("rv-all");
+  },3000),{once:true,passive:true})}
 }
 /* 从列表点进文章：标题用浏览器原生的页面过渡平滑地变成文章页的大标题（浏览器不支持就是普通跳转） */
 function markTitle(el){

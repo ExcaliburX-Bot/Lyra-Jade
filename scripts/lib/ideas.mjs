@@ -49,7 +49,8 @@ const searchText = it => [it.title, it.summary, it.before, it.after, it.who?.nam
 
 export function cardHtml(it, { base = "", hero = false } = {}) {
   const b = BAND[it.band] || BAND.now, st = startText(it);
-  return `<a class="ic${hero ? " ic-hero" : ""}" href="${base}i/${esc(it.id)}.html" data-idea="${esc(it.id)}" data-band="${esc(it.band)}" data-q="${esc(searchText(it))}">
+  const typo = !it.cover || it.cover.type === "none";
+  return `<a class="ic${hero ? " ic-hero" : ""}${typo ? " is-typo" : ""}" href="${base}i/${esc(it.id)}.html" data-idea="${esc(it.id)}" data-band="${esc(it.band)}" data-q="${esc(searchText(it))}">
     <figure class="ic-m" style="aspect-ratio:${hero ? "auto" : ratioOf(it)}">${mediaHtml(it)}
       <span class="ic-band b-${esc(it.band)}"><i></i>${b.name}</span>${st ? `<span class="ic-st">${esc(st)}</span>` : ""}
     </figure>
@@ -122,7 +123,7 @@ export function detailHtml(it, { list, contact = "", routeNav = "", issue = {} }
   <div class="tags"><span class="ic-band b-${esc(it.band)}"><i></i>${b.name}</span><span class="tag">${esc(KIND[it.kind] || it.kind)}</span><span class="muted">${MD(it.date)}收录</span></div>
   <h1>${titleHtml(it)}</h1>
   <div class="id-top">
-    <figure class="id-media" style="aspect-ratio:${ratioOf(it)}">${mediaHtml(it, { detail: true })}${credit}</figure>
+    <figure class="id-media${!it.cover || it.cover.type === "none" ? " is-typo" : ""}" style="aspect-ratio:${!it.cover || it.cover.type === "none" ? "3.2" : ratioOf(it)}">${mediaHtml(it, { detail: true })}${credit}</figure>
     <div class="id-side">
       <dl class="id-flip"><div><dt>以前</dt><dd>${esc(it.before)}</dd></div><div><dt>现在</dt><dd>${esc(it.after)}</dd></div>
         ${it.band !== "now" && it.gap ? `<div class="id-gap"><dt>还差</dt><dd>${esc(it.gap)}</dd></div>` : ""}
