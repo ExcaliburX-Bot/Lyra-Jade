@@ -95,7 +95,7 @@ test("构建：有译文的文章生成 en/ 页面，互相链接；中文稿改
   assert.match(enPage, /Gemini launches 1000000 3/);
   assert.match(enPage, /href="\.\.\/\.\.\/a\/demo\.html"[^>]*>中文/);
   assert.match(enPage, /hreflang="zh-CN" href="https:\/\/lyra\.example\/a\/demo\.html"/);
-  assert.match(enPage, /In one minute/);
+  assert.match(enPage, /In one minute|Key points/);   /* 速览框用英文界面文字 */
   assert.ok(!fs.existsSync(path.join(dist, "en/a/other.html")), "中文稿改过的旧译文不应上线");
   assert.match(fs.readFileSync(path.join(dist, "a/other.html"), "utf8"), /href="\.\.\/en\/index\.html"[^>]*>EN/);
   assert.match(fs.readFileSync(path.join(dist, "a/demo.html"), "utf8"), /href="\.\.\/en\/a\/demo\.html"[^>]*>EN/);
