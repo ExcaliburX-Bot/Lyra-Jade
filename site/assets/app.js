@@ -419,8 +419,7 @@ document.addEventListener("click",e=>{
   if(d.cat){S.cat=d.cat;S.shown=SITE.pageSize;renderStatic();renderFeed();return}
   if(d.catAll){S.cat=d.catAll;S.view="time";S.shown=SITE.pageSize;save();renderStatic();renderFeed();$(".filters").scrollIntoView({behavior:"smooth"});return}
   if(d.view){S.view=d.view;save();renderStatic();renderFeed();return}
-  if(d.lang){S.lang=d.lang;save();renderAll();
-booted=true;syncSide();return}
+  if(d.lang){S.lang=d.lang;save();renderAll();return}
   if(d.theme){S.theme=d.theme;save();applyTheme();renderStatic();return}
   if(d.style){S.style=d.style;save();applyStyle();renderStatic();return}
   if("openSearch" in d){openSearch();return}
@@ -486,6 +485,7 @@ addEventListener("scroll",()=>$("#toTop").classList.toggle("show",scrollY>900),{
 /* 启动 */
 applyTheme();
 applyStyle();
+booted=true;  /* 侧栏的名称和提示由 renderAll 里的 syncSide 补上（含首屏前已恢复的收起状态） */
 renderAll();
 
 /* 小白版的连接线：宽屏时旁注在正文左侧空白，从每条旁注画一条线连到它解释的那一块（合并的卡里每一条各连一根）；悬停时高亮这一对 */
