@@ -32,7 +32,7 @@ function pickMust(news, minOf, n = 3) {
 export function buildWeeks({ articles, ideas, minOf, catName, today, overridesDir }) {
   const by = new Map();
   const add = (day, kind, x) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(day || "")) return; const w = isoWeek(day); if (!by.has(w.id)) by.set(w.id, { ...w, news: [], papers: [], ideas: [] }); by.get(w.id)[kind].push(x); };
-  for (const a of articles) add(a._day, a.category === "paper" || a.category === "tutorial" ? "papers" : "news", a);
+  for (const a of articles) add(a._day, a.category === "paper" || a.category === "tutorial" || a.category === "pick" ? "papers" : "news", a);
   for (const it of ideas) add(it.date, "ideas", it);
   const weeks = [...by.values()].sort((a, b) => b.id.localeCompare(a.id));
   for (const w of weeks) {

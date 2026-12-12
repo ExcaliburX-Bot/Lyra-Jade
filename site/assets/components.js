@@ -190,8 +190,8 @@ function block0(b) {
   if (b.p) return `<p class="body">${rich(b.p)}</p>`;
   if (b.list) return `<ul class="body">${b.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>`;
   if (b.fig) return figure(b.fig);
-  /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 */
-  if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway"].includes(c.kind) ? c.kind : "note";
+  /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 / 原文怎么说（精选好文转述原文） */
+  if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway", "orig"].includes(c.kind) ? c.kind : "note";
     return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${rich(c.text)}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>` : ""}</aside>`; }
   /* 公式：先写式子，再逐个符号说人话 */
   if (b.formula) { const f = b.formula;
@@ -210,16 +210,41 @@ function paperCard(p) {
     ${p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">${u.readPaper}</a>` : ""}</section>`;
 }
 
+/* 原文卡片：精选好文文章的开头。只放题录和链接，不转载原文 */
+function originalCard(o) {
+  const u = L();
+  const row = (k, v) => v ? `<div class="oc-row"><span>${k}</span><b>${esc(v)}</b></div>` : "";
+  return `<section class="paper-card orig-card"><i class="oc-hole" aria-hidden="true"></i><span class="oc-stamp" aria-hidden="true">${u.ocStamp}</span>
+    <div class="pc-k">${u.original}</div><b class="pc-t">${esc(o.title)}</b>
+    <div class="oc-rows">${row(u.ocBy, o.author + (o.author_note ? `（${o.author_note}）` : ""))}${row(u.ocWhere, o.venue)}${row(u.ocWhen, o.date)}${row(u.ocSeen, o.stats)}</div>
+    <p class="orig-note">${u.originalNote}</p>
+    ${o.url ? `<a class="oc-go" href="${esc(o.url)}" target="_blank" rel="noopener">${u.readOriginal}</a>` : ""}</section>`;
+}
+
+/* 原文是 X 帖子时，接一张 X 官方嵌入的帖子卡片（publish.x.com 的标准写法）。
+   脚本由 app.js 在卡片快滚到眼前时才加载，并带 data-dnt（不让 X 用于个性化追踪）；加载不了时显示下面这段后备内容 */
+const X_STATUS = /^https:\/\/(x|twitter)\.com\/[A-Za-z0-9_]+\/status\/\d+/;
+function xEmbed(o) {
+  if (!o.url || !X_STATUS.test(o.url)) return "";
+  const u = L();
+  return `<figure class="x-embed"><blockquote class="twitter-tweet" data-dnt="true" data-lang="${LANG === "en" ? "en" : "zh-cn"}">${o.embed_text ? `<p lang="en" dir="ltr">${esc(o.embed_text)}</p>` : ""}&mdash; ${esc(o.author)} <a href="${esc(o.url)}">${esc(o.date || o.url)}</a></blockquote>
+    <figcaption>${u.xEmbedCap}</figcaption></figure>`;
+}
+
 /* 正文里的固定文案（中 / 英）。构建时由 renderArticleBody 的 lang 决定，浏览器里看页面的 lang */
 const UI = {
   zh: { ai: "AI 总结", brief: "一分钟速览", src: "来源", srcLink: "查看主材料 ↗",
     more: "延伸", note: "本站说明", cite: "出处 ↗", sample: n => `第 ${n} 次采样`,
-    co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
-    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版" },
+    co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点", orig: "原文怎么说" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
+    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版",
+    original: "精读的原文", readOriginal: "读原文 ↗", ocStamp: "转述<br>不转载", xEmbedCap: "X 官方嵌入的原帖卡片，由 X 提供、会连接 X；长文正文请点卡片到 X 上读。", ocBy: "作者", ocWhere: "发表于", ocWhen: "日期", ocSeen: "热度",
+    stamp: { solid: "站得住", mixed: "一半一半", discount: "要打折扣", tool: "拿去就用" }, originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
   en: { ai: "AI summary", brief: "In one minute", src: "Source", srcLink: "Read the original ↗",
     more: "Further reading", note: "Editor's note", cite: "Source ↗", sample: n => `Sample ${n}`,
-    co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
-    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms" }
+    co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point", orig: "What the original says" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
+    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms",
+    original: "The original", readOriginal: "Read the original ↗", ocStamp: "summary<br>not reprint", xEmbedCap: "The original post, embedded by X (loads from X). Open it to read the full piece on X.", ocBy: "Author", ocWhere: "Published on", ocWhen: "Date", ocSeen: "Reach",
+    stamp: { solid: "Holds up", mixed: "Half right", discount: "Take with salt", tool: "Use it" }, originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
 };
 let LANG = "zh", ASSETS = "../assets/";
 const L = () => UI[LANG] || UI.zh;
@@ -228,11 +253,11 @@ const L = () => UI[LANG] || UI.zh;
 export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}) {
   LANG = lang; ASSETS = assets; PLN = 0;
   const s = a.sources || {}, u = L();
-  return `${a.paper ? paperCard(a.paper) : ""}${a.ai_summary ? `<section class="aisum" aria-label="${u.ai}"><div class="aisum-h"><span class="aisum-ic">✦</span>${u.ai}</div><p>${esc(a.ai_summary)}</p></section>` : ""}
+  return `${a.original ? originalCard(a.original) + xEmbed(a.original) : a.paper ? paperCard(a.paper) : ""}${a.ai_summary ? `<section class="aisum" aria-label="${u.ai}"><div class="aisum-h"><span class="aisum-ic">✦</span>${u.ai}</div><p>${esc(a.ai_summary)}</p></section>` : ""}
     <p class="lede">${esc(a.summary)}</p>
     <div class="brief"><strong>${u.brief}</strong><ul>${(a.brief || []).map(b => `<li>${esc(b)}</li>`).join("")}</ul></div>
     <div class="rtoc">${a.sections.map((x, i) => `<button data-goto="sec${i}">${num(i)} ${esc(x.h)}</button>`).join("")}</div>
-    ${a.sections.map((x, i) => `<h2 class="sec" id="sec${i}"><span>${num(i)}</span>${esc(x.h)}</h2>${blocks(x.blocks)}`).join("")}
+    ${a.sections.map((x, i) => `<h2 class="sec${x.stamp ? " has-stamp" : ""}" id="sec${i}"><span>${num(i)}</span>${esc(x.h)}${x.stamp && u.stamp?.[x.stamp] ? `<em class="stamp st-${x.stamp}">${u.stamp[x.stamp]}</em>` : ""}</h2>${blocks(x.blocks)}`).join("")}
     <div class="srcbox">
       ${s.main ? `<div><label>${u.src}</label><p>${esc(s.main.title)} · ${esc(s.main.publisher)} · ${esc(s.main.date)} · <a href="${esc(s.main.url)}" target="_blank" rel="noopener">${u.srcLink}</a></p></div>` : ""}
       ${s.more?.length ? `<div><label>${u.more}</label><p>${s.more.map(m => `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.label)} ↗</a>`).join(" · ")}</p></div>` : ""}

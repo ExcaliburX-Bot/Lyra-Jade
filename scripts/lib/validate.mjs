@@ -5,7 +5,7 @@ import { normNum } from "./text.mjs";
 /* 「500,000+」「约 30%」这类：比对时去掉前后的修饰符 */
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 
-const CATEGORIES = ["product", "research", "deep", "biz", "howto", "visual", "insight", "other", "paper", "tutorial"];
+const CATEGORIES = ["product", "research", "deep", "biz", "howto", "visual", "insight", "other", "paper", "tutorial", "pick"];
 const HYPE = ["革命性", "炸裂", "颠覆", "史诗级", "遥遥领先", "王炸", "吊打", "震撼发布", "杀疯了", "天花板", "很炫", "碾压", "封神", "秒杀"];
 const TITLE_RANK = /第一|最强|最好|最佳|榜首|冠军|SOTA|No\.?\s?1|#1/i;
 const SCHEMATIC = ["heatmap", "timeline", "route", "steps", "pipeline", "beforeafter", "schematic", "storyboard", "illustration"];
@@ -127,6 +127,13 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     const blocks = (a.sections || []).flatMap(s => s.blocks || []);
     if (!blocks.some(b => b.quiz)) warnings.push("教程建议至少 1 道自测题");
     if (!blocks.some(b => b.callout?.kind === "takeaway" && /练手/.test(b.callout.title || ""))) warnings.push("教程建议有一个练手任务（takeaway 提示框，标题含「练手」）");
+  }
+  /* 精选好文：要有原文题录（作者、标题、链接），按个人长文处理；只放要点转述和极短引语，不转载原文 */
+  if (a.category === "pick") {
+    need(a.original?.title && a.original?.url && a.original?.author, "精选好文要有 original 字段（至少 title、author、url）");
+    need(a.essay === true, "精选好文是个人作者的文章，要写 essay: true（页面会标「作者观点」）");
+    const origs = (a.sections || []).flatMap(s => s.blocks || []).filter(b => b.callout?.kind === "orig").length;
+    if (origs < 2) warnings.push(`精选好文建议每节先用「原文怎么说」框转述原文，现在只有 ${origs} 个`);
   }
   /* 论文精读：要有论文信息、至少 2 道自测题 */
   if (a.category === "paper") {

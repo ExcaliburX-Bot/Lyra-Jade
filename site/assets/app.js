@@ -20,6 +20,7 @@ const I18N = {
     loadMore:"加载更多",noMore:"已经到底了",empty:"没有找到相关解读，换个关键词试试",
     lanePieces:"{n} 篇",seeAll:"看全部",archive:"全部 {n} 篇目录 · 按月份",ym:"{y} 年 {m} 月",
     pod:"播客",
+    nPicks:"精选好文",pickEyebrow:"精选好文 · 原文配精读",pickH1a:"好文章，",pickH1b:"读透再收藏。",pickStats:"我们读到的特别好的文章，逐节讲清它说了什么、哪些要打折扣 · 已收 <b>{n}</b> 篇",pickCount:"已收 <b>{n}</b> 篇，最新的在前",
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
@@ -47,6 +48,7 @@ const I18N = {
     loadMore:"Load more",noMore:"That's everything",empty:"Nothing found. Try another keyword.",
     lanePieces:"{n}",seeAll:"See all",archive:"All {n} explainers · by month",ym:"{mon} {y}",
     pod:"Podcast",
+    nPicks:"Editor's picks",pickEyebrow:"Editor's picks",pickH1a:"Great writing, ",pickH1b:"read closely.",pickStats:"<b>{n}</b> picks so far",pickCount:"<b>{n}</b> picks, newest first",
     nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
     grpDaily:"Daily",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
@@ -61,7 +63,7 @@ const I18N = {
     bodyH1:"What happened",bodyH2:"Why it matters",bodyH3:"How to use it",
     bodyP:"",
     srcItems:["Official announcement / blog","Original paper or tech report","Independent benchmarks and third-party data"]},
-  ja:{sideCollapse:"サイドバーを折りたたむ",sideExpand:"サイドバーを広げる",searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
+  ja:{nPicks:"厳選記事",sideCollapse:"サイドバーを折りたたむ",sideExpand:"サイドバーを広げる",searchOrAsk:"検索、または AI に質問",loginSignup:"ログイン / 無料登録",syncHint:"ブックマークと進捗をデバイス間で同期",navJiedu:"AI 解説",changelog:"更新履歴",
     themeSystem:"システムに従う",themeLight:"ライト",themeDark:"ダーク",themeNote:"記事ページでは右下の Aa から読書テーマを変更できます",sysNow:"現在：{x}",
     login:"ログイン",member:"メンバー",subscribe:"購読",search:"検索",submit:"投稿",podFeed:"ポッドキャスト配信",
     eyebrow:"AI 情報スカウト · 毎日更新",h1a:"AI のエッセンスを、",h1b:"わかるまで。",
@@ -100,13 +102,14 @@ const CATS = [
   {k:"insight", zh:"洞察",     en:"Insights", ja:"インサイト",hue:190},
   {k:"paper",   zh:"论文精读", en:"Paper deep dives", ja:"論文精読", hue:48},
   {k:"tutorial",zh:"教程",     en:"Tutorials", ja:"チュートリアル", hue:340},
+  {k:"pick",    zh:"精选好文", en:"Editor's picks", ja:"厳選記事", hue:160},
   {k:"other",   zh:"其他",     en:"Other",    ja:"その他", hue:95}
 ];
 const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nTut",i:"layers",href:"tutorials.html",sec:"tutorial",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nTut",i:"layers",href:"tutorials.html",sec:"tutorial",zhOnly:true},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
@@ -127,7 +130,7 @@ const TOPIC = TOPICS.find(t=>t.k===DATA.topic) || null; /* 在专题页上：只
 const topicLogo=(x,cls="lg")=>x.logo?`<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#lg-${x.k}"/></svg>`:"";
 const tpMark=x=>x.logo?`<span class="tp-mark tp-logo">${topicLogo(x)}</span>`:`<span class="tp-mark">${esc(x.name.slice(0,1))}</span>`;
 const SECTION = DATA.section || null;                /* 在论文精读页上：只看论文精读 */
-const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
+const NEWS = ARTICLES.filter(a=>a.cat!=="paper"&&a.cat!=="tutorial"&&a.cat!=="pick");    /* 论文精读只在论文精读页出现，首页（AI 解读）和专题页都不放 */
 const POOL = TOPIC ? NEWS.filter(a=>(a.tp||[]).includes(TOPIC.k)) : SECTION ? ARTICLES.filter(a=>a.cat===SECTION) : NEWS;
 const FEATURED = TOPIC || SECTION ? null : (NEWS.find(a=>a.slug===DATA.featured) || NEWS[0] || null);
 const LIST = !!document.getElementById("feed");          // 列表页才有
@@ -185,7 +188,25 @@ function cover(a){
   </div>`;
 }
 
+/* 精选好文的卡片：一张剪下来贴在墙上的纸片。大引号 + 原文标题 + 作者，底下一条“成色条”：各种结论章各盖了几次 */
+const PK_ST=[["solid","站得住","Holds up"],["tool","拿去就用","Use it"],["mixed","一半一半","Half right"],["discount","要打折扣","Take with salt"]];
+function pickCard(a){
+  const st=a.pk.st||{}, tot=PK_ST.reduce((s,[k])=>s+(st[k]||0),0), en=S.lang==="en";
+  const meter=tot?`<div class="pk-meter" aria-label="${en?"Section verdicts":"各节结论"}">${PK_ST.map(([k])=>st[k]?`<i class="st-${k}" style="flex:${st[k]}"></i>`:"").join("")}</div>
+    <div class="pk-legend">${PK_ST.filter(([k])=>st[k]).map(([k,zh,e])=>`<span class="st-${k}">${en?e:zh} ${st[k]}</span>`).join("")}</div>`:"";
+  return `<article class="card pk-card" style="--tilt:${((a.h||0)%5)-2}deg" data-id="${a.id}" data-href="${artUrl(a)}" tabindex="0">
+    <div class="pk-paper"><i class="pk-tape" aria-hidden="true"></i><span class="pk-q" aria-hidden="true">“</span>
+      <div class="pk-orig">${esc(a.pk.o)}</div>
+      <div class="pk-by">— ${esc(a.pk.by)}${a.pk.v?` · ${esc(a.pk.v)}`:""}</div>
+      <p class="pk-sum">${esc(a.summary||"")}</p>${meter}
+    </div>
+    <div class="meta"><span>${en?"One cup of tea":"一盏茶"} · ${t("min",{n:a.min})}</span><i></i><time datetime="${a.date}">${short(a.date)}</time></div>
+    <h3>${esc(a.title)}</h3>
+  </article>`;
+}
+
 function card(a){
+  if(a.cat==="pick"&&a.pk) return pickCard(a);
   return `<article class="card" data-id="${a.id}" data-href="${artUrl(a)}" tabindex="0">
     ${cover(a)}
     <div class="meta"><span>${t("min",{n:a.min})}</span><i></i><time datetime="${a.date}">${short(a.date)}</time></div>
@@ -205,7 +226,7 @@ function filtered(){
 function renderStatic(){
   document.documentElement.lang={zh:"zh-CN",en:"en",ja:"ja"}[S.lang];
   $$("[data-t]").forEach(el=>el.textContent=t(el.dataset.t));
-  if(SECTION==="paper"){const c=$(".crumb b");if(c)c.textContent=t("nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
+  if(SECTION==="paper"||SECTION==="pick"){const c=$(".crumb b");if(c)c.textContent=t(SECTION==="pick"?"nPicks":"nPapers")}   /* 论文精读页和论文文章页：顶栏写“论文精读”，不写“AI 解读” */
   if(SECTION==="ideas"){const c=$(".crumb b");if(c)c.textContent=t("nIdeas")}   /* 灵感引擎页：顶栏写“灵感引擎” */
   if(SECTION==="tutorial"){const c=$(".crumb b");if(c)c.textContent=t("nTut")}
   if(SECTION==="learn"){const c=$(".crumb b");if(c)c.textContent=t("nLearn")}
@@ -215,7 +236,12 @@ function renderStatic(){
   if(LIST)$("#q").placeholder=t("qPh");
   $$(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.lang===S.lang));
   if(LIST)$("#heroStats").innerHTML=TOPIC?t("topicStats",{sub:esc(TOPIC.sub),n:POOL.length}):t("stats",{n:NEWS.length});
-  if(LIST&&SECTION){$("[data-t=eyebrow]").textContent=t("paperEyebrow");$("[data-t=h1a]").textContent=t("paperH1a");$("[data-t=h1b]").textContent=t("paperH1b");$("#heroStats").innerHTML=t("paperStats",{n:POOL.length})}
+  if(LIST&&SECTION==="pick"&&!$(".pk-seal")){
+    $(".hero")?.insertAdjacentHTML("afterbegin",`<span class="pk-seal" aria-hidden="true">${S.lang==="en"?"Editor's<br>pick":"编辑部<br>精选"}</span>`);
+    $("#heroStats")?.insertAdjacentHTML("afterend",`<button class="pk-dice" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.4"/><circle cx="15.5" cy="15.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/></svg>${S.lang==="en"?"Surprise me":"随手翻一篇"}</button>`);
+    $(".pk-dice")?.addEventListener("click",e=>{const b=e.currentTarget,p=POOL[Math.floor(Math.random()*POOL.length)];if(!p)return;b.classList.add("roll");setTimeout(()=>location.href=artUrl(p),matchMedia("(prefers-reduced-motion:reduce)").matches?0:420)});
+  }
+  if(LIST&&SECTION){const k=SECTION==="pick"?"pick":"paper";$("[data-t=eyebrow]").textContent=t(k+"Eyebrow");$("[data-t=h1a]").textContent=t(k+"H1a");$("[data-t=h1b]").textContent=t(k+"H1b");$("#heroStats").innerHTML=t(k+"Stats",{n:POOL.length})}
   if(LIST&&TOPIC){$("[data-t=eyebrow]").textContent=t("topicEyebrow");$("[data-t=h1a]").innerHTML=topicLogo(TOPIC,"lg h1-lg")+esc(TOPIC.name)+" ";$("[data-t=h1b]").textContent=t("topicH1b")}
   // 专题条：链接到各专题页（专题页有自己的网址，方便分享和收藏）
   if(LIST&&SECTION){$("#topicBar")?.remove();$(".listing").classList.add("section-"+SECTION)}
@@ -263,7 +289,7 @@ function renderFeatured(){
 }
 
 function renderTime(list){
-  const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t("paperCount",{n:list.length}):t("countLine",{n:list.length});
+  const head = S.q?t("countSearch",{q:esc(S.q),n:list.length}):S.cat!=="all"?t("countFiltered",{c:catName(S.cat),n:list.length}):TOPIC?t("countTopic",{c:esc(TOPIC.name),n:list.length}):SECTION?t(SECTION==="pick"?"pickCount":"paperCount",{n:list.length}):t("countLine",{n:list.length});
   if(!list.length) return `<p class="count-line">${head}</p><div class="empty">${TOPIC&&!S.q&&S.cat==="all"?t("topicEmpty"):t("empty")}</div>`;
   const vis=list.slice(0,S.shown).filter(a=>!(FEATURED&&S.cat==="all"&&!S.q&&(a.id===FEATURED.id||SIDE_IDS.has(a.id))));
   const groups=[];vis.forEach(a=>{const g=groups.at(-1);g&&g.date===a.date?g.items.push(a):groups.push({date:a.date,items:[a]})});
@@ -487,6 +513,13 @@ addEventListener("scroll",()=>$("#toTop").classList.toggle("show",scrollY>900),{
 applyTheme();
 applyStyle();
 renderAll();
+/* X 官方帖子卡片：快滚到眼前才加载 platform.x.com 的脚本，深浅色跟随本站 */
+(()=>{const xs=$$(".x-embed blockquote.twitter-tweet");if(!xs.length)return;
+  const go=()=>{xs.forEach(b=>b.dataset.theme=document.documentElement.classList.contains("dark")?"dark":"light");
+    if(document.getElementById("x-widgets"))return;const s=document.createElement("script");s.id="x-widgets";s.async=true;s.charset="utf-8";s.src="https://platform.x.com/widgets.js";document.body.appendChild(s)};
+  if(!("IntersectionObserver" in window))return go();
+  const io=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){io.disconnect();go()}},{rootMargin:"600px 0px"});xs.forEach(b=>io.observe(b));
+})();
 
 /* 小白版的连接线：宽屏时旁注在正文左侧空白，从每条旁注画一条线连到它解释的那一块（合并的卡里每一条各连一根）；悬停时高亮这一对 */
 (function(){
@@ -534,7 +567,7 @@ renderAll();
   const reader=$("#reader"), secs=$$(".reader h2.sec");
   if(!reader||secs.length<2)return;
   const en=document.documentElement.lang==="en"||S.lang==="en";
-  const items=secs.map((h,i)=>{const n=h.querySelector("span")?.textContent.trim()||String(i+1).padStart(2,"0");return{id:h.id,n,t:h.textContent.replace(n,"").trim()}});
+  const items=secs.map((h,i)=>{const n=h.querySelector("span")?.textContent.trim()||String(i+1).padStart(2,"0");const st=h.querySelector(".stamp")?.textContent||"";return{id:h.id,n,t:h.textContent.replace(n,"").replace(st,"").trim()}});
   const list=`<ol>${items.map(x=>`<li><button data-goto="${x.id}"><span>${esc(x.n)}</span><b>${esc(x.t)}</b></button></li>`).join("")}</ol>`;
   const rail=document.createElement("nav");rail.className="rail";rail.setAttribute("aria-label",en?"Contents":"目录");
   rail.innerHTML=`<div class="rail-h"><span>${en?"Contents":"目录"}</span><em></em></div><div class="rail-p"><i></i></div>${list}`;
