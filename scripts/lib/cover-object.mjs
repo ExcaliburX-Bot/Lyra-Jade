@@ -41,3 +41,30 @@ export function coverObject(a = {}) {
   let h = 0; for (const c of String(a.slug || title)) h = (h * 31 + c.codePointAt(0)) >>> 0;
   return NEUTRAL[h % NEUTRAL.length];
 }
+
+/* 同一篇的候选物件，按优先级排（手写的 → 标题对上的 → 栏目默认 → 通用轮换），给“同一天别撞图标”用 */
+export function coverCandidates(a = {}) {
+  const out = [];
+  const add = k => { if (k && KEYS.has(k) && !out.includes(k)) out.push(k); };
+  if (a.cover_object) add(a.cover_object);
+  const title = a.title || "", hay = a.category === "paper" ? title.replace(/^精读/, "") : title;
+  for (const o of OBJECTS) if (o.re && o.re.test(hay)) add(o.k);
+  add(BY_CAT[a.category]);
+  let h = 0; for (const c of String(a.slug || title)) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  for (let i = 0; i < NEUTRAL.length; i++) add(NEUTRAL[(h + i) % NEUTRAL.length]);
+  return out;
+}
+
+/* 一组文章挑物件：同一天的卡片尽量不用同一个物件（一排三张都是声波时，第二、三张换成各自的下一个候选）。
+   手写了 cover_object 的不改。返回 slug → 物件 */
+export function coverObjectsByDay(list = []) {
+  const used = new Map(), out = new Map();
+  for (const a of list) {
+    const day = a._day || a.date || "", seen = used.get(day) || new Set();
+    const cands = coverCandidates(a);
+    const pick = a.cover_object && KEYS.has(a.cover_object) ? a.cover_object : (cands.find(k => !seen.has(k)) || cands[0] || "orb");
+    seen.add(pick); used.set(day, seen); out.set(a.slug, pick);
+  }
+  return out;
+}
+
