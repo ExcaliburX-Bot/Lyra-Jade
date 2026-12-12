@@ -188,7 +188,9 @@ function buildLang(L) {
   const featured = (news.find(a => a.verified && a._day >= bjDay(new Date(Date.now() - 2 * 864e5).toISOString())) || news[0])?.slug || null;
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
-  const data = { articles: index, featured, today, topics };
+  /* 搜索弹窗也要能搜到灵感和学习方向（只有中文版有这两个栏目），这里放一份精简的索引 */
+  const find = en ? null : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })) };
+  const data = { articles: index, featured, today, topics, ...(find ? { find } : {}) };
   /* 文章索引单独成文件：每页只引用，不再内联（原来每页都带约 230 KB）。文件名带内容哈希，浏览器读过一次就一直用缓存 */
   const idxJs = `window.SITE_ARTICLES=${safeJson(index)};`;
   L.dataFile = `articles.${L.lang}.${crypto.createHash("sha1").update(idxJs).digest("hex").slice(0, 10)}.js`;

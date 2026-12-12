@@ -23,13 +23,13 @@ const I18N = {
     nPicks:"精选好文",pickEyebrow:"精选好文 · 原文配精读",pickH1a:"好文章，",pickH1b:"读透再收藏。",pickStats:"我们读到的特别好的文章，逐节讲清它说了什么、哪些要打折扣 · 已收 <b>{n}</b> 篇",pickCount:"已收 <b>{n}</b> 篇，最新的在前",
     nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
-    grpDaily:"每天更新",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
+    grpDaily:"每天更新",grpTools:"工具",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
     nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nIdeas:"灵感引擎",nLearn:"边做边学",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
     subTitle:"别靠刷到。",subText:"用 RSS 订阅，新解读一发布就送到你的阅读器。",subBtn:"RSS 订阅",
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
     demo:"演示版：还没接入后端",todo:"演示版：这个栏目还没搭建",
-    searchPh:"搜索标题、厂商或栏目…",kNav:"选择",kOpen:"打开",kClose:"关闭",sArticles:"解读",sAsk:"问 AI 助手",
+    searchPh:"搜索标题、厂商或栏目…",kNav:"选择",kOpen:"打开",kClose:"关闭",sArticles:"解读",sLearn:"学习方向",sLessons:"课程",sAsk:"问 AI 助手",
     askStub:"接入 AI 后，这里会基于站内全部解读直接回答「{q}」，并附上引用的文章。",recent:"最近更新",
     back:"返回 AI 解读",srcTitle:"已核对来源",related:"继续读",
     bodyH1:"发生了什么",bodyH2:"为什么值得关注",bodyH3:"怎么用起来",
@@ -51,13 +51,13 @@ const I18N = {
     nPicks:"Editor's picks",pickEyebrow:"Editor's picks",pickH1a:"Great writing, ",pickH1b:"read closely.",pickStats:"<b>{n}</b> picks so far",pickCount:"<b>{n}</b> picks, newest first",
     nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
-    grpDaily:"Daily",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
+    grpDaily:"Daily",grpTools:"Tools",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
     nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nIdeas:"Idea library",nLearn:"Learn by doing",nPrices:"Model prices",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
     subTitle:"Don't leave it to the feed.",subText:"Subscribe with RSS and new explainers land in your reader as soon as they're published.",subBtn:"RSS feed",
     footTag:"We read the world's AI news every day, then help you put it to work.",footMotto:"Stay curious, keep creating",
     signupFree:"Sign up (free)",google:"Continue with Google",orEmail:"or use email",emailPh:"Your email",pwdPh:"Password",magic:"Email me a login link",noAccount:"No account? Sign up free →",redeem:"Have a code? Redeem membership →",signup:"Sign up",
     demo:"Demo: backend not connected yet",todo:"Demo: this section isn't built yet",
-    searchPh:"Search titles, companies or sections…",kNav:"navigate",kOpen:"open",kClose:"close",sArticles:"Explainers",sAsk:"Ask AI",
+    searchPh:"Search titles, companies or sections…",kNav:"navigate",kOpen:"open",kClose:"close",sArticles:"Explainers",sLearn:"Learning paths",sLessons:"Lessons",sAsk:"Ask AI",
     askStub:"",recent:"Recently published",
     back:"Back to AI Explained",srcTitle:"Sources checked",related:"Keep reading",
     bodyH1:"What happened",bodyH2:"Why it matters",bodyH3:"How to use it",
@@ -76,7 +76,7 @@ const I18N = {
     loadMore:"もっと見る",noMore:"これで全部です",empty:"見つかりませんでした。別のキーワードでお試しください",
     lanePieces:"{n} 本",seeAll:"すべて見る",archive:"全 {n} 本の目次 · 月別",ym:"{y} 年 {m} 月",
     pod:"ポッドキャスト",
-    grpDaily:"毎日更新",grpLearn:"学ぶ・作る",grpCoop:"お問い合わせ",
+    grpDaily:"毎日更新",grpTools:"ツール",grpLearn:"学ぶ・作る",grpCoop:"お問い合わせ",
     nToday:"今日",nMember:"メンバープラン",nBrief:"マイ日報",nWeekly:"週報",nTopics:"特集",nPodcast:"ポッドキャスト",nIdeas:"アイデア集",nLearn:"やりながら学ぶ",nPrices:"モデル価格",nStudio:"制作物",nAbout:"私たちについて",tagMember:"会員",tagNew:"新",
     subTitle:"流し見に頼らない。",subText:"毎晩届く解説日報で、その日の新着をまとめてチェック。",subBtn:"無料で購読",
     footTag:"世界の AI を毎日読み、使えるところまで伴走します。",footMotto:"好奇心を持ち、創り続けよう",
@@ -110,10 +110,11 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
   {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpTools"},{t:"nPrices",i:"grid",href:"prices.html",sec:"prices"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
 ];
-const FOOT = { fDaily:[["navJiedu"],["nWeekly","weekly.html"],["nLearn","learn.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nApi","api/v1/articles.json",true]] };
+const FOOT = { fDaily:[["navJiedu"],["nPapers","papers.html"],["nLearn","learn.html"],["nPicks","picks.html"],["nWeekly","weekly.html"],["nIdeas","ideas.html"],["nRss","rss.xml"]], fLearn:[["nAbout","about.html"],["nHow","about.html#ai"]], fCoop:[["nPrices","prices.html"],["nApi","api/v1/articles.json",true]] };
 
 /* =========================================================
    3. 数据：由 build.mjs 注入 window.SITE_DATA
@@ -246,19 +247,20 @@ function renderStatic(){
   if(LIST&&SECTION){$("#topicBar")?.remove();$(".listing").classList.add("section-"+SECTION)}
   if(LIST&&!SECTION)$("#topicBar").innerHTML=`<span class="topics-h">${t("topicsLabel")}</span><div class="chips">`+
     `<a class="chip" href="${HOME}index.html" aria-pressed="${!TOPIC}">${t("all")}</a>`+
-    TOPICS.map(x=>`<a class="chip" href="${HOME}t/${x.k}.html" aria-pressed="${TOPIC?.k===x.k}">${topicLogo(x,"lg chip-lg")}${esc(x.name)}<span>${x.n}</span></a>`).join("")+`</div>`;
+    TOPICS.filter(x=>x.n>0||TOPIC?.k===x.k).map(x=>`<a class="chip" href="${HOME}t/${x.k}.html" aria-pressed="${TOPIC?.k===x.k}">${topicLogo(x,"lg chip-lg")}${esc(x.name)}<span>${x.n}</span></a>`).join("")+`</div>`;
   // 侧栏
   $("#sideNav").innerHTML=NAV.filter(n=>!n.zhOnly||S.lang==="zh").map(n=>n.g?`<div class="side-group">${t(n.g)}</div>`:
     `<a href="${n.href?(n.root?BASE:HOME)+n.href:HOME+"index.html"}" class="${(n.on&&LIST&&!TOPIC&&!SECTION)||(n.sec&&n.sec===SECTION)?"on":""}" ${n.href?"":"data-home"}>${n.ava?`<img class="ava ava-img" src="${BASE}assets/brand/lyra-jade-emblem-160.webp" alt="">`:icon(n.i)}<span>${t(n.t)}</span></a>`+
-    (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}">${tpMark(x)}<span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
+    (n.t==="nRss"&&TOPICS.length?`<div class="side-group">${t("topicsLabel")}</div>`+TOPICS.filter(x=>x.n>0||TOPIC?.k===x.k).map(x=>`<a href="${HOME}t/${x.k}.html" class="side-tp ${TOPIC?.k===x.k?"on":""}">${tpMark(x)}<span>${esc(x.name)}</span><small>${x.n||""}</small></a>`).join(""):"")).join("")+
     `<div class="sub-card"><strong>${t("subTitle")}</strong><p>${t("subText")}</p><a class="btn btn-light btn-block" href="${HOME}rss.xml">${t("subBtn")}</a></div>`;
   // 页脚
-  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nWeekly")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
+  const li=arr=>arr.filter(([k])=>(k!=="nIdeas"&&k!=="nLearn"&&k!=="nWeekly"&&k!=="nPicks")||S.lang==="zh").map(([k,h,root])=>`<li><a href="${h?(root?BASE:HOME)+h:HOME+"index.html"}" ${h?"":"data-home"}>${t(k)}</a></li>`).join("");
   for(const id in FOOT) $("#"+id).innerHTML=li(FOOT[id]);
   // 栏目筛选
   const cnt=k=>POOL.filter(a=>a.cat===k).length;
   if(LIST)$("#chips").innerHTML=`<button class="chip" data-cat="all" aria-pressed="${S.cat==="all"}">${t("all")}</button>`+
     CATS.filter(c=>cnt(c.k)>0).map(c=>`<button class="chip" data-cat="${c.k}" aria-pressed="${S.cat===c.k}">${c[S.lang]}<span>${cnt(c.k)}</span></button>`).join("");
+  if(LIST){const one=CATS.filter(c=>cnt(c.k)>0).length<2;$(".filters")?.classList.toggle("is-hidden",one);if(one){S.cat="all";S.view="time"}}   /* 只有一个栏目时，“全部 / 某栏目”和“按栏目”都没有意义 */
   $$(".seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.view===S.view));
   // 主题菜单
   $$("#themeMenu [data-theme]").forEach(b=>b.classList.toggle("on",b.dataset.theme===S.theme));
@@ -389,11 +391,28 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>{applyT
 let sAct=0;
 function renderSearch(){
   const q=$("#sq").value.trim(), ql=q.toLowerCase();
-  const hits=(q?ARTICLES.filter(a=>a.title.toLowerCase().includes(ql)||a.co.toLowerCase().includes(ql)||catName(a.cat).toLowerCase().includes(ql)):ARTICLES).slice(0,8);
+  const has=(...xs)=>xs.some(x=>String(x||"").toLowerCase().includes(ql));
   const hl=s=>q?esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"gi"),m=>`<mark>${m}</mark>`):esc(s);
-  sAct=Math.min(sAct,Math.max(hits.length-1,0));
-  $("#sres").innerHTML=`<div class="grp">${q?t("sArticles"):t("recent")}</div>`+
-    (hits.length?hits.map((a,i)=>`<a href="${artUrl(a)}" class="${i===sAct?"act":""}"><span class="tag">${catName(a.cat)}</span><span class="t">${hl(a.title)}</span><span class="muted mono" style="font-size:11px">${short(a.date)}</span></a>`).join(""):`<div class="empty" style="padding:24px">${t("empty")}</div>`);
+  const row=(href,tag,title,meta)=>`<a href="${href}"><span class="tag">${tag}</span><span class="t">${hl(title)}</span><span class="muted mono" style="font-size:12px">${meta||""}</span></a>`;
+  let html="";
+  if(!q){
+    const hits=ARTICLES.slice(0,8);
+    html=`<div class="grp">${t("recent")}</div>`+hits.map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date))).join("");
+  }else{
+    /* 分组搜：先学习方向，再解读、论文、课程、好文、灵感；标题、摘要、厂商都算；每组最多 4 条 */
+    const F=DATA.find||{}, groups=[];
+    const ah=ARTICLES.filter(a=>has(a.title,a.summary,a.co,catName(a.cat)));
+    const by=k=>ah.filter(a=>k==="news"?!["paper","tutorial","pick"].includes(a.cat):a.cat===k);
+    if(F.learn)groups.push([t("sLearn"),F.learn.filter(g=>has(g.t,g.s)).map(g=>row(`${HOME}l/${g.k}.html`,t("nLearn"),g.t,""))]);
+    groups.push([t("sArticles"),by("news").map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date)))]);
+    groups.push([t("nPapers"),by("paper").map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date)))]);
+    groups.push([t("sLessons"),by("tutorial").map(a=>row(artUrl(a),catName(a.cat),a.title,""))]);
+    groups.push([t("nPicks"),by("pick").map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date)))]);
+    if(F.ideas)groups.push([t("nIdeas"),F.ideas.filter(it=>has(it.t,it.s)).map(it=>row(`${HOME}i/${it.id}.html`,t("nIdeas"),it.t,""))]);
+    html=groups.filter(([,r])=>r.length).map(([h,r])=>`<div class="grp">${h}<small>${r.length}</small></div>`+r.slice(0,4).join("")).join("");
+  }
+  $("#sres").innerHTML=html||`<div class="empty" style="padding:24px">${t("empty")}</div>`;
+  const items=$$("#sres a"); sAct=Math.min(sAct,Math.max(items.length-1,0)); items.forEach((a,i)=>a.classList.toggle("act",i===sAct));
 }
 function openSearch(){closeAll();$("#searchScrim").classList.add("show");$("#sq").value="";sAct=0;renderSearch();setTimeout(()=>$("#sq").focus(),20)}
 function closeAll(){$$(".scrim").forEach(s=>s.classList.remove("show"));$("#themeMenu").classList.remove("show")}
