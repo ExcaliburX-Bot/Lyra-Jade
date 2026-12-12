@@ -159,8 +159,11 @@ function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogTyp
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
   const ui = Object.fromEntries(Object.entries(UI[L.lang]).map(([k, v]) => [`U_${k}`, v]));
-  const vars = { ...ui, ANALYTICS, OGIMAGE: ogImage, OGTYPE: ogType, HTMLLANG: L.html, LANG: L.lang, BASE: base, HOME: home, TITLE: title, DESC: desc, BODYCLASS: bodyClass,
-    URL: abs(L, page), ALTURL: alt(L, depth, page), ALTLABEL: L.lang === "en" || articlesEn.length ? L.altLabel : "", ALTTITLE: L.altTitle, ALTLANG: L.altLang, HREFLANG: hreflang(page), DATA: safeJson(data) };
+  /* 页面数据里的文章索引如果就是这一语言的完整索引，改成引用外部文件 */
+  let pageData = data, dataJs = "";
+  if (data && L.index && data.articles === L.index) { const { articles, ...rest } = data; pageData = rest; dataJs = `<script src="${base}assets/data/${L.dataFile}"></script>`; }
+  const vars = { ...ui, ANALYTICS, DATAJS: dataJs, OGIMAGE: ogImage, OGTYPE: ogType, HTMLLANG: L.html, LANG: L.lang, BASE: base, HOME: home, TITLE: title, DESC: desc, BODYCLASS: bodyClass,
+    URL: abs(L, page), ALTURL: alt(L, depth, page), ALTLABEL: L.lang === "en" || articlesEn.length ? L.altLabel : "", ALTTITLE: L.altTitle, ALTLANG: L.altLang, HREFLANG: hreflang(page), DATA: safeJson(pageData) };
   const out = path.join(DIST, L.dir, page);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, versioned(fill(tpl, { ...vars, MAIN: fill(main, vars) })));
@@ -186,6 +189,12 @@ function buildLang(L) {
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
   const data = { articles: index, featured, today, topics };
+  /* 文章索引单独成文件：每页只引用，不再内联（原来每页都带约 230 KB）。文件名带内容哈希，浏览器读过一次就一直用缓存 */
+  const idxJs = `window.SITE_ARTICLES=${safeJson(index)};`;
+  L.dataFile = `articles.${L.lang}.${crypto.createHash("sha1").update(idxJs).digest("hex").slice(0, 10)}.js`;
+  L.index = index;
+  fs.mkdirSync(path.join(DIST, "assets", "data"), { recursive: true });
+  fs.writeFileSync(path.join(DIST, "assets", "data", L.dataFile), idxJs);
 
   /* 首页 */
   const rail = railHtml({ lang: L.lang, ideas: IDEAS, markets: MARKETS, papers: list.filter(a => a.category === "paper"), side: SIDE });
@@ -395,7 +404,7 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
   HTMLLANG: "zh-CN", LANG: "zh", BASE: root404, HOME: root404, TITLE: `找不到这个页面 · ${SITE_NAME}`, DESC: "页面不存在", BODYCLASS: "reading", URL: `${SITE_URL}/404.html`,
   ALTURL: `${root404}en/index.html`, ALTLABEL: articlesEn.length ? "EN" : "", ALTTITLE: "English edition", ALTLANG: "en", HREFLANG: "",
   MAIN: `<article class="reader" id="reader"><h1>找不到这个页面 · Page not found</h1><p class="lede">链接可能写错了，或者文章已经改了地址。The link may be wrong, or the article has moved.</p><p class="body"><a href="${root404}index.html" data-home>回到 AI 解读首页</a> · <a href="${root404}en/index.html">English edition</a></p></article>`,
-  DATA: safeJson(zh.data) }));
+  DATAJS: `<script src="${root404}assets/data/${LANGS.zh.dataFile}"></script>`, DATA: safeJson((({ articles, ...rest }) => rest)(zh.data)) }));
 
 /* sitemap.xml 和 robots.txt */
 const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], [`${SITE_URL}/picks.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
