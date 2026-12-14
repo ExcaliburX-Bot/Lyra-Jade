@@ -8,9 +8,10 @@
 
 1. 同步：`git switch main && git pull -q && git -C data pull -q --rebase`。
 2. 看状态：`node scripts/bot.mjs status`。
-3. **补抓浏览器才能看的站**。Qwen（官方 RSS）、MiniMax 中文博客、DeepSeek 新闻页已由脚本自动抓取，不必再例行打开；只在源健康报警或怀疑漏抓时去核对。用浏览器打开下面几个列表页，找最近 48 小时的新发布：
-   - 字节 Seed 博客 https://research.doubao.com/blog
-   - 腾讯混元 HY https://hy.tencent.ai
+3. **补抓浏览器才能看的站**。Qwen（官方 RSS）、MiniMax 中文博客、DeepSeek 新闻（API 文档站）、Kimi 研究博客已由脚本自动抓取，不必再例行打开；只在源健康报警或怀疑漏抓时去核对。用浏览器打开下面几个列表页，找最近 48 小时的新发布：
+   - 字节 Seed 研究 https://seed.bytedance.com/en/research（原来的 research.doubao.com/blog 已 404）
+   - 腾讯混元 HY https://hy.tencent.ai/research
+   - Kimi 开放平台变更日志 https://platform.kimi.com/docs/changelog（单页按月记录 API、价格、托管智能体的更新；有新的一条时，链接用页面地址加月份锚点）
 
    对每条新发布，打开文章页确认是官方原文，再运行：
    `node scripts/bot.mjs inbox-add --title "<原标题>" --url "<文章链接>" --tier official --publisher "<厂商>" --published "<文章上的发布时间>" --source bot:browser --category product`
