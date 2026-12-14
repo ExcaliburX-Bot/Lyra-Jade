@@ -43,8 +43,20 @@ export function scoreEvent(ev, now = Date.now()) {
   return Math.round(s * 100) / 100;
 }
 
+/* 时效：选题只写 72 小时内发布的事（AGENTS.md 第 5 节第 4 条）。
+   事件的年龄按其中最早一条「有发布时间」的素材算：旧事被人转发、被聚合站重发，不会因此变新。
+   没有发布时间（只有抓取时间）的素材不参与判断，交给机器人打开页面确认 */
+/* 测试和回放旧数据时可以用 WG_NOW 指定「现在」（ISO 时间），否则用真实时间 */
+export const nowMs = () => (process.env.WG_NOW ? Date.parse(process.env.WG_NOW) : Date.now());
+export const STALE_HOURS = 72;
+export const STALE_PENALTY = 2;
+export function isStale(ev, now = nowMs()) {
+  const t = ev.items.map(i => Date.parse(i.published || "")).filter(Number.isFinite);
+  return t.length > 0 && (now - Math.min(...t)) / 3600e3 > STALE_HOURS;
+}
+
 /* 候选：每个事件选「信源层级最高」的那条当主材料 */
-export function toCandidates(items, now = Date.now()) {
+export function toCandidates(items, now = nowMs()) {
   return cluster(items).map(ev => {
     /* 层级高的优先（个人长文按一手研究的权重算，同权重时让给官方和一手）；同层级时，直接抓到的一手页面优先于 X 帖子转述，再按先发布 */
     const main = [...ev.items].sort((a, b) =>
@@ -57,8 +69,13 @@ export function toCandidates(items, now = Date.now()) {
       publisher: main.publisher,
       tier: main.tier,
       published: main.published || main.fetched_at,
-      /* 只有 X 帖子、没有任何直接抓到的一手页面：材料通常太薄，打 7.5 折；选题入口（如小互）选中的帖子不打折，人家已经筛过 */
-      score: Math.round(scoreEvent(ev, now) * (/^https:\/\/(x|twitter)\.com\//.test(main.url) && ev.items.every(i => i.via) && !ev.items.some(i => i.discovered_by) ? 0.75 : 1) * 10) / 10,
+      /* 只有 X 帖子、没有任何直接抓到的一手页面：材料通常太薄，打 7.5 折；选题入口（如小互）选中的帖子不打折，人家已经筛过。
+         超过 72 小时的旧事（按事件里最早的真实发布时间算，不看抓取时间）：减 STALE_PENALTY 分，落到写稿门槛以下 */
+      ...(() => {
+        const stale = isStale(ev, now);
+        const base = scoreEvent(ev, now) * (/^https:\/\/(x|twitter)\.com\//.test(main.url) && ev.items.every(i => i.via) && !ev.items.some(i => i.discovered_by) ? 0.75 : 1);
+        return { score: Math.round(Math.max(0, base - (stale ? STALE_PENALTY : 0)) * 10) / 10, ...(stale ? { stale: true } : {}) };
+      })(),
       category_hint: main.category_hint || null,
       ...(main.text ? { text: main.text } : {}),
       ...(main.via ? { via: main.via } : {}),
