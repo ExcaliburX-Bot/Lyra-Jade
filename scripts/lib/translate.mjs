@@ -140,6 +140,10 @@ export function numbersEn(s) {
     const mult = m[2] ? EN_MULT[m[2]] : m[3] ? EN_MULT[m[3].toLowerCase()] : 1;
     out.add(key(base * mult)); out.add(key(base));
   }
+  /* 像素：中文「1,200 万像素」英文写 12 MP / 12-megapixel，按数值也算对上（只认像素：千瓦、兆瓦两边的基准单位不同，不能这样换算） */
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)[\s-]*(?:(mega|giga)(?=pixel)|(MP)\b)/gi)) {
+    out.add(key(parseFloat(m[1].replace(/,/g, "")) * (m[2] && m[2].toLowerCase() === "giga" ? 1e9 : 1e6)));
+  }
   for (const m of t.toLowerCase().matchAll(/\b([a-z]+)\b/g)) {
     const w = m[1];
     if (w in WORDS) out.add(key(WORDS[w]));
