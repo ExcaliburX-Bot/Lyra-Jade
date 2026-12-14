@@ -13,7 +13,7 @@
    - 用 `source-test --url … --type … --pattern …` 试到能解析出最近的文章为止。
    - 修好了：改 `sources.json` 里的 `url` / `type` / `pattern`。
    - 网站确实不再更新或已关闭：改 `"enabled": false`，`note` 写明原因和日期。
-3. **加新源**（可选，最多 3 个）：从数据源总表 https://claude.ai/artifact/3P3qCuMxotEbdwumwnfpPr 里挑「已核实」「一手官方 / 一手原始材料」、但还不在 `sources.json` 里的条目；`source-test` 能解析出文章才加。层级照总表填，不要升级。
+3. **加新源**（可选，最多 3 个）：先看 `sources.json` 里 `note` 以「待接入」开头、`"enabled": false` 的条目，`source-test` 通过就改成启用（算在 3 个之内）；还不行的保持停用，在 `note` 里更新日期和原因。之后再从数据源总表 https://claude.ai/artifact/3P3qCuMxotEbdwumwnfpPr 里挑「已核实」「一手官方 / 一手原始材料」、但还不在 `sources.json` 里的条目；`source-test` 能解析出文章才加。层级照总表填，不要升级。
 4. **核对 X 账号**：`x-accounts.json` 里 `unverified` 列出的账号，用浏览器打开 `https://x.com/<账号>`，确认是官方账号（看认证标识、简介、官网链接）。确认了就从 `unverified` 里删掉；账号不存在或不是官方，从 `handles` 里删掉，在 PR 里说明。
 5. 开 PR：
    ```bash
