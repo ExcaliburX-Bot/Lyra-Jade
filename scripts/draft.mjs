@@ -8,6 +8,7 @@ import path from "node:path";
 import { CONTENT, PROMPTS, ROOT, FIXTURES } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { htmlToText, sha } from "./lib/text.mjs";
+import { fetchUrlFor, looksLikePdf, pdfToText } from "./lib/pdf.mjs";
 import { writeArticle, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
@@ -38,18 +39,22 @@ async function sourceText(url, postText = null) {
     fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\nNOTE: ${note}\n\n${postText}`);
     return postText;
   }
-  let html;
+  let html, pdfText = null;
   if (mock) html = fs.readFileSync(path.join(FIXTURES, "pages/source.html"), "utf8");
   else {
-    const res = await fetch(url, { headers: { "user-agent": "LyraJadeBot/0.1 (+https://github.com/ExcaliburX-Bot/Lyra-Jade)" }, signal: AbortSignal.timeout(30_000) });
+    /* GitHub 上的 PDF 文件页只有外壳：改抓同一文件的原始下载地址（存档仍记原链接） */
+    const res = await fetch(fetchUrlFor(url), { headers: { "user-agent": "LyraJadeBot/0.1 (+https://github.com/ExcaliburX-Bot/Lyra-Jade)" }, signal: AbortSignal.timeout(60_000) });
     /* 原站拒绝程序访问：尊重它，不绕过。定时写稿时跳过；确实要写，请人工复制原文后用 bot.mjs source-add 存档 */
     if ([401, 403, 451].includes(res.status)) throw Object.assign(new Error(`原站拒绝程序抓取（HTTP ${res.status}）`), { blocked: true });
     if (!res.ok) throw new Error(`主材料打不开：HTTP ${res.status}`);
-    html = await res.text();
+    const buf = Buffer.from(await res.arrayBuffer());
+    /* 论文 PDF：取正文文字；取不出就跳过，绝不把「文件名 + 大小」交给模型写成空壳稿 */
+    if (looksLikePdf(buf, res.headers.get("content-type"))) pdfText = pdfToText(buf);
+    else html = buf.toString("utf8");
   }
-  const text = htmlToText(html).slice(0, 60_000);
+  const text = (pdfText ?? htmlToText(html)).slice(0, 60_000);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n\n${text}`);
+  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
   return text;
 }
 
