@@ -59,13 +59,17 @@ const table = (head, rows) => `| ${head.join(" | ")} |\n| ${head.map(() => "---"
 function status() {
   const cands = readJson(dataFile("candidates.json"), []);
   const drafted = new Set([...readJson(dataFile("drafted.json"), []), ...readJson(dataFile("skip.json"), []).map(s => s.id)]);
-  const open = cands.filter(c => !drafted.has(c.id)).slice(0, 12);
+  /* 超过 72 小时的旧事不进前 12 个：每日选题不用再逐个打开、逐个记「超过 72 小时」 */
+  const notDone = cands.filter(c => !drafted.has(c.id));
+  const open = notDone.filter(c => !c.stale).slice(0, 12);
+  const staleN = notDone.filter(c => c.stale).length;
   const h = health();
   const bad = h.filter(r => !["正常", "停用"].includes(r.status));
   const inbox = fs.existsSync(INBOX()) ? fs.readdirSync(INBOX()).filter(f => f.endsWith(".json")).length : 0;
   console.log(`# 玲珑玉状态（${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC）\n`);
   console.log(`## 待写候选（前 ${open.length} 个，没写过的）\n`);
   console.log(open.length ? table(["ID", "分数", "层级", "标题", "发布方", "相关"], open.map(c => [c.id, c.score, c.tier, `[${c.title.slice(0, 70)}](${c.url})`, c.publisher, c.related.length])) : "没有。");
+  if (staleN) console.log(`\n另有 ${staleN} 个候选发布已超过 72 小时，已降权并从上表隐去（候选清单里标 stale）。`);
   console.log(`\n## 需要处理的源（${bad.length} 个）\n`);
   console.log(bad.length ? table(["ID", "名称", "状态", "最近有新内容"], bad.map(r => [r.id, r.name, r.status, r.lastNew])) : "全部正常。");
   console.log(`\n## 其他\n\n- 收件箱里待并入的文件：${inbox} 个（下次「抓取」时并入）\n- 近 7 天 X 搜索抓取帖子：${usageSum(7)} 条\n- 已发布文章：${articles().filter(a => a.status === "published").length} 篇`);

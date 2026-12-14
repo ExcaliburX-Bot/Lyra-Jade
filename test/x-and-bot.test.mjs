@@ -10,6 +10,8 @@ import { parseAnthropic, parseXaiFunctionCall, xaiTextAndCitations, xaiWriteRequ
 import { postsToItems, extractJson } from "../scripts/x-watch.mjs";
 import { cluster } from "../scripts/lib/score.mjs";
 import { checkInboxItem } from "../scripts/lib/inbox.mjs";
+/* 样例素材都是 2026-11-18 发布的：把「现在」固定在第二天，候选不会因为超过 72 小时被降权（见 scripts/lib/score.mjs） */
+process.env.WG_NOW ??= "2026-11-19T12:00:00Z";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FX = path.join(ROOT, "test/fixtures");
