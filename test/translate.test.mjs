@@ -107,6 +107,10 @@ test("构建：有译文的文章生成 en/ 页面，互相链接；中文稿改
 
 test("翻译：连字符写法算对，长串数字要改成 trillion / billion", () => {
   assert.deepEqual(checkTranslation([{ id: "s1", text: "后训练 3 万亿参数的模型" }], { s1: "post-training a 3-trillion-parameter model" }), []);
+  /* 1,200 万像素 = 12 MP / 12-megapixel（Google 智能眼镜那篇因此卡住过） */
+  for (const en of ["a 12 MP camera", "a 12MP camera", "a 12-megapixel camera", "12 megapixels"])
+    assert.deepEqual(checkTranslation([{ id: "s1", text: "内置 1,200 万像素相机" }], { s1: en }), [], en);
+  assert.equal(checkTranslation([{ id: "s1", text: "内置 1,200 万像素相机" }], { s1: "a 13 MP camera" }).length, 1);
   assert.match(checkTranslation([{ id: "s1", text: "3 万亿参数" }], { s1: "3,000,000,000,000 parameters" })[0].msg, /long digit strings/);
   assert.deepEqual(checkTranslation([{ id: "s1", text: "16,843 美元" }], { s1: "$16,843" }), []);
 });
