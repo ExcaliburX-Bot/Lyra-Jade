@@ -476,3 +476,16 @@ test("示意小图零件：20 种都能画出 SVG，未知零件和缺参数会�
   assert.match(validateArticle(withFig({ type: "illustration", title: "t", subtitle: "示意", glyph: { kind: "dots", total: 10 } }), {}).errors.join(""), /缺少参数 hi/);
   assert.ok(Object.keys(GLYPH_SPEC).length === 20);
 });
+
+test("写稿：模型交回坏 JSON 时重写一次；接口错误不重试；两次都坏就报错", async () => {
+  const { withRetry } = await import("../scripts/lib/llm.mjs");
+  let n = 0;
+  const ok = await withRetry(async () => { if (++n === 1) throw new Error("DeepSeek 返回的文章参数不是合法 JSON（Expected ','）"); return "文章"; });
+  assert.deepEqual([ok, n], ["文章", 2]);
+  n = 0;
+  await assert.rejects(withRetry(async () => { n++; throw new Error("DeepSeek 接口返回 500"); }), /500/);
+  assert.equal(n, 1);
+  n = 0;
+  await assert.rejects(withRetry(async () => { n++; throw new Error("模型返回的文章不是合法 JSON"); }), /不是合法 JSON/);
+  assert.equal(n, 2);
+});

@@ -112,6 +112,15 @@ function needKey(name) {
   return k;
 }
 
+/* 模型偶尔交回格式坏掉的文章（字符串里没转义的引号等）：这类错误重写一次通常就好，接口错误、超时不重试 */
+export const RETRYABLE_WRITE = /不是合法 JSON|没有按要求/;
+export async function withRetry(fn, { tries = 2, retryable = RETRYABLE_WRITE, onRetry = () => {} } = {}) {
+  for (let i = 1; ; i++) {
+    try { return await fn(); }
+    catch (e) { if (i >= tries || !retryable.test(e.message)) throw e; onRetry(e, i); }
+  }
+}
+
 export async function writeArticle({ system, user, schema, mock = false }) {
   if (mock) return JSON.parse(fs.readFileSync(process.env.WG_MOCK_ARTICLE || path.join(FIXTURES, "llm-article.json"), "utf8"));
 
