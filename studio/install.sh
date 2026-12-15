@@ -53,7 +53,7 @@ brew services start ollama >/dev/null 2>&1 || true
 sleep 3
 if [[ "$LOCAL_LLM_URL" == *11434* ]]; then ollama pull "$LOCAL_LLM_MODEL"; else echo "  用的不是 Ollama（$LOCAL_LLM_URL），跳过下载"; fi
 
-say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行（launchd）"
+say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行；每半小时触发抓取、写稿（launchd）"
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,6 +73,27 @@ launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "  已登记定时任务 $LABEL"
 
+# 定时触发「抓取」「写稿」：GitHub 自带的定时任务经常被推迟或跳过，由这台机器每 ${TICK_EVERY_MINUTES:-30} 分钟按时触发一次
+TLABEL="ai.lyrajade.tick"
+TPLIST="$HOME/Library/LaunchAgents/$TLABEL.plist"
+cat > "$TPLIST" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$TLABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$BASE/repo/studio/tick.sh</string></array>
+  <key>StartInterval</key><integer>$(( ${TICK_EVERY_MINUTES:-30} * 60 ))</integer>
+  <key>StandardOutPath</key><string>$BASE/logs/launchd-tick.log</string>
+  <key>StandardErrorPath</key><string>$BASE/logs/launchd-tick.log</string>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$(id -u)/$TLABEL" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/$(id -u)" "$TPLIST"
+echo "  已登记定时触发 $TLABEL（每 ${TICK_EVERY_MINUTES:-30} 分钟触发抓取、写稿）"
+
 cat <<EOF
 
 ✅ 安装完成。接下来：
@@ -81,4 +102,5 @@ cat <<EOF
   3. 检查环境：        bash $BASE/repo/studio/run.sh --doctor ; tail -30 $BASE/logs/ideas-\$(date +%F).log
   4. 试跑一次（不推送）：bash $BASE/repo/studio/run.sh --dry-run --max 2
   5. 手动正式跑一次：   launchctl kickstart "gui/\$(id -u)/$LABEL"
+  6. 看定时触发：      bash $BASE/repo/studio/tick.sh --dry-run ; tail -5 $BASE/logs/tick-\$(date +%F).log
 EOF

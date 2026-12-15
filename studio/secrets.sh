@@ -5,7 +5,7 @@
 set -euo pipefail
 SERVICE=lyra-jade-ideas
 NAMES=(GH_TOKEN XAI_API_KEY ANTHROPIC_API_KEY DEEPSEEK_API_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY)
-DESC_GH_TOKEN="GitHub 令牌（只授权 Lyra-Jade 仓库：Contents 和 Pull requests 读写）"
+DESC_GH_TOKEN="GitHub 令牌（只授权 Lyra-Jade 仓库：Contents、Pull requests、Actions 读写）"
 DESC_XAI_API_KEY="xAI（Grok）密钥，写稿模型用 xai 时需要"
 DESC_ANTHROPIC_API_KEY="Anthropic（Claude）密钥，写稿模型用 anthropic 时需要"
 DESC_DEEPSEEK_API_KEY="DeepSeek 密钥，写稿模型用 deepseek 时需要"
