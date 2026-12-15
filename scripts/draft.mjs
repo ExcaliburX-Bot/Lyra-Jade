@@ -9,7 +9,7 @@ import { CONTENT, PROMPTS, ROOT, FIXTURES } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { htmlToText, sha } from "./lib/text.mjs";
 import { fetchUrlFor, looksLikePdf, pdfToText } from "./lib/pdf.mjs";
-import { writeArticle, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
+import { writeArticle, withRetry, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
 import { toCandidates, draftableMain } from "./lib/score.mjs";
@@ -136,7 +136,7 @@ async function main() {
         ...Object.entries(texts).map(([u, t]) => `\n<source url="${u}">\n${t}\n</source>`)
       ].filter(Boolean).join("\n");
 
-      const a = await writeArticle({ system, user, schema, mock });
+      const a = await withRetry(() => writeArticle({ system, user, schema, mock }), { onRetry: e => console.log(`  ↻ ${e.message.slice(0, 100)}，重写一次`) });
       a.slug = slugify(a, c);
       /* 不覆盖已有文章：撞名时加候选 ID 后缀 */
       if (fs.existsSync(path.join(CONTENT, `${a.slug}.json`))) a.slug = `${a.slug.slice(0, 70)}-${c.id.slice(0, 6)}`;
