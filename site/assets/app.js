@@ -29,7 +29,7 @@ const I18N = {
     footTag:"每天替你读完全球 AI，再陪你把它用起来。",footMotto:"保持好奇，继续创造",
     signupFree:"注册（免费）",google:"用 Google 账号登录",orEmail:"或用邮箱",emailPh:"你的邮箱",pwdPh:"密码",magic:"邮箱收登录链接",noAccount:"没有账号？免费注册 →",redeem:"有激活码？直接兑换会员 →",signup:"注册",
     demo:"演示版：还没接入后端",todo:"演示版：这个栏目还没搭建",
-    searchPh:"搜索标题、厂商或栏目…",kNav:"选择",kOpen:"打开",kClose:"关闭",sArticles:"解读",sLearn:"学习方向",sLessons:"课程",sAsk:"问 AI 助手",
+    searchPh:"搜索标题、厂商或栏目…",kNav:"选择",kOpen:"打开",kClose:"关闭",sArticles:"解读",sLearn:"学习方向",sTerms:"概念小词典",sTerm:"概念",sLessons:"课程",sAsk:"问 AI 助手",
     askStub:"接入 AI 后，这里会基于站内全部解读直接回答「{q}」，并附上引用的文章。",recent:"最近更新",
     back:"返回 AI 解读",srcTitle:"已核对来源",related:"继续读",
     bodyH1:"发生了什么",bodyH2:"为什么值得关注",bodyH3:"怎么用起来",
@@ -57,7 +57,7 @@ const I18N = {
     footTag:"We read the world's AI news every day, then help you put it to work.",footMotto:"Stay curious, keep creating",
     signupFree:"Sign up (free)",google:"Continue with Google",orEmail:"or use email",emailPh:"Your email",pwdPh:"Password",magic:"Email me a login link",noAccount:"No account? Sign up free →",redeem:"Have a code? Redeem membership →",signup:"Sign up",
     demo:"Demo: backend not connected yet",todo:"Demo: this section isn't built yet",
-    searchPh:"Search titles, companies or sections…",kNav:"navigate",kOpen:"open",kClose:"close",sArticles:"Explainers",sLearn:"Learning paths",sLessons:"Lessons",sAsk:"Ask AI",
+    searchPh:"Search titles, companies or sections…",kNav:"navigate",kOpen:"open",kClose:"close",sArticles:"Explainers",sLearn:"Learning paths",sTerms:"Glossary",sTerm:"Term",sLessons:"Lessons",sAsk:"Ask AI",
     askStub:"",recent:"Recently published",
     back:"Back to AI Explained",srcTitle:"Sources checked",related:"Keep reading",
     bodyH1:"What happened",bodyH2:"Why it matters",bodyH3:"How to use it",
@@ -409,6 +409,7 @@ function renderSearch(){
     const ah=ARTICLES.filter(a=>has(a.title,a.summary,a.co,catName(a.cat)));
     const by=k=>ah.filter(a=>k==="news"?!["paper","tutorial","pick"].includes(a.cat):a.cat===k);
     if(F.learn)groups.push([t("sLearn"),F.learn.filter(g=>has(g.t,g.s)).map(g=>row(`${HOME}l/${g.k}.html`,t("nLearn"),g.t,""))]);
+    if(F.terms)groups.push([t("sTerms"),F.terms.filter(g=>has(g.t,g.s)).map(g=>row(`${HOME}glossary.html#t-${g.k}`,t("sTerm"),g.t,""))]);
     groups.push([t("sArticles"),by("news").map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date)))]);
     groups.push([t("nPapers"),by("paper").map(a=>row(artUrl(a),catName(a.cat),a.title,short(a.date)))]);
     groups.push([t("sLessons"),by("tutorial").map(a=>row(artUrl(a),catName(a.cat),a.title,""))]);
