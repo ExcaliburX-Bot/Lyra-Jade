@@ -8,7 +8,7 @@ const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/,
 const CATEGORIES = ["product", "research", "deep", "biz", "howto", "visual", "insight", "other", "paper", "tutorial", "pick"];
 const HYPE = ["革命性", "炸裂", "颠覆", "史诗级", "遥遥领先", "王炸", "吊打", "震撼发布", "杀疯了", "天花板", "很炫", "碾压", "封神", "秒杀"];
 const TITLE_RANK = /第一|最强|最好|最佳|榜首|冠军|SOTA|No\.?\s?1|#1/i;
-const SCHEMATIC = ["heatmap", "timeline", "route", "steps", "pipeline", "beforeafter", "schematic", "storyboard", "illustration"];
+const SCHEMATIC = ["lab", "heatmap", "timeline", "route", "steps", "pipeline", "beforeafter", "schematic", "storyboard", "illustration"];
 
 /* 日期类事实：原文常写「November 20, 2026」或「Today」，模型统一写成 2026-11-20。
    返回 true＝原文里有同一天的其他写法；"relative"＝原文是 Today/Yesterday 且换算后和发布日一致；false＝找不到 */
@@ -57,7 +57,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
       `${at}的自测题要有题目、至少 2 个选项，answer 是正确选项的序号（从 0 数）`);
     if (b.quiz && !b.quiz.why) warnings.push(`${at}的自测题没有写解释（why）`);
     if (!b.fig) return;
-    figCount++;
+    if (b.fig.type !== "lab") figCount++;   /* 互动小工坊不算图，不占「图偏多」的名额 */
     const f = b.fig, where = `第 ${si + 1} 节第 ${bi + 1} 块的图`;
     if (!FIGURE_SPEC[f.type]) { errors.push(`${where}：不认识的图型 ${f.type}`); return; }
     FIGURE_SPEC[f.type].forEach(k => need(f[k] != null, `${where}（${f.type}）缺少字段 ${k}`));
@@ -89,6 +89,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     if (f.type === "table" && f.highlight?.col != null && /琥珀色列/.test(f.subtitle || "")) warnings.push(`${where}：表格高亮的列显示为蓝色，说明里写成了「琥珀色列」`);
     if (f.type === "table" && f.highlight?.row != null && /蓝色(一)?行/.test(f.subtitle || "")) warnings.push(`${where}：表格高亮的行显示为琥珀色，说明里写成了「蓝色行」`);
     if (f.type === "heatmap") need((f.values || []).length === (f.rows || []).length && f.values.every(r => Array.isArray(r) && r.length === (f.cols || []).length), `${where}：热力图 values 的行列数要和 rows / cols 对上`);
+    if (f.type === "lab") need(["ctx", "passk", "scope", "temp"].includes(f.kind), `${where}：互动小工坊的 kind 只能是 ctx、passk、scope、temp`);
     if (f.type === "cards") need((f.items || []).length >= 2 && f.items.length <= 6, `${where}：卡片要 2–6 张`);
     if (f.type === "quote") {
       /* 引语必须逐字出自原文：编造或改写的引语直接拦下 */
