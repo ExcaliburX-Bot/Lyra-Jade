@@ -102,7 +102,7 @@ export const FIGS = {
   code: f => {
     const hl = new Set(f.highlight || []);
     const lines = String(f.code).replace(/\n$/, "").split("\n");
-    return `<div class="codeblk">${f.lang ? `<span class="code-lang">${esc(f.lang)}</span>` : ""}<pre><code>${lines.map((l, i) => `<span class="cl${hl.has(i + 1) ? " hl" : ""}">${esc(l) || " "}</span>`).join("")}</code></pre></div>`;
+    return `<div class="codeblk"><div class="code-bar">${f.lang ? `<span class="code-lang">${esc(f.lang)}</span>` : ""}${copyBtn()}</div><pre><code>${lines.map((l, i) => `<span class="cl${hl.has(i + 1) ? " hl" : ""}">${esc(l) || " "}</span>`).join("")}</code></pre></div>`;
   },
 
   /* 对照表：highlight {col: n} 或 {row: n}（从 0 数，表头那行不算） */
@@ -156,6 +156,8 @@ export function figure(f) {
 }
 
 const num = i => String(i + 1).padStart(2, "0");
+/* 复制按钮：代码块复制整段代码，「直接发给 AI」复制那一句（initFigures 里统一处理点击） */
+const copyBtn = () => `<button class="cp-btn" type="button" data-copy>${L().copy}</button>`;
 /* 正文里的 `代码`、**加粗**（只认这两种，其余按纯文本转义） */
 /* 数学小标记：x_{下标}、x^{上标}（先处理下标，所以上标里可以再套下标），以及 W^Q 这种单字母上标 */
 /* 上下标可以嵌套（E_{(x, y_{w}) ∼ D}）：由内向外替换，最多三层 */
@@ -196,6 +198,9 @@ function block0(b) {
   /* 公式：先写式子，再逐个符号说人话 */
   if (b.formula) { const f = b.formula;
     return `<div class="formula"><div class="fx">${String(f.expr).split("\n").map(l => `<div>${math(esc(l))}</div>`).join("")}</div>${f.parts?.length ? `<dl>${f.parts.map(x => `<div><dt>${math(esc(x.sym))}</dt><dd>${rich(x.desc)}</dd></div>`).join("")}</dl>` : ""}${f.note ? `<p>${rich(f.note)}</p>` : ""}</div>`; }
+  /* 直接发给 AI：卡住时可以原样复制给 AI 的一句话。items[].when 是什么情况下用，text 是要发的话 */
+  if (b.say) { const c = b.say;
+    return `<section class="say"><div class="say-h"><span class="say-k">${L().say}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div><ol>${(c.items || []).map(x => `<li><div class="say-when">${rich(x.when || "")}</div><div class="say-box"><p class="say-t">${esc(x.text)}</p>${copyBtn()}</div></li>`).join("")}</ol></section>`; }
   /* 自测题：点选项看对错和解释 */
   if (b.quiz) { const q = b.quiz;
     return `<div class="quiz" data-answer="${Number(q.answer)}"><div class="qz-h"><span>${L().quiz}</span><b>${rich(q.q)}</b></div><div class="qz-opts">${q.options.map((o, i) => `<button class="qz-o" data-i="${i}"><i>${"ABCDEF"[i]}</i><span>${rich(o)}</span></button>`).join("")}</div><div class="qz-why" hidden><b class="qz-ok">${L().right}</b><b class="qz-no">${L().wrong}</b> ${rich(q.why || "")}</div></div>`; }
@@ -236,13 +241,13 @@ const UI = {
   zh: { ai: "AI 总结", brief: "一分钟速览", sumView: "总结的样式", sumList: "要点", sumPara: "一段话", src: "来源", srcLink: "查看主材料 ↗",
     more: "延伸", note: "本站说明", cite: "出处 ↗", sample: n => `第 ${n} 次采样`,
     co: { prereq: "前置知识", intuition: "直觉", note: "注意", myth: "常见误解", takeaway: "要点", orig: "原文怎么说" }, quiz: "自测", right: "答对了。", wrong: "再想想。",
-    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版",
+    paper: "精读的论文", readPaper: "读原论文 ↗", plain: "小白版", copy: "复制", copied: "已复制", copyFail: "复制失败", say: "直接发给 AI",
     original: "精读的原文", readOriginal: "读原文 ↗", ocStamp: "转述<br>不转载", xEmbedCap: "X 官方嵌入的原帖卡片，由 X 提供、会连接 X；长文正文请点卡片到 X 上读。", ocBy: "作者", ocWhere: "发表于", ocWhen: "日期", ocSeen: "热度",
     stamp: { solid: "站得住", mixed: "一半一半", discount: "要打折扣", tool: "拿去就用" }, originalNote: "下面每一节先用「原文怎么说」转述作者这一节的要点，再给出我们的精读和核对。原文版权归作者，我们只转述、不转载，完整内容请看原文。" },
   en: { ai: "AI summary", brief: "In one minute", sumView: "Summary view", sumList: "Key points", sumPara: "Paragraph", src: "Source", srcLink: "Read the original ↗",
     more: "Further reading", note: "Editor's note", cite: "Source ↗", sample: n => `Sample ${n}`,
     co: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point", orig: "What the original says" }, quiz: "Check yourself", right: "Correct.", wrong: "Not quite.",
-    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms",
+    paper: "The paper", readPaper: "Read the paper ↗", plain: "In plain terms", copy: "Copy", copied: "Copied", copyFail: "Copy failed", say: "Say this to the AI",
     original: "The original", readOriginal: "Read the original ↗", ocStamp: "summary<br>not reprint", xEmbedCap: "The original post, embedded by X (loads from X). Open it to read the full piece on X.", ocBy: "Author", ocWhere: "Published on", ocWhen: "Date", ocSeen: "Reach",
     stamp: { solid: "Holds up", mixed: "Half right", discount: "Take with salt", tool: "Use it" }, originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
 };
@@ -318,6 +323,15 @@ export function initFigures(root) {
     o.classList.toggle("wrong", !ok); q.classList.toggle("done", ok);
     const w = q.querySelector(".qz-why"); w.hidden = false; w.classList.toggle("ok", ok);
   }));
+  if (!root._copy) { root._copy = true; root.addEventListener("click", e => {
+    const b = e.target.closest("[data-copy]"); if (!b) return;
+    const blk = b.closest(".codeblk"), say = b.closest(".say-box");
+    const txt = blk ? [...blk.querySelectorAll(".cl")].map(l => l.textContent.replace(/^ $/, "")).join("\n") : say ? say.querySelector(".say-t").textContent : "";
+    if (!txt) return;
+    const show = ok => { b.textContent = ok ? L().copied : L().copyFail; b.classList.toggle("ok", ok); clearTimeout(b._t); b._t = setTimeout(() => { b.textContent = L().copy; b.classList.remove("ok"); }, 1600); };
+    const legacy = () => { const t = document.createElement("textarea"); t.value = txt; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0"; document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (_) {} t.remove(); show(ok); };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(txt).then(() => show(true), legacy); else legacy();
+  }); }
   const rm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (!figIO && "IntersectionObserver" in window) figIO = new IntersectionObserver(es => es.forEach(e => { const f = e.target; if (e.isIntersecting) { f.classList.add("in"); f._start && f._start(); } else f._stop && f._stop(); }), { threshold: .25 });
   root.querySelectorAll(".fig").forEach(f => {
