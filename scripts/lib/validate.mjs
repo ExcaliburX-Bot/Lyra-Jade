@@ -50,6 +50,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     const at = `第 ${si + 1} 节第 ${bi + 1} 块`;
     /* 论文精读用的块：提示框、公式、自测题 */
     if (b.callout) need(b.callout.text || b.callout.list?.length, `${at}的提示框没有内容`);
+    if (b.say) need(Array.isArray(b.say.items) && b.say.items.length && b.say.items.every(x => x.when && x.text && x.text.length <= 200), `${at}的「直接发给 AI」每条要有 when 和 text，text 不超过 200 字`);
     if (b.formula) need(b.formula.expr, `${at}的公式缺少 expr`);
     if (b.plain) need((b.plain.text || b.plain.pic) && (!b.plain.pic || /^[a-z0-9-]{1,60}$/.test(b.plain.pic)), `${at}的小白版要有 text 或 pic，pic 只能用小写字母、数字和连字符`);
     if (b.quiz) need(Array.isArray(b.quiz.options) && b.quiz.options.length >= 2 && Number.isInteger(b.quiz.answer) && b.quiz.answer >= 0 && b.quiz.answer < b.quiz.options.length && b.quiz.q,
@@ -120,7 +121,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
 
   /* 正文里出现、却不在事实清单里的数字 */
   const claimed = new Set((a.claims || []).flatMap(c => [c.value, c.as_written].filter(Boolean).flatMap(v => [normNum(v), numCore(v)])));
-  const bodyText = [a.ai_summary, a.summary, ...(a.brief || []), ...(a.sections || []).flatMap(s => s.blocks.map(b => [b.p || (b.list || []).join(" ") || [b.callout?.text, ...(b.callout?.list || [])].filter(Boolean).join(" "), b.plain?.text].filter(Boolean).join(" ")))].filter(Boolean).join(" ");
+  const bodyText = [a.ai_summary, a.summary, ...(a.brief || []), ...(a.sections || []).flatMap(s => s.blocks.map(b => [b.p || (b.list || []).join(" ") || [b.callout?.text, ...(b.callout?.list || [])].filter(Boolean).join(" ") || (b.say?.items || []).map(x => `${x.when} ${x.text}`).join(" "), b.plain?.text].filter(Boolean).join(" ")))].filter(Boolean).join(" ");
   /* 教程：要放进系列（tutorial.series），要有练手和自测 */
   if (a.category === "tutorial") {
     need(a.tutorial?.series, "教程要有 tutorial.series（属于哪套系列课，见 content/tutorials.json）");

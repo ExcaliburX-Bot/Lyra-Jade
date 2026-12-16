@@ -7,10 +7,10 @@ const CO = {
   en: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point" }
 };
 const T = {
-  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", note: "注", plain: "小白版", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明",
+  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", note: "注", plain: "小白版", say: "直接发给 AI", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明",
         brief: "一分钟速览", pub: "发布", from: "来源", site: "本文网址", ai: "AI 总结",
         foot: n => `> 本文由 AI 辅助撰写，依据上方列出的原文${n ? `，文中 ${n} 个数字已逐条对照原文` : "，关键数字已与原文核对"}；如有出入，以原文为准。` },
-  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", note: "Note", plain: "In plain words", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note",
+  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", note: "Note", plain: "In plain words", say: "Say this to the AI", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note",
         brief: "In one minute", pub: "Published", from: "Source", site: "Article URL", ai: "AI summary",
         foot: n => `> Written with AI assistance from the sources listed above${n ? `; all ${n} figures cited were checked against the original` : "; key figures were checked against the original"}. If anything differs, the original prevails.` }
 };
@@ -69,6 +69,9 @@ function blockMd(b, t, lang) {
     const q = b.quiz, L = "ABCDEFGH";
     out = [`**${t.quiz}${t.sep}${oneLine(q.q)}**`, (q.options || []).map((o, i) => `- ${L[i]}. ${oneLine(o)}`).join("\n"),
       `${t.ans}${t.sep}${L[q.answer] ?? ""}${lang === "en" ? ". " : "。"}${oneLine(q.why || "")}`].join("\n\n");
+  } else if (b.say) {
+    const c = b.say;
+    out = [`**${t.say}${c.title ? `${t.sep}${oneLine(c.title)}` : ""}**`, ...(c.items || []).map(x => `- ${oneLine(x.when || "")}\n\n  > ${oneLine(x.text || "")}`)].join("\n");
   } else if (b.fig) out = figMd(b.fig, t);
   if (b.plain?.text) out += `\n\n${quote(`**${t.plain}${b.plain.title ? `${t.sep}${oneLine(b.plain.title)}` : ""}**\n${oneLine(b.plain.text)}`)}`;
   return out.trim();
