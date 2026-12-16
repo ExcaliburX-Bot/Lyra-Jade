@@ -3,7 +3,7 @@
    - 课程和论文精读（中文版）正文里，每个词第一次出现时自动链到词典（见 components.js 的 glink），悬停显示一句话。
    - 只有中文版。 */
 import fs from "node:fs";
-import { esc } from "../../site/assets/components.js";
+import { esc, figure } from "../../site/assets/components.js";
 
 export function loadGlossary(file) {
   const empty = { groups: [], terms: [] };
@@ -20,6 +20,7 @@ export function glossaryProblems(g, { articles = [] } = {}) {
     for (const f of ["term", "short", "text"]) if (!t[f]) out.push(`${t.k}: 缺 ${f}`);
     if ((t.short || "").length > 40) out.push(`${t.k}: 一句话（short）超过 40 字`);
     if (!G.has(t.g)) out.push(`${t.k}: 分组 ${t.g} 不存在`);
+    if (t.lab && (t.lab.type !== "lab" || !["ctx", "passk", "scope", "temp"].includes(t.lab.kind))) out.push(`${t.k}: 互动小工坊的 kind 不对`);
     for (const s of t.lessons || []) if (A.get(s)?.category !== "tutorial") out.push(`${t.k}: 课 ${s} 找不到或不是教程`);
     for (const s of t.papers || []) if (A.get(s)?.category !== "paper") out.push(`${t.k}: 论文精读 ${s} 找不到或不是论文精读`);
   }
@@ -52,6 +53,7 @@ export function glossaryHtml(g, { articles = [] } = {}) {
       <p class="gl-short">${esc(t.short)}</p>
       <p class="gl-text">${esc(t.text)}</p>
       ${t.plain ? `<p class="gl-plain"><b>打个比方</b>${esc(t.plain)}</p>` : ""}
+      ${t.lab ? figure(t.lab) : ""}
       ${les.length || pap.length ? `<dl class="gl-where">${les.length ? `<div><dt>在这几课学</dt><dd>${les.join("")}</dd></div>` : ""}${pap.length ? `<div><dt>论文精读</dt><dd>${pap.join("")}</dd></div>` : ""}</dl>` : ""}
       ${see.length ? `<div class="gl-see"><span>相关</span>${see.map(s => `<a href="#t-${esc(s.k)}">${esc(s.term)}</a>`).join("")}</div>` : ""}
     </article>`;

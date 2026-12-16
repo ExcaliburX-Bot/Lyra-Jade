@@ -7,10 +7,10 @@ const CO = {
   en: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point" }
 };
 const T = {
-  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", note: "注", plain: "小白版", say: "直接发给 AI", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明",
+  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", lab: "互动示意，见网页版", note: "注", plain: "小白版", say: "直接发给 AI", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明",
         brief: "一分钟速览", pub: "发布", from: "来源", site: "本文网址", ai: "AI 总结",
         foot: n => `> 本文由 AI 辅助撰写，依据上方列出的原文${n ? `，文中 ${n} 个数字已逐条对照原文` : "，关键数字已与原文核对"}；如有出入，以原文为准。` },
-  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", note: "Note", plain: "In plain words", say: "Say this to the AI", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note",
+  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", lab: "Interactive demo; see the web version", note: "Note", plain: "In plain words", say: "Say this to the AI", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note",
         brief: "In one minute", pub: "Published", from: "Source", site: "Article URL", ai: "AI summary",
         foot: n => `> Written with AI assistance from the sources listed above${n ? `; all ${n} figures cited were checked against the original` : "; key figures were checked against the original"}. If anything differs, the original prevails.` }
 };
@@ -49,6 +49,7 @@ function figMd(f, t) {
     case "quote": body = `${quote(oneLine(f.text))}${f.zh ? `\n>\n${quote(oneLine(f.zh))}` : ""}\n>\n> —— ${oneLine(f.who)}${f.role ? `${t.com}${oneLine(f.role)}` : ""}`; break;
     case "code": body = "```" + (f.lang || "") + "\n" + String(f.code || "").replace(/```/g, "``​`") + "\n```"; break;
     case "timeline": body = (f.lanes || []).map(l => `- **${oneLine(l.label)}**${t.sep}${(l.segments || []).map(s => `${s.from}–${s.to}${f.axis?.unit ? ` ${f.axis.unit}` : ""} ${oneLine(s.label)}`).join(t.semi)}`).join("\n"); break;
+    case "lab": body = `*${t.lp.trim()}${t.lab}${t.rp}*`; break;
     case "capacity": body = (f.items || []).map(x => itemLine(x, t)).join("\n"); break;
     default: body = Array.isArray(f.items) && f.items.length ? f.items.map(x => itemLine(x, t)).join("\n") : `*${t.lp.trim()}${t.illus}${t.rp}*`;
   }
