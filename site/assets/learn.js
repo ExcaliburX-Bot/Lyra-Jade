@@ -25,6 +25,19 @@
     return n;
   }
 
+  /* ===== 总览页：新手顺序。课按“读完”算完成，方向页和词典点开过就算；第一个没完成的标“下一步” ===== */
+  var start = document.querySelector("[data-start]");
+  if (start) {
+    var items = [].slice.call(start.querySelectorAll("li[data-ref]"));
+    var paintStart = function () {
+      var refs = items.map(function (li) { return li.dataset.ref; }), nextSet = false;
+      prog(start, refs);
+      items.forEach(function (li) { var d = done(li.dataset.ref); li.classList.toggle("done", d); li.classList.toggle("next", !d && !nextSet); if (!d) nextSet = true; });
+    };
+    start.addEventListener("click", function (e) { var a = e.target.closest("[data-start-ref]"); if (a && a.dataset.startRef.indexOf("s:") === 0) { save(a.dataset.startRef); paintStart(); } });
+    paintStart();
+  }
+
   /* ===== 总览页：方向卡片、目录、继续上次 ===== */
   function lessonStats(el) {
     var ls = (el.dataset.lessons || "").split(" ").filter(Boolean);
