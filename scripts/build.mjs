@@ -19,6 +19,7 @@ import { renderArticleBody, esc } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
+import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
 import { loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -101,6 +102,10 @@ const LEARN_RAW = loadLearn(path.join(ROOT, "content/learn.json"));
 const LEARN = resolveLearn(LEARN_RAW.goals, { articles, minOf, series: SERIES });
 groupGoals(LEARN, LEARN_RAW.groups);   /* 给每个方向编上目录里的序号 */
 for (const m of learnProblems(LEARN_RAW.goals, { articles, groups: LEARN_RAW.groups, series: SERIES_RAW })) console.warn(`边做边学：${m}`);
+/* 概念小词典（content/glossary.json）：glossary.html，课程和论文精读正文里的词自动链过去 */
+const GLOSS = loadGlossary(path.join(ROOT, "content/glossary.json"));
+for (const m of glossaryProblems(GLOSS, { articles })) console.warn(`概念小词典：${m}`);
+const GLOSS_LINK = glossLinker(GLOSS);
 const lessonGoal = slug => { const s = SERIES.find(x => x.lessons.some(l => l.slug === slug)); return s && LEARN.find(g => g.k === s.learn); };
 /* 不算新闻的栏目：只出现在自己的页面上，不进首页、专题、今日精选 */
 const NOT_NEWS = new Set(["paper", "tutorial", "pick"]);
@@ -120,7 +125,7 @@ const LANGS = {
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
 /* 只有中文版的页面：灵感引擎 */
-const zhOnly = page => page === "ideas.html" || page.startsWith("i/") || page === "learn.html" || page.startsWith("l/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
+const zhOnly = page => page === "ideas.html" || page === "glossary.html" || page.startsWith("i/") || page === "learn.html" || page.startsWith("l/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
@@ -192,7 +197,7 @@ function buildLang(L) {
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
   /* 搜索弹窗也要能搜到灵感和学习方向（只有中文版有这两个栏目），这里放一份精简的索引 */
-  const find = en ? null : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })) };
+  const find = en ? null : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS.terms.map(t => ({ k: t.k, t: t.term, s: [t.en, ...(t.match || []), t.short].join(" ") })) };
   const data = { articles: index, featured, today, topics, ...(find ? { find } : {}) };
   /* 文章索引单独成文件：每页只引用，不再内联（原来每页都带约 230 KB）。文件名带内容哈希，浏览器读过一次就一直用缓存 */
   const idxJs = `window.SITE_ARTICLES=${safeJson(index)};`;
@@ -283,7 +288,7 @@ function buildLang(L) {
     ${a.category === "tutorial" && !en ? `<link rel="stylesheet" href="../assets/learn.css">${questBarHtml(a.slug, SERIES, { goals: LEARN })}` : ""}
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
-    ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/" })}
+    ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/", gloss: !en && (a.category === "tutorial" || a.category === "paper") ? GLOSS_LINK : null })}
     ${pathNav(a)}${en ? "" : seriesNavHtml(a.slug, SERIES, { goals: LEARN }) + learnNavHtml(`a:${a.slug}`, LEARN)}
     ${a.category === "tutorial" && !en ? `<script defer src="../assets/quest.js"></script>` : ""}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
@@ -382,8 +387,9 @@ if (LEARN.length) {
   const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
     return { k: t.k, zh: t.zh, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
   const ldata = { ...zh.data, section: "learn" };
-  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked }), data: ldata });
+  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length }), data: ldata });
   for (const g of LEARN) render(LANGS.zh, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · 边做边学 · ${SITE_NAME}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN, groups: LEARN_RAW.groups }), data: ldata });
+  if (GLOSS.terms.length) render(LANGS.zh, { page: "glossary.html", depth: 0, title: `概念小词典 · 边做边学 · ${SITE_NAME}`, desc: `看不懂的 AI 词，先来这里查：${GLOSS.terms.length} 个词，每个都有一句话解释、打个比方，和在哪一课学透。`, main: glossaryHtml(GLOSS, { articles }), data: ldata });
   fs.writeFileSync(path.join(DIST, "routes.html"), redirectHtml("learn.html", `边做边学 · ${SITE_NAME}`));
   fs.mkdirSync(path.join(DIST, "r"), { recursive: true });
   for (const [o, n] of Object.entries(OLD_ROUTES)) fs.writeFileSync(path.join(DIST, "r", `${o}.html`), redirectHtml(n ? `../l/${n}.html` : "../learn.html", `边做边学 · ${SITE_NAME}`));
@@ -417,6 +423,7 @@ const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers
   ...TOPIC_KEYS.flatMap(k => [[`${SITE_URL}/t/${k}.html`], [`${SITE_URL}/en/t/${k}.html`]]),
   [`${SITE_URL}/prices.html`], [`${SITE_URL}/en/prices.html`],
   ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : []),
+  ...(GLOSS.terms.length ? [[`${SITE_URL}/glossary.html`]] : []),
   ...(LEARN.length ? [[`${SITE_URL}/learn.html`], ...LEARN.map(g => [`${SITE_URL}/l/${g.k}.html`])] : []),
   ...(WEEKS.length ? [[`${SITE_URL}/weekly.html`], ...WEEKS.map(w => [`${SITE_URL}/w/${w.id}.html`])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>

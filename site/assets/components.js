@@ -34,7 +34,9 @@ export const FIGURE_SPEC = {
   storyboard: ["panels"],
   illustration: ["glyph"],
   /* 论文精读 */
-  heatmap: ["rows", "cols", "values"]
+  heatmap: ["rows", "cols", "values"],
+  /* 互动小工坊 */
+  lab: ["kind"]
 };
 
 /* 颜色语义（全站统一，图的副标题里要说明本图用到的颜色）：
@@ -57,6 +59,138 @@ const icon = n => ICONS[n] ? `<svg class="fic" viewBox="0 0 24 24" aria-hidden="
 /* 一行里的 `xxx` 渲染成参数标签 */
 const inlineCode = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 const fmt = v => typeof v === "number" ? v.toLocaleString("en-US") : esc(v);
+
+/* ---------------- 互动小工坊（图型 lab）：拖一拖、点一点，看数字怎么变 ----------------
+   kind：ctx 上下文书桌 · passk 跑 k 次的成功率 · scope 影响 × 投入四象限 · temp 温度和抽样。
+   全是示意：只做算术（比例、累加、概率），不放需要核对的事实数字；静态页先显示初始状态，浏览器里再接上交互（见 setupLab） */
+const LAB_CTX = { rules: 3000, turn: 1500, log: 20000, files: 40000, summary: 3000 };
+const LAB_SCOPE = [
+  { label: "自动查订单和物流并汇总", impact: 4, effort: 3 }, { label: "自动分类定级", impact: 3, effort: 2 },
+  { label: "拟回复初稿", impact: 4, effort: 2 }, { label: "AI 判断责任并给赔付方案", impact: 5, effort: 5 }];
+const LAB_TEMP = { prompt: "今天天气很", words: [["好", 3.2], ["热", 2.4], ["冷", 2], ["不错", 1.6], ["闷", 0.8], ["适合晒被子", -0.2]] };
+const k1 = n => n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)} 万` : n.toLocaleString("en-US");
+const pctS = (x, d = 0) => `${(x * 100).toFixed(d)}%`;
+const LAB_HTML = {
+  ctx: f => `<div class="lab lab-ctx" data-lab="ctx" data-cfg="${esc(JSON.stringify({ ...LAB_CTX, ...(f.cfg || {}) }))}">
+    <div class="lab-ctl">
+      <label class="lab-range"><span>同一个对话聊了 <b data-o="r">10</b> 轮</span><input type="range" min="1" max="60" value="10" data-i="r" aria-label="对话轮数"></label>
+      <label class="lab-chk"><input type="checkbox" data-i="log"> 中途粘贴了一大段报错日志</label>
+      <label class="lab-chk"><input type="checkbox" data-i="files"> 让它读进了整个项目的文件</label>
+      <div class="lab-btns"><button type="button" data-a="compact">压缩对话</button><button type="button" data-a="clear">开新对话</button></div>
+    </div>
+    <div class="lab-out">
+      <div class="lab-stack" data-o="stack" aria-hidden="true"></div>
+      <ul class="lab-legend"><li><i class="s-rules"></i>规则和说明文件</li><li><i class="s-chat"></i>对话历史</li><li><i class="s-log"></i>报错日志</li><li><i class="s-files"></i>读进来的文件</li></ul>
+      <div class="lab-nums">
+        <div><small>这一轮回答前要读</small><b data-o="now">—</b><em>token</em></div>
+        <div><small>规则在这一桌里占</small><b data-o="share">—</b><em data-o="shareNote"></em></div>
+        <div><small>从第 1 轮到现在累计处理</small><b data-o="sum">—</b><em>token（每轮都重读整段）</em></div>
+      </div>
+      <p class="lab-msg" data-o="msg" aria-live="polite"></p>
+    </div></div>`,
+  passk: f => `<div class="lab lab-passk" data-lab="passk">
+    <div class="lab-ctl">
+      <label class="lab-range"><span>单次成功率 <b data-o="p">75%</b></span><input type="range" min="50" max="99" value="${Number(f.p) || 75}" data-i="p" aria-label="单次成功率"></label>
+      <label class="lab-range"><span>跑 <b data-o="k">3</b> 次</span><input type="range" min="1" max="10" value="${Number(f.k) || 3}" data-i="k" aria-label="次数"></label>
+    </div>
+    <div class="lab-out">
+      <div class="lab-nums lab-nums2">
+        <div class="lab-at"><small>pass@k：至少成功一次</small><b data-o="at">—</b><em>适合出几个备选、挑一个能用的</em></div>
+        <div class="lab-hat"><small>pass^k：每一次都成功</small><b data-o="hat">—</b><em>适合直接面对客户、每次都得可靠</em></div>
+      </div>
+      <svg class="lab-chart" viewBox="0 0 320 150" data-o="chart" role="img" aria-label="k 从 1 到 10 时两条曲线的变化"></svg>
+      <p class="lab-msg" data-o="msg" aria-live="polite"></p>
+    </div></div>`,
+  scope: f => { const items = f.items?.length ? f.items : LAB_SCOPE;
+    return `<div class="lab lab-scope" data-lab="scope">
+    <div class="lab-ctl lab-rows">${items.map((it, i) => `<div class="lab-row" data-row="${i}"><b><i>${i + 1}</i>${esc(it.label)}</b>
+      <label><span>影响</span><input type="range" min="1" max="5" value="${Number(it.impact) || 3}" data-i="impact" aria-label="${esc(it.label)}的影响"><em data-o="impact">${Number(it.impact) || 3}</em></label>
+      <label><span>投入</span><input type="range" min="1" max="5" value="${Number(it.effort) || 3}" data-i="effort" aria-label="${esc(it.label)}的投入"><em data-o="effort">${Number(it.effort) || 3}</em></label>
+      <small data-o="q"></small></div>`).join("")}</div>
+    <div class="lab-out"><svg class="lab-quad" viewBox="0 0 300 300" data-o="quad" role="img" aria-label="影响和投入四象限"></svg></div></div>`; },
+  temp: f => { const c = f.cfg || LAB_TEMP;
+    return `<div class="lab lab-temp" data-lab="temp" data-cfg="${esc(JSON.stringify(c))}">
+    <div class="lab-ctl">
+      <p class="lab-prompt">模型要接着写：<b>${esc(c.prompt)}</b><span class="lab-blank">＿＿</span></p>
+      <label class="lab-range"><span>温度 <b data-o="t">1.0</b></span><input type="range" min="1" max="20" value="10" data-i="t" aria-label="温度"></label>
+      <div class="lab-btns"><button type="button" data-a="draw">抽一次</button><button type="button" data-a="draw10">连抽 10 次</button><button type="button" data-a="reset">清空</button></div>
+    </div>
+    <div class="lab-out">
+      <div class="lab-probs" data-o="probs">${c.words.map(([w]) => `<div class="lab-pr"><span>${esc(w)}</span><i><b></b></i><em></em></div>`).join("")}</div>
+      <p class="lab-draws"><small>抽到的：</small><span data-o="draws">还没抽</span></p>
+    </div></div>`; }
+};
+function setupLab(fig) {
+  const box = fig.querySelector(".lab"); if (!box || box._on) return; box._on = true;
+  const $o = (k, el = box) => el.querySelector(`[data-o="${k}"]`), $i = (k, el = box) => el.querySelector(`[data-i="${k}"]`);
+  const kind = box.dataset.lab;
+  if (kind === "ctx") {
+    const C = JSON.parse(box.dataset.cfg); let base = 0, compacted = false;
+    const run = msg => {
+      const r = +$i("r").value, log = $i("log").checked, files = $i("files").checked;
+      const chatAt = i => compacted ? C.summary + Math.max(0, i - base) * C.turn : i * C.turn;
+      const at = i => C.rules + chatAt(i) + (log ? C.log : 0) + (files ? C.files : 0);
+      const parts = [["rules", C.rules], ["chat", chatAt(r)], ["log", log ? C.log : 0], ["files", files ? C.files : 0]], now = at(r);
+      let sum = 0; for (let i = 1; i <= r; i++) sum += at(i);
+      $o("stack").innerHTML = parts.filter(p => p[1]).map(([k, v]) => `<span class="s-${k}" style="flex:${v}"></span>`).join("");
+      $o("r").textContent = r; $o("now").textContent = k1(now); $o("sum").textContent = k1(sum);
+      const sh = C.rules / now; $o("share").textContent = pctS(sh, sh < .1 ? 1 : 0);
+      $o("shareNote").textContent = sh > .3 ? "一眼就能看到" : sh > .1 ? "开始被摊薄" : "淹没在一大堆内容里";
+      box.dataset.level = sh > .3 ? "ok" : sh > .1 ? "mid" : "bad";
+      $o("msg").textContent = msg || (sh <= .1 ? "规则只占一小角了。试试「压缩对话」或「开新对话」，看看规则的占比怎么变。" : log || files ? "日志和整个项目的文件很占地方：只给这次要用的那几个文件，日志交给子智能体去看。" : "每多聊一轮，下一轮要重读的内容就多一截。");
+    };
+    box.addEventListener("input", () => run());
+    box.addEventListener("click", e => { const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
+      if (a === "compact") { compacted = true; base = +$i("r").value; $i("log").checked = $i("files").checked = false; run("压缩后对话变成一份摘要，规则又显眼了。但摘要可能丢掉早期的细节：开头叮嘱过的规矩，最好写进说明文件。"); }
+      if (a === "clear") { compacted = false; base = 0; $i("r").value = 1; $i("log").checked = $i("files").checked = false; run("新对话从干净的桌面开始。需要接着上次干，就让它先读进度文件，而不是靠旧对话的记忆。"); } });
+    run();
+  }
+  if (kind === "passk") {
+    const svg = $o("chart"), X = k => 28 + (k - 1) * 31, Y = v => 130 - v * 116;
+    const run = () => {
+      const p = +$i("p").value / 100, k = +$i("k").value, at = 1 - (1 - p) ** k, hat = p ** k;
+      $o("p").textContent = pctS(p); $o("k").textContent = k; $o("at").textContent = at >= .9995 ? "≈100%" : pctS(at, at > .995 ? 1 : 0); $o("hat").textContent = pctS(hat);
+      const line = fn => Array.from({ length: 10 }, (_, i) => `${X(i + 1)},${Y(fn(i + 1)).toFixed(1)}`).join(" ");
+      svg.innerHTML = `${[0, .5, 1].map(v => `<line class="g" x1="28" x2="307" y1="${Y(v)}" y2="${Y(v)}"/><text class="t" x="22" y="${Y(v) + 3}" text-anchor="end">${v * 100}%</text>`).join("")}
+        ${Array.from({ length: 10 }, (_, i) => `<text class="t" x="${X(i + 1)}" y="146" text-anchor="middle">${i + 1}</text>`).join("")}
+        <line class="cur" x1="${X(k)}" x2="${X(k)}" y1="10" y2="132"/>
+        <polyline class="l-at" points="${line(n => 1 - (1 - p) ** n)}"/><polyline class="l-hat" points="${line(n => p ** n)}"/>
+        <circle class="d-at" cx="${X(k)}" cy="${Y(at)}" r="4.5"/><circle class="d-hat" cx="${X(k)}" cy="${Y(hat)}" r="4.5"/>`;
+      $o("msg").textContent = k === 1 ? "只跑一次时，两个数一样，就是单次成功率。往右拖“跑几次”，看它们怎么分开。"
+        : `单次 ${pctS(p)} 听起来不错，但连跑 ${k} 次每次都对的概率只有 ${pctS(hat)}。面对客户的系统，要看的是这个数。`;
+    };
+    box.addEventListener("input", run); run();
+  }
+  if (kind === "scope") {
+    const svg = $o("quad"), rows = [...box.querySelectorAll(".lab-row")];
+    const Q = (im, ef) => im >= 3 ? (ef <= 3 ? ["快速见效：适合起步", "q1"] : ["大机会：有了基础再做", "q2"]) : (ef <= 3 ? ["员工自己用 AI 解决", "q3"] : ["先放下", "q4"]);
+    /* 影响 3 分算高、投入 3 分算低（和课里的分法一致），所以 3 分画在中线靠“高影响 / 低投入”的一侧 */
+    const PX = [0, 30, 80, 128, 205, 265], PY = [0, 270, 215, 128, 80, 32];
+    const run = () => {
+      const pts = rows.map((r, i) => { const im = +$i("impact", r).value, ef = +$i("effort", r).value, [q, c] = Q(im, ef);
+        $o("impact", r).textContent = im; $o("effort", r).textContent = ef; const s = $o("q", r); s.textContent = q; s.className = c; return { i, x: PX[ef], y: PY[im], c }; });
+      const seen = {};
+      svg.innerHTML = `<rect class="qa q1" x="0" y="0" width="150" height="150"/><rect class="qa q2" x="150" y="0" width="150" height="150"/><rect class="qa q3" x="0" y="150" width="150" height="150"/><rect class="qa q4" x="150" y="150" width="150" height="150"/>
+        <text class="ql" x="8" y="18">快速见效</text><text class="ql" x="292" y="18" text-anchor="end">大机会</text><text class="ql" x="8" y="292">员工自己用</text><text class="ql" x="292" y="292" text-anchor="end">先放下</text>
+        <text class="ax" x="150" y="296" text-anchor="middle">投入 →</text><text class="ax" x="6" y="150" transform="rotate(-90 6 150)" text-anchor="middle" dy="6">影响 →</text>
+        ${pts.map(p => { const key = p.x + "," + p.y, n = seen[key] = (seen[key] || 0) + 1, dx = (n - 1) * 16; return `<g class="pt ${p.c}"><circle cx="${p.x + dx}" cy="${p.y}" r="11"/><text x="${p.x + dx}" y="${p.y + 4}" text-anchor="middle">${p.i + 1}</text></g>`; }).join("")}`;
+    };
+    box.addEventListener("input", run); run();
+  }
+  if (kind === "temp") {
+    const C = JSON.parse(box.dataset.cfg), bars = [...box.querySelectorAll(".lab-pr")]; let draws = [];
+    const probs = () => { const t = +$i("t").value / 10, e = C.words.map(([, l]) => Math.exp(l / t)), s = e.reduce((a, b) => a + b, 0); return e.map(x => x / s); };
+    const run = () => { const t = +$i("t").value / 10, ps = probs(), mx = Math.max(...ps);
+      $o("t").textContent = t.toFixed(1);
+      bars.forEach((b, i) => { b.querySelector("b").style.width = pctS(ps[i] / mx, 1); b.querySelector("em").textContent = pctS(ps[i], ps[i] < .01 ? 1 : 0); b.classList.toggle("lab-max", ps[i] === mx); });
+      $o("draws").textContent = draws.length ? draws.join("、") : "还没抽"; };
+    const draw = () => { const ps = probs(); let r = Math.random(), i = 0; while (i < ps.length - 1 && (r -= ps[i]) > 0) i++; draws.push(C.words[i][0]); if (draws.length > 30) draws = draws.slice(-30); };
+    box.addEventListener("input", run);
+    box.addEventListener("click", e => { const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
+      if (a === "draw") draw(); if (a === "draw10") for (let n = 0; n < 10; n++) draw(); if (a === "reset") draws = []; run(); });
+    run();
+  }
+}
 
 export const FIGS = {
   kpi: f => `<div class="kpis">${f.items.map((k, i) => `<div class="kpi" style="--i:${i}"><b>${esc(k.value)}<small>${esc(k.unit || "")}</small></b><span>${esc(k.label)}</span>${k.note ? `<em>${esc(k.note)}</em>` : ""}</div>`).join("")}</div>`,
@@ -97,6 +231,9 @@ export const FIGS = {
       (it.value != null ? `<div class="ftrack"><div class="fill t-${esc(it.tone || "main")}" style="--w:${pct(it.value, max)};--i:${k++}">${esc(it.display ?? Number(it.value).toLocaleString("en-US"))}</div></div>` : `<div class="ftrack unknown"><em>${esc(it.status || "")}</em></div>`) + `</div>` +
       (it.calc ? `<div class="row2 calc-row"><span></span><div class="calc">${esc(it.calc)}</div></div>` : "")).join("")}`).join("")}</div>`;
   },
+
+  /* 互动小工坊：见上面的 LAB_HTML 和 setupLab */
+  lab: f => (LAB_HTML[f.kind] || (() => ""))(f) + `<noscript><p class="lab-ns">这是一个互动示意，需要开启 JavaScript。</p></noscript>`,
 
   /* 代码块：highlight 是要高亮的行号（从 1 数） */
   code: f => {
@@ -188,13 +325,35 @@ function blocks(list) {
   });
   return out;
 }
+/* 概念小词典：正文段落和列表里，每个词第一次出现时链到 glossary.html#t-<k>（构建时由 build.mjs 传入 gloss，只给中文的课和论文精读）。
+   不进 <code>、已有链接和 HTML 标签里；一篇最多链 GL.max 个词 */
+let GL = null, GL_USED = new Set();
+function glink(h) {
+  if (!GL || GL_USED.size >= GL.max) return h;
+  let code = 0, link = 0;
+  return h.split(/(<[^>]+>)/).map(seg => {
+    if (seg[0] === "<") { if (/^<code\b/.test(seg)) code++; else if (seg === "</code>") code--; else if (/^<a\b/.test(seg)) link++; else if (seg === "</a>") link--; return seg; }
+    if (!seg || code || link) return seg;
+    let out = "", rest = seg;
+    for (;;) {
+      if (GL_USED.size >= GL.max) break;
+      let best = null;
+      for (const t of GL.list) { if (GL_USED.has(t.k)) continue; const m = t.re.exec(rest); if (m && (!best || m.index < best.m.index)) best = { t, m }; }
+      if (!best) break;
+      GL_USED.add(best.t.k);
+      out += rest.slice(0, best.m.index) + `<a class="gl-link" href="${GL.href}#t-${best.t.k}" title="${esc(best.t.short)}">${best.m[0]}</a>`;
+      rest = rest.slice(best.m.index + best.m[0].length);
+    }
+    return out + rest;
+  }).join("");
+}
 function block0(b) {
-  if (b.p) return `<p class="body">${rich(b.p)}</p>`;
-  if (b.list) return `<ul class="body">${b.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>`;
+  if (b.p) return `<p class="body">${glink(rich(b.p))}</p>`;
+  if (b.list) return `<ul class="body">${b.list.map(x => `<li>${glink(rich(x))}</li>`).join("")}</ul>`;
   if (b.fig) return figure(b.fig);
   /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 / 原文怎么说（精选好文转述原文） */
   if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway", "orig"].includes(c.kind) ? c.kind : "note";
-    return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${rich(c.text)}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>` : ""}</aside>`; }
+    return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${glink(rich(c.text))}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${glink(rich(x))}</li>`).join("")}</ul>` : ""}</aside>`; }
   /* 公式：先写式子，再逐个符号说人话 */
   if (b.formula) { const f = b.formula;
     return `<div class="formula"><div class="fx">${String(f.expr).split("\n").map(l => `<div>${math(esc(l))}</div>`).join("")}</div>${f.parts?.length ? `<dl>${f.parts.map(x => `<div><dt>${math(esc(x.sym))}</dt><dd>${rich(x.desc)}</dd></div>`).join("")}</dl>` : ""}${f.note ? `<p>${rich(f.note)}</p>` : ""}</div>`; }
@@ -266,8 +425,8 @@ function quickHtml(a, u) {
 }
 
 /* 文章正文：速览、小节目录、各小节（文字 + 图）、来源块 */
-export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}) {
-  LANG = lang; ASSETS = assets; PLN = 0;
+export function renderArticleBody(a, { lang = "zh", assets = "../assets/", gloss = null } = {}) {
+  LANG = lang; ASSETS = assets; PLN = 0; GL = gloss; GL_USED = new Set();
   const s = a.sources || {}, u = L();
   return `${a.original ? originalCard(a.original) + xEmbed(a.original) : a.paper ? paperCard(a.paper) : ""}${quickHtml(a, u)}
     <p class="lede">${esc(a.summary)}</p>
@@ -336,6 +495,7 @@ export function initFigures(root) {
   if (!figIO && "IntersectionObserver" in window) figIO = new IntersectionObserver(es => es.forEach(e => { const f = e.target; if (e.isIntersecting) { f.classList.add("in"); f._start && f._start(); } else f._stop && f._stop(); }), { threshold: .25 });
   root.querySelectorAll(".fig").forEach(f => {
     if (f.dataset.type === "beforeafter") setupBeforeAfter(f, rm);
+    if (f.dataset.type === "lab") setupLab(f);
     if (rm || !figIO) { f.classList.add("in"); f._start && f._start(); } else figIO.observe(f);
   });
 }
