@@ -20,7 +20,7 @@ import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
 import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
-import { loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
+import { startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
@@ -106,6 +106,7 @@ for (const m of learnProblems(LEARN_RAW.goals, { articles, groups: LEARN_RAW.gro
 const GLOSS = loadGlossary(path.join(ROOT, "content/glossary.json"));
 for (const m of glossaryProblems(GLOSS, { articles })) console.warn(`概念小词典：${m}`);
 const GLOSS_LINK = glossLinker(GLOSS);
+for (const m of startProblems(LEARN_RAW.start, { articles, goals: LEARN_RAW.goals })) console.warn(`边做边学：${m}`);
 const lessonGoal = slug => { const s = SERIES.find(x => x.lessons.some(l => l.slug === slug)); return s && LEARN.find(g => g.k === s.learn); };
 /* 不算新闻的栏目：只出现在自己的页面上，不进首页、专题、今日精选 */
 const NOT_NEWS = new Set(["paper", "tutorial", "pick"]);
@@ -387,7 +388,7 @@ if (LEARN.length) {
   const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
     return { k: t.k, zh: t.zh, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
   const ldata = { ...zh.data, section: "learn" };
-  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length }), data: ldata });
+  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start }), data: ldata });
   for (const g of LEARN) render(LANGS.zh, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · 边做边学 · ${SITE_NAME}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN, groups: LEARN_RAW.groups }), data: ldata });
   if (GLOSS.terms.length) render(LANGS.zh, { page: "glossary.html", depth: 0, title: `概念小词典 · 边做边学 · ${SITE_NAME}`, desc: `看不懂的 AI 词，先来这里查：${GLOSS.terms.length} 个词，每个都有一句话解释、打个比方，和在哪一课学透。`, main: glossaryHtml(GLOSS, { articles }), data: ldata });
   fs.writeFileSync(path.join(DIST, "routes.html"), redirectHtml("learn.html", `边做边学 · ${SITE_NAME}`));
