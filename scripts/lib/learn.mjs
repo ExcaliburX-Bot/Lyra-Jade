@@ -112,7 +112,7 @@ const no = n => String(n).padStart(2, "0");
 const counts = g => [g.nLessons ? `${g.nLessons} 课` : "", g.nRes ? `${g.nRes} 份资料` : ""].filter(Boolean).join(" · ");
 const refs = g => esc(g.flat.map(x => x.key).join(" "));
 
-export function listingHtml(goals, { groups = [], paperTracks = [], checked = "" } = {}) {
+export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0 } = {}) {
   const G = groupGoals(goals, groups);
   const nRes = goals.reduce((s, g) => s + g.nRes, 0), nLes = goals.reduce((s, g) => s + g.nLessons, 0);
   const series = goals.flatMap(g => g.course.map(s => ({ s, g })));
@@ -123,6 +123,7 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
     <h1>想学什么？<em>挑一个方向</em>，照着学、跟着做。</h1>
     <p class="lr-lede">每个方向先是我们自己写的课：一课只教一件事，有练手和自测；再往下是一份份打开核对过的官方文档、开源教程和论文精读，从入门排到进阶。不放新闻。学过的会打勾，只记在你自己的浏览器里。</p>
   </header>
+  ${glossary ? `<a class="lr-gl" href="glossary.html"><b>概念小词典</b><span>Token、上下文、MCP、蒙版……看不懂的词先来这里查，每个都告诉你在哪一课学透</span><em>${glossary} 个词 →</em></a>` : ""}
   <div class="lr-resume" data-resume hidden><span class="lr-resume-i" aria-hidden="true">★</span><div><b data-resume-t></b><small data-resume-s></small></div><a class="btn lr-next" data-resume-go href="#">继续闯关 →</a></div>
   <nav class="lr-toc" aria-label="学习方向目录">${G.map(gr => `<div class="lr-toc-g">
     <a class="lr-toc-h" href="#g-${esc(gr.k)}"><b>${esc(gr.title)}</b>${gr.desc ? `<small>${esc(gr.desc)}</small>` : ""}</a>

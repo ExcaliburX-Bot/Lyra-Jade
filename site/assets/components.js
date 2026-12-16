@@ -188,13 +188,35 @@ function blocks(list) {
   });
   return out;
 }
+/* 概念小词典：正文段落和列表里，每个词第一次出现时链到 glossary.html#t-<k>（构建时由 build.mjs 传入 gloss，只给中文的课和论文精读）。
+   不进 <code>、已有链接和 HTML 标签里；一篇最多链 GL.max 个词 */
+let GL = null, GL_USED = new Set();
+function glink(h) {
+  if (!GL || GL_USED.size >= GL.max) return h;
+  let code = 0, link = 0;
+  return h.split(/(<[^>]+>)/).map(seg => {
+    if (seg[0] === "<") { if (/^<code\b/.test(seg)) code++; else if (seg === "</code>") code--; else if (/^<a\b/.test(seg)) link++; else if (seg === "</a>") link--; return seg; }
+    if (!seg || code || link) return seg;
+    let out = "", rest = seg;
+    for (;;) {
+      if (GL_USED.size >= GL.max) break;
+      let best = null;
+      for (const t of GL.list) { if (GL_USED.has(t.k)) continue; const m = t.re.exec(rest); if (m && (!best || m.index < best.m.index)) best = { t, m }; }
+      if (!best) break;
+      GL_USED.add(best.t.k);
+      out += rest.slice(0, best.m.index) + `<a class="gl-link" href="${GL.href}#t-${best.t.k}" title="${esc(best.t.short)}">${best.m[0]}</a>`;
+      rest = rest.slice(best.m.index + best.m[0].length);
+    }
+    return out + rest;
+  }).join("");
+}
 function block0(b) {
-  if (b.p) return `<p class="body">${rich(b.p)}</p>`;
-  if (b.list) return `<ul class="body">${b.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>`;
+  if (b.p) return `<p class="body">${glink(rich(b.p))}</p>`;
+  if (b.list) return `<ul class="body">${b.list.map(x => `<li>${glink(rich(x))}</li>`).join("")}</ul>`;
   if (b.fig) return figure(b.fig);
   /* 提示框：前置知识 / 直觉 / 注意 / 常见误解 / 要点 / 原文怎么说（精选好文转述原文） */
   if (b.callout) { const c = b.callout, k = ["prereq", "intuition", "note", "myth", "takeaway", "orig"].includes(c.kind) ? c.kind : "note";
-    return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${rich(c.text)}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${rich(x)}</li>`).join("")}</ul>` : ""}</aside>`; }
+    return `<aside class="callout co-${k}"><div class="co-h"><span class="co-k">${L().co[k]}</span>${c.title ? `<b>${esc(c.title)}</b>` : ""}</div>${c.text ? `<p>${glink(rich(c.text))}</p>` : ""}${c.list?.length ? `<ul>${c.list.map(x => `<li>${glink(rich(x))}</li>`).join("")}</ul>` : ""}</aside>`; }
   /* 公式：先写式子，再逐个符号说人话 */
   if (b.formula) { const f = b.formula;
     return `<div class="formula"><div class="fx">${String(f.expr).split("\n").map(l => `<div>${math(esc(l))}</div>`).join("")}</div>${f.parts?.length ? `<dl>${f.parts.map(x => `<div><dt>${math(esc(x.sym))}</dt><dd>${rich(x.desc)}</dd></div>`).join("")}</dl>` : ""}${f.note ? `<p>${rich(f.note)}</p>` : ""}</div>`; }
@@ -266,8 +288,8 @@ function quickHtml(a, u) {
 }
 
 /* 文章正文：速览、小节目录、各小节（文字 + 图）、来源块 */
-export function renderArticleBody(a, { lang = "zh", assets = "../assets/" } = {}) {
-  LANG = lang; ASSETS = assets; PLN = 0;
+export function renderArticleBody(a, { lang = "zh", assets = "../assets/", gloss = null } = {}) {
+  LANG = lang; ASSETS = assets; PLN = 0; GL = gloss; GL_USED = new Set();
   const s = a.sources || {}, u = L();
   return `${a.original ? originalCard(a.original) + xEmbed(a.original) : a.paper ? paperCard(a.paper) : ""}${quickHtml(a, u)}
     <p class="lede">${esc(a.summary)}</p>
