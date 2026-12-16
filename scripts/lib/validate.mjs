@@ -89,6 +89,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     if (f.type === "table" && f.highlight?.col != null && /琥珀色列/.test(f.subtitle || "")) warnings.push(`${where}：表格高亮的列显示为蓝色，说明里写成了「琥珀色列」`);
     if (f.type === "table" && f.highlight?.row != null && /蓝色(一)?行/.test(f.subtitle || "")) warnings.push(`${where}：表格高亮的行显示为琥珀色，说明里写成了「蓝色行」`);
     if (f.type === "heatmap") need((f.values || []).length === (f.rows || []).length && f.values.every(r => Array.isArray(r) && r.length === (f.cols || []).length), `${where}：热力图 values 的行列数要和 rows / cols 对上`);
+    if (f.type === "compare") need([f.left, f.right].every(c => Array.isArray(c?.items) && c.items.every(x => x && typeof x === "object" && x.label)), `${where}：对比图两边的条目要写成 {"label": …}`);
     if (f.type === "lab") need(["ctx", "passk", "scope", "temp"].includes(f.kind), `${where}：互动小工坊的 kind 只能是 ctx、passk、scope、temp`);
     if (f.type === "cards") need((f.items || []).length >= 2 && f.items.length <= 6, `${where}：卡片要 2–6 张`);
     if (f.type === "quote") {
