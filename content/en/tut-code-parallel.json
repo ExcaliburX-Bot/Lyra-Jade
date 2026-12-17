@@ -1,0 +1,361 @@
+{
+  "slug": "tut-code-parallel",
+  "category": "tutorial",
+  "publisher": "Anthropic · OpenAI · GitHub",
+  "date": "2026-12-10",
+  "title": "Coding Lesson 9: Parallelism and automation: multiple agents, CI, and code review",
+  "summary": "Once a single agent works well, the next step is to run several at once, or let one work while you're away: one worktree per task, headless mode in CI, and the agent as a first-pass code reviewer. This lesson covers how, plus the five questions to answer before anything runs unattended.",
+  "ai_summary": "This lesson is about putting coding agents into your engineering workflow. For parallel work, give each task its own Git worktree; Claude Code's /batch splits large changes into 5 to 30 units, each with its own PR. For automation, run headless (claude -p, codex exec), grant the least privilege you can, and set turn and spend caps. In GitHub Actions, keep secrets away from steps that run repo code; Codex's example splits \"run the agent\" and \"open the PR\" into two jobs. Inside OpenAI, Codex reviews every PR, and GitHub warns that AI review both misses issues and flags false positives. Before anything runs unattended, answer five questions: what done means, how it checks itself, what it can touch, what stops it, and who signs off.",
+  "brief": [
+    "Parallelism: one worktree per task. Gitignored files and dependencies need separate setup.",
+    "Headless runs: claude -p, codex exec. Grant only the tools and permissions the job needs, and set turn and spend caps.",
+    "Secrets in CI: don't set them as job-level environment variables; the job that runs the agent is read-only, and the job that opens the PR doesn't get the key.",
+    "AI review is the first pass, not the last: it both misses issues and raises false positives. A person approves the merge."
+  ],
+  "readMinutes": 14,
+  "tutorial": {
+    "series": "ai-coding",
+    "level": "Professional"
+  },
+  "sections": [
+    {
+      "h": "Why run agents in parallel and unattended",
+      "blocks": [
+        {
+          "p": "OpenAI's Codex best practices list a few common mistakes, and two of them are exactly this lesson's theme: **treating it as something to supervise step by step instead of running it alongside your own work**; and **running several tasks against the same files at once without Git worktrees**. The first is waste; the second is the cost of doing parallelism wrong."
+        },
+        {
+          "p": "One more item from that list matters here: **scheduling it before it runs reliably by hand.** Together, those three set the order for this lesson: first learn to parallelize safely, then automate it, then let it take part in review."
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "New here? Four terms first.",
+            "list": [
+              "**Worktree**: a separate checkout of the same Git repository. Each one can work on a different branch without interfering, while sharing the same repository history.",
+              "**CI**: continuous integration. The pipeline that automatically runs tests and checks every time you push, such as GitHub Actions.",
+              "**Headless mode**: no chat interface. You pass a task on the command line, it finishes, and exits. This is what scripts and CI use.",
+              "**PR (pull request)**: a request to have changes from a branch reviewed and then merged into the main branch."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Parallelism: one worktree per task",
+      "blocks": [
+        {
+          "p": "Two agents editing the same file at once will overwrite each other. The fix is **a separate checkout per task**. Several tools now build worktrees in as a native feature:"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How the tools handle parallelism",
+            "subtitle": "Compiled from each vendor's docs; the latest docs take precedence.",
+            "columns": [
+              "Tool",
+              "How it parallelizes",
+              "Watch out for"
+            ],
+            "rows": [
+              [
+                "Claude Code",
+                "claude -w <name> starts a session in a new worktree; the desktop app can run sessions side by side; cloud sessions run in the cloud.",
+                "A new worktree doesn't include gitignored files (such as .env), and dependencies aren't installed; list small files to copy in .worktreeinclude."
+              ],
+              [
+                "OpenAI Codex",
+                "Use worktrees in the app to run multiple tasks; you can also hand them to the cloud.",
+                "The docs list \"parallel work on the same files without worktrees\" as a common mistake."
+              ],
+              [
+                "GitHub Copilot",
+                "The Copilot app manages multiple sessions across local repos, worktrees, and cloud sandboxes; cloud agents pick up issues and open their own branches.",
+                "Cloud agents can only push to one branch."
+              ]
+            ]
+          }
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "No tools required: create two worktrees with plain Git",
+            "subtitle": "Illustrative: generic Git commands written for this site; replace paths and branch names with your own.",
+            "lang": "bash",
+            "code": "# In your repo directory, create one worktree for each of two tasks, each on its own new branch\ngit worktree add ../app-login -b feat/login\ngit worktree add ../app-export -b feat/export\n\n# Start an agent in each of the two directories; they won't interfere.\n# Clean up after the work is merged.\ngit worktree remove ../app-login"
+          }
+        },
+        {
+          "list": [
+            "**Hand large mechanical changes to batch mode**: Claude Code's /batch splits a change that spans many files (such as \"migrate every API endpoint to the new response format\") into 5 to 30 units and shows you the plan; after you approve, each unit gets its own worktree and opens a PR or reports its results.",
+            "**Clean up worktrees you create in scripts yourself**: Claude Code's docs note that runs started with claude -p --worktree won't ask before exiting, so delete them with git worktree remove.",
+            "**A second session is the cheapest independent reviewer**: one session writes, a second session that hasn't seen the work reviews, and you paste the findings back into the first session. (Lesson 6 covers why independent review is more reliable.)"
+          ]
+        },
+        {
+          "callout": {
+            "kind": "myth",
+            "title": "Common misconception: the more agents you start, the faster you finish.",
+            "text": "Parallelism moves the bottleneck from writing to reviewing: five agents hand you five PRs, and you have to review all five. Cost rises too: Claude Code's docs say a team of agents in plan mode uses roughly 7x the tokens of a normal session, because each member has its own context window. Start with two parallel tasks, confirm you can keep up with review, then add more."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Scripts and CI: headless runs",
+      "blocks": [
+        {
+          "p": "Headless mode is one-shot: give it a task, it runs, then exits. claude -p from Claude Code and codex exec from Codex are how each one drops into CI jobs, Git hooks, and shell loops. The difference is the default permissions:"
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "Headless runs in both tools: least privilege and set limits",
+            "subtitle": "Illustrative: flags follow the Claude Code and Codex docs; task text is written for this site.",
+            "lang": "bash",
+            "code": "# Claude Code: pre-approve these tools, deny everything else, cap at 20 turns\nclaude --bare -p \"Fix the failing tests in tests/stats.test.js. Reply OK or FAIL when done.\" \\\n  --allowedTools \"Read,Edit,Bash(npm test *)\" \\\n  --permission-mode dontAsk \\\n  --max-turns 20\n\n# Codex: codex exec runs in a read-only sandbox by default; to change files, explicitly grant write access to the workspace.\ncodex exec --sandbox workspace-write \"Fix the failing tests in tests/stats.test.js\""
+          }
+        },
+        {
+          "list": [
+            "**Least privilege**: Codex's docs say codex exec is read-only by default, and automation should use only the minimal permissions the workflow needs. Claude Code pre-approves tools with --allowedTools, and --permission-mode dontAsk rejects most other calls that would otherwise prompt.",
+            "**Use --bare**: Claude Code's docs recommend adding --bare to script invocations to skip auto-discovery of hooks, skills, MCP servers, and instruction files in the repo and your home directory. Without it, -p runs hooks from project settings and connects to servers in .mcp.json - even in a folder you never trusted, it won't show a trust dialog. That's the previous lesson's point: the repository itself can be untrustworthy.",
+            "**Set caps**: --max-turns limits turns and --max-budget-usd limits spend; with --output-format json, the result includes an estimated cost for the run.",
+            "**Try a small batch first**: Claude Code's docs suggest testing on three files before a batch run, seeing what breaks, fixing the prompt, then running the rest."
+          ]
+        },
+        {
+          "p": "When this goes into GitHub Actions, secrets are the main risk. OpenAI's Codex docs show a structure worth copying:"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "CI auto-fix: run the agent and open the PR as two separate jobs",
+            "subtitle": "Schematic: flow based on the GitHub Actions example in the OpenAI Codex non-interactive mode docs.",
+            "steps": [
+              {
+                "name": "Trigger",
+                "tool": "Main CI fails",
+                "desc": "After the main pipeline reports an error, trigger a follow-up workflow."
+              },
+              {
+                "name": "Prepare",
+                "tool": "Read-only checkout",
+                "desc": "Check out the failing commit; dependency-install steps don't get the API key."
+              },
+              {
+                "name": "Run agent",
+                "tool": "contents: read",
+                "desc": "Run through the official Action; the key is used via a proxy and isn't exposed to other steps."
+              },
+              {
+                "name": "Save patch",
+                "tool": "Artifact",
+                "desc": "Store the changes as a patch file; this job stops here."
+              },
+              {
+                "name": "Open PR",
+                "tool": "A separate job",
+                "desc": "This job has write access to the repo, but it doesn't get the API key."
+              }
+            ]
+          }
+        },
+        {
+          "p": "Claude Code also has an official GitHub Action: mention @claude in an issue or PR and it can analyze, change code, and push commits. When you set it up with /install-github-app, it stores credentials as a **repository secret**, not in the workflow file."
+        }
+      ]
+    },
+    {
+      "h": "Five questions before unattended runs",
+      "blocks": [
+        {
+          "p": "Claude Code's best practices put it this way: when you're watching, missing context isn't a big deal - you'll notice within a message or two and tell it. But in a run you start before bed, nobody tells it, and you find out the next morning **it spent all night building on a wrong assumption**. So before letting go, walk through these points for the specific task:"
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "Before letting it run on its own, walk through these five questions",
+            "subtitle": "Adapted from the Claude Code best practices section on running Claude unattended.",
+            "items": [
+              {
+                "title": "Does it know what \"done\" looks like?",
+                "desc": "A goal condition, a spec file, or a failing test it must make pass."
+              },
+              {
+                "title": "Can it check its own work?",
+                "desc": "A test suite, a hook that runs when it wants to finish, some review step."
+              },
+              {
+                "title": "What is it allowed to touch?",
+                "desc": "Permission rules, a sandbox, a worktree, the one branch it can push to."
+              },
+              {
+                "title": "What will make it stop?",
+                "desc": "Turn limit, spend cap, account spending limits."
+              },
+              {
+                "title": "Where does the result go, and who signs off?",
+                "desc": "A PR, a comment, or a summary; a person approves merge, deploy, and anything else that can't be undone."
+              }
+            ]
+          }
+        },
+        {
+          "list": [
+            "**Triggers**: Claude Code can repeat a task on an interval with /loop, or schedule a cloud routine with /schedule that runs even when your laptop is closed. You can also trigger it from events such as a CI failure or a new PR.",
+            "**Protect main first**: the docs recommend adding GitHub branch protections on main that the task can't bypass before letting a cloud routine run continuously. For any new task, watch its first few runs before trusting it unattended.",
+            "**Copilot's cloud-agent guardrails are a useful model**: Actions workflows triggered by its PRs won't run until someone with write access approves them; it can only push to new branches prefixed copilot/ or the current PR's branch."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Code review: AI first, human last",
+      "blocks": [
+        {
+          "p": "OpenAI's Codex best practices say that **inside OpenAI, Codex reviews every PR**. You can set it to review automatically, or only when someone @-mentions Codex in a PR. Claude Code's GitHub Action has a ready-made review workflow that posts each finding as an inline comment on the PR and skips draft PRs. GitHub's Copilot code review sits right in the PR: click once to ask it to review."
+        },
+        {
+          "p": "GitHub's Copilot Agents application card spells out the limits clearly, and they apply to every vendor:"
+        },
+        {
+          "list": [
+            "**It misses issues**: especially on large or complex changes, it may not find everything, so pair it with **careful human review**.",
+            "**It raises false positives**: it may flag problems that don't exist or misread the code. Judge each suggestion before accepting it.",
+            "**Review agent-written code before merging**: cloud agents generate code based on issue or comment content, and that code may expose sensitive information or introduce vulnerabilities."
+          ]
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Already past the basics? Make review consistent and less noisy.",
+            "text": "Put the team's review checklist in an instructions file (Copilot code review respects the repo's custom instructions - covered in Lesson 7). Review prompts should check against requirements, report only issues that affect correctness, and skip style (that Lesson 6 prompt). Also watch background costs: Claude Code's docs note that /loop, goal checks, and its own subagents keep making requests even when you aren't typing."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Stuck? Prompts to send to the AI",
+      "blocks": [
+        {
+          "say": {
+            "title": "Sample prompts written for this lesson; replace the placeholders with your own details.",
+            "items": [
+              {
+                "when": "To run several agents in parallel",
+                "text": "Split these tasks into groups so that no two groups touch the same files. For each group, give a branch name and the list of files to change, and flag anything with conflict risk."
+              },
+              {
+                "when": "Before running it unattended",
+                "text": "This task will run unattended. First answer five questions: What does done look like? How will you check your own work? What are you allowed to touch? What will make you stop? Where does the result go, and who signs off?"
+              },
+              {
+                "when": "To make it a first-pass reviewer",
+                "text": "Review this PR against the requirements in the issue. Report only issues that affect correctness or security; for each one, give the location and reason. Skip code style."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Practice and self-test",
+      "blocks": [
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "Practice: give your project an \"auto-patch on failure\" pipeline.",
+            "text": "1. Start by hand: in a terminal, use headless mode to fix a test you've deliberately broken. Grant only read, edit, and test-running permissions, cap it at 20 turns, and confirm it can fix it reliably. 2. Run the five questions against this task and write down the answers. 3. Add branch protection to main on GitHub. 4. Build a workflow using the \"two jobs\" structure: the agent job is read-only and only produces a patch; the PR-opening job doesn't get the key. Put the secret in the repository Secrets. 5. Push a commit that is designed to fail and see whether it opens a PR for you to review."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Two agents need to work on two features in the same project at the same time. What's the safest setup?",
+            "options": [
+              "Have them take turns editing in the same directory.",
+              "Give each task its own Git worktree.",
+              "Make the second wait until the first is completely done."
+            ],
+            "answer": 1,
+            "why": "A worktree gives each task an isolated checkout, so they don't overwrite each other. Codex's docs list \"parallel work on the same files without worktrees\" as a common mistake."
+          }
+        },
+        {
+          "quiz": {
+            "q": "When running a coding agent in GitHub Actions, how should the API key be stored?",
+            "options": [
+              "Set it as a job-level environment variable so every step can use it.",
+              "Write it into the workflow file.",
+              "Put it in repository Secrets and give it only to the step that needs it; the PR-opening job doesn't get it."
+            ],
+            "answer": 2,
+            "why": "A job-level environment variable can be read by build scripts, dependency hooks, or even a compromised Action in the same job. Only the step that needs it should get it."
+          }
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Claude Code best practices",
+      "publisher": "Anthropic",
+      "date": "2026-12-10",
+      "url": "https://code.claude.com/docs/zh-CN/best-practices"
+    },
+    "more": [
+      {
+        "label": "Anthropic: Run Claude Code programmatically",
+        "url": "https://code.claude.com/docs/en/headless"
+      },
+      {
+        "label": "Anthropic: Claude Code GitHub Actions",
+        "url": "https://code.claude.com/docs/en/github-actions"
+      },
+      {
+        "label": "Anthropic: Manage costs effectively",
+        "url": "https://code.claude.com/docs/en/costs"
+      },
+      {
+        "label": "OpenAI: Codex Best practices",
+        "url": "https://learn.chatgpt.com/guides/best-practices"
+      },
+      {
+        "label": "OpenAI: Codex Non-interactive mode",
+        "url": "https://learn.chatgpt.com/docs/non-interactive-mode"
+      },
+      {
+        "label": "GitHub: Application card: GitHub Copilot Agents",
+        "url": "https://docs.github.com/en/copilot/responsible-use/agents"
+      }
+    ],
+    "note": "Sample commands, configs, and checklists are illustrative and written for this site; swap in your own project. These tools change quickly, so buttons and commands should be checked against each vendor's latest docs (this lesson was checked on Dec. 10, 2026). Disclosure: this lesson cites Anthropic's official Claude Code documentation; this site is produced with help from Anthropic's Claude. We compared equivalent OpenAI and GitHub docs, and the practices apply across tools, with specific commands subject to each vendor's docs."
+  },
+  "claims": [
+    {
+      "text": "Claude Code's /batch splits large mechanical changes into 5 to 30 units",
+      "value": "5 to 30",
+      "source_url": "https://code.claude.com/docs/zh-CN/best-practices",
+      "quote": "会将工作拆分为 5 到 30 个单元并向您展示计划",
+      "as_written": "5 to 30 units"
+    },
+    {
+      "text": "Inside OpenAI, Codex reviews every PR",
+      "value": "100%",
+      "source_url": "https://learn.chatgpt.com/guides/best-practices",
+      "quote": "At OpenAI, Codex reviews 100% of PRs.",
+      "as_written": "every PR"
+    },
+    {
+      "text": "A team of agents in plan mode uses about 7x the tokens of a normal session",
+      "value": "7x",
+      "source_url": "https://code.claude.com/docs/en/costs",
+      "quote": "Agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode",
+      "as_written": "7x"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "cd3d9ec521f6f395"
+}
