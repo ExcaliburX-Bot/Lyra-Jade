@@ -68,56 +68,80 @@ const LAB_SCOPE = [
   { label: "自动查订单和物流并汇总", impact: 4, effort: 3 }, { label: "自动分类定级", impact: 3, effort: 2 },
   { label: "拟回复初稿", impact: 4, effort: 2 }, { label: "AI 判断责任并给赔付方案", impact: 5, effort: 5 }];
 const LAB_TEMP = { prompt: "今天天气很", words: [["好", 3.2], ["热", 2.4], ["冷", 2], ["不错", 1.6], ["闷", 0.8], ["适合晒被子", -0.2]] };
-const k1 = n => n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)} 万` : n.toLocaleString("en-US");
+const LAB_TEMP_EN = { prompt: "The weather today is", words: [["nice", 3.2], ["hot", 2.4], ["cold", 2], ["lovely", 1.6], ["muggy", 0.8], ["perfect for laundry", -0.2]] };
+const LAB_T = {
+  zh: { rounds: '同一个对话聊了 <b data-o="r">10</b> 轮', roundsAria: "对话轮数", log: "中途粘贴了一大段报错日志", files: "让它读进了整个项目的文件", compact: "压缩对话", clear: "开新对话",
+    lgRules: "规则和说明文件", lgChat: "对话历史", lgLog: "报错日志", lgFiles: "读进来的文件", now: "这一轮回答前要读", share: "规则在这一桌里占", sum: "从第 1 轮到现在累计处理", sumNote: "token（每轮都重读整段）",
+    shOk: "一眼就能看到", shMid: "开始被摊薄", shBad: "淹没在一大堆内容里",
+    mBad: "规则只占一小角了。试试「压缩对话」或「开新对话」，看看规则的占比怎么变。", mBig: "日志和整个项目的文件很占地方：只给这次要用的那几个文件，日志交给子智能体去看。", mGrow: "每多聊一轮，下一轮要重读的内容就多一截。",
+    mCompact: "压缩后对话变成一份摘要，规则又显眼了。但摘要可能丢掉早期的细节：开头叮嘱过的规矩，最好写进说明文件。", mClear: "新对话从干净的桌面开始。需要接着上次干，就让它先读进度文件，而不是靠旧对话的记忆。",
+    pLabel: "单次成功率", pAria: "单次成功率", kLabel: k => `跑 <b data-o="k">${k}</b> 次`, kAria: "次数", atT: "pass@k：至少成功一次", atN: "适合出几个备选、挑一个能用的", hatT: "pass^k：每一次都成功", hatN: "适合直接面对客户、每次都得可靠", chartAria: "k 从 1 到 10 时两条曲线的变化",
+    k1Msg: "只跑一次时，两个数一样，就是单次成功率。往右拖“跑几次”，看它们怎么分开。", kMsg: (p, k, h) => `单次 ${p} 听起来不错，但连跑 ${k} 次每次都对的概率只有 ${h}。面对客户的系统，要看的是这个数。`,
+    impact: "影响", effort: "投入", ofImpact: l => `${l}的影响`, ofEffort: l => `${l}的投入`, quadAria: "影响和投入四象限",
+    q1: "快速见效：适合起步", q2: "大机会：有了基础再做", q3: "员工自己用 AI 解决", q4: "先放下", ql1: "快速见效", ql2: "大机会", ql3: "员工自己用", ql4: "先放下", axE: "投入 →", axI: "影响 →",
+    next: "模型要接着写：", temp: "温度", draw: "抽一次", draw10: "连抽 10 次", reset: "清空", drawn: "抽到的：", none: "还没抽", sep: "、", ns: "这是一个互动示意，需要开启 JavaScript。" },
+  en: { rounds: 'Same chat, <b data-o="r">10</b> turns so far', roundsAria: "Turns", log: "Pasted a long error log midway", files: "Had it read every file in the project", compact: "Compact the chat", clear: "Start a new chat",
+    lgRules: "Rules and instruction files", lgChat: "Chat history", lgLog: "Error log", lgFiles: "Files it read", now: "To read before this reply", share: "Rules' share of the desk", sum: "Processed since turn 1", sumNote: "tokens (the whole desk is re-read every turn)",
+    shOk: "easy to spot", shMid: "starting to thin out", shBad: "buried under everything else",
+    mBad: "The rules are now a small corner of the desk. Try Compact or New chat and watch their share change.", mBig: "Logs and whole-project files take a lot of room: give it only the files this task needs, and hand logs to a subagent.", mGrow: "Every extra turn adds more for the next turn to re-read.",
+    mCompact: "After compacting, the chat becomes a summary and the rules stand out again. But a summary can drop early details: rules you set at the start belong in an instruction file.", mClear: "A new chat starts with a clean desk. To pick up where you left off, have it read a progress file instead of relying on the old chat.",
+    pLabel: "Single-run success rate", pAria: "Single-run success rate", kLabel: k => `Run it <b data-o="k">${k}</b> times`, kAria: "Number of runs", atT: "pass@k: at least one success", atN: "Good when you generate options and keep one", hatT: "pass^k: every run succeeds", hatN: "What matters when customers rely on every run", chartAria: "How both curves change as k goes from 1 to 10",
+    k1Msg: "With a single run, both numbers are the same: the single-run success rate. Drag the runs slider right and watch them split.", kMsg: (p, k, h) => `${p} per run sounds good, but the chance of getting all ${k} runs right is only ${h}. For customer-facing systems, this is the number to watch.`,
+    impact: "Impact", effort: "Effort", ofImpact: l => `Impact of ${l}`, ofEffort: l => `Effort of ${l}`, quadAria: "Impact vs effort quadrant",
+    q1: "Quick win: start here", q2: "Big bet: once you have a base", q3: "Staff can solve it with AI themselves", q4: "Set aside", ql1: "Quick wins", ql2: "Big bets", ql3: "Self-serve", ql4: "Set aside", axE: "Effort →", axI: "Impact →",
+    next: "The model continues: ", temp: "Temperature", draw: "Sample once", draw10: "Sample 10 times", reset: "Clear", drawn: "Sampled: ", none: "Nothing yet", sep: ", ", ns: "This is an interactive demo and needs JavaScript." }
+};
+const LT = () => LAB_T[LANG] || LAB_T.zh;
+const k1 = n => LANG === "en" ? (n >= 1e4 ? `${(n / 1e3).toFixed(0)}k` : n.toLocaleString("en-US")) : n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)} 万` : n.toLocaleString("en-US");
 const pctS = (x, d = 0) => `${(x * 100).toFixed(d)}%`;
 const LAB_HTML = {
   ctx: f => `<div class="lab lab-ctx" data-lab="ctx" data-cfg="${esc(JSON.stringify({ ...LAB_CTX, ...(f.cfg || {}) }))}">
     <div class="lab-ctl">
-      <label class="lab-range"><span>同一个对话聊了 <b data-o="r">10</b> 轮</span><input type="range" min="1" max="60" value="10" data-i="r" aria-label="对话轮数"></label>
-      <label class="lab-chk"><input type="checkbox" data-i="log"> 中途粘贴了一大段报错日志</label>
-      <label class="lab-chk"><input type="checkbox" data-i="files"> 让它读进了整个项目的文件</label>
-      <div class="lab-btns"><button type="button" data-a="compact">压缩对话</button><button type="button" data-a="clear">开新对话</button></div>
+      <label class="lab-range"><span>${LT().rounds}</span><input type="range" min="1" max="60" value="10" data-i="r" aria-label="${LT().roundsAria}"></label>
+      <label class="lab-chk"><input type="checkbox" data-i="log"> ${LT().log}</label>
+      <label class="lab-chk"><input type="checkbox" data-i="files"> ${LT().files}</label>
+      <div class="lab-btns"><button type="button" data-a="compact">${LT().compact}</button><button type="button" data-a="clear">${LT().clear}</button></div>
     </div>
     <div class="lab-out">
       <div class="lab-stack" data-o="stack" aria-hidden="true"></div>
-      <ul class="lab-legend"><li><i class="s-rules"></i>规则和说明文件</li><li><i class="s-chat"></i>对话历史</li><li><i class="s-log"></i>报错日志</li><li><i class="s-files"></i>读进来的文件</li></ul>
+      <ul class="lab-legend"><li><i class="s-rules"></i>${LT().lgRules}</li><li><i class="s-chat"></i>${LT().lgChat}</li><li><i class="s-log"></i>${LT().lgLog}</li><li><i class="s-files"></i>${LT().lgFiles}</li></ul>
       <div class="lab-nums">
-        <div><small>这一轮回答前要读</small><b data-o="now">—</b><em>token</em></div>
-        <div><small>规则在这一桌里占</small><b data-o="share">—</b><em data-o="shareNote"></em></div>
-        <div><small>从第 1 轮到现在累计处理</small><b data-o="sum">—</b><em>token（每轮都重读整段）</em></div>
+        <div><small>${LT().now}</small><b data-o="now">—</b><em>token</em></div>
+        <div><small>${LT().share}</small><b data-o="share">—</b><em data-o="shareNote"></em></div>
+        <div><small>${LT().sum}</small><b data-o="sum">—</b><em>${LT().sumNote}</em></div>
       </div>
       <p class="lab-msg" data-o="msg" aria-live="polite"></p>
     </div></div>`,
   passk: f => `<div class="lab lab-passk" data-lab="passk">
     <div class="lab-ctl">
-      <label class="lab-range"><span>单次成功率 <b data-o="p">75%</b></span><input type="range" min="50" max="99" value="${Number(f.p) || 75}" data-i="p" aria-label="单次成功率"></label>
-      <label class="lab-range"><span>跑 <b data-o="k">3</b> 次</span><input type="range" min="1" max="10" value="${Number(f.k) || 3}" data-i="k" aria-label="次数"></label>
+      <label class="lab-range"><span>${LT().pLabel} <b data-o="p">75%</b></span><input type="range" min="50" max="99" value="${Number(f.p) || 75}" data-i="p" aria-label="${LT().pAria}"></label>
+      <label class="lab-range"><span>${LT().kLabel(3)}</span><input type="range" min="1" max="10" value="${Number(f.k) || 3}" data-i="k" aria-label="${LT().kAria}"></label>
     </div>
     <div class="lab-out">
       <div class="lab-nums lab-nums2">
-        <div class="lab-at"><small>pass@k：至少成功一次</small><b data-o="at">—</b><em>适合出几个备选、挑一个能用的</em></div>
-        <div class="lab-hat"><small>pass^k：每一次都成功</small><b data-o="hat">—</b><em>适合直接面对客户、每次都得可靠</em></div>
+        <div class="lab-at"><small>${LT().atT}</small><b data-o="at">—</b><em>${LT().atN}</em></div>
+        <div class="lab-hat"><small>${LT().hatT}</small><b data-o="hat">—</b><em>${LT().hatN}</em></div>
       </div>
-      <svg class="lab-chart" viewBox="0 0 320 150" data-o="chart" role="img" aria-label="k 从 1 到 10 时两条曲线的变化"></svg>
+      <svg class="lab-chart" viewBox="0 0 320 150" data-o="chart" role="img" aria-label="${LT().chartAria}"></svg>
       <p class="lab-msg" data-o="msg" aria-live="polite"></p>
     </div></div>`,
   scope: f => { const items = f.items?.length ? f.items : LAB_SCOPE;
     return `<div class="lab lab-scope" data-lab="scope">
     <div class="lab-ctl lab-rows">${items.map((it, i) => `<div class="lab-row" data-row="${i}"><b><i>${i + 1}</i>${esc(it.label)}</b>
-      <label><span>影响</span><input type="range" min="1" max="5" value="${Number(it.impact) || 3}" data-i="impact" aria-label="${esc(it.label)}的影响"><em data-o="impact">${Number(it.impact) || 3}</em></label>
-      <label><span>投入</span><input type="range" min="1" max="5" value="${Number(it.effort) || 3}" data-i="effort" aria-label="${esc(it.label)}的投入"><em data-o="effort">${Number(it.effort) || 3}</em></label>
+      <label><span>${LT().impact}</span><input type="range" min="1" max="5" value="${Number(it.impact) || 3}" data-i="impact" aria-label="${LT().ofImpact(esc(it.label))}"><em data-o="impact">${Number(it.impact) || 3}</em></label>
+      <label><span>${LT().effort}</span><input type="range" min="1" max="5" value="${Number(it.effort) || 3}" data-i="effort" aria-label="${LT().ofEffort(esc(it.label))}"><em data-o="effort">${Number(it.effort) || 3}</em></label>
       <small data-o="q"></small></div>`).join("")}</div>
-    <div class="lab-out"><svg class="lab-quad" viewBox="0 0 300 300" data-o="quad" role="img" aria-label="影响和投入四象限"></svg></div></div>`; },
-  temp: f => { const c = f.cfg || LAB_TEMP;
+    <div class="lab-out"><svg class="lab-quad" viewBox="0 0 300 300" data-o="quad" role="img" aria-label="${LT().quadAria}"></svg></div></div>`; },
+  temp: f => { const c = f.cfg || (LANG === "en" ? LAB_TEMP_EN : LAB_TEMP);
     return `<div class="lab lab-temp" data-lab="temp" data-cfg="${esc(JSON.stringify(c))}">
     <div class="lab-ctl">
-      <p class="lab-prompt">模型要接着写：<b>${esc(c.prompt)}</b><span class="lab-blank">＿＿</span></p>
-      <label class="lab-range"><span>温度 <b data-o="t">1.0</b></span><input type="range" min="1" max="20" value="10" data-i="t" aria-label="温度"></label>
-      <div class="lab-btns"><button type="button" data-a="draw">抽一次</button><button type="button" data-a="draw10">连抽 10 次</button><button type="button" data-a="reset">清空</button></div>
+      <p class="lab-prompt">${LT().next}<b>${esc(c.prompt)}</b><span class="lab-blank">＿＿</span></p>
+      <label class="lab-range"><span>${LT().temp} <b data-o="t">1.0</b></span><input type="range" min="1" max="20" value="10" data-i="t" aria-label="${LT().temp}"></label>
+      <div class="lab-btns"><button type="button" data-a="draw">${LT().draw}</button><button type="button" data-a="draw10">${LT().draw10}</button><button type="button" data-a="reset">${LT().reset}</button></div>
     </div>
     <div class="lab-out">
       <div class="lab-probs" data-o="probs">${c.words.map(([w]) => `<div class="lab-pr"><span>${esc(w)}</span><i><b></b></i><em></em></div>`).join("")}</div>
-      <p class="lab-draws"><small>抽到的：</small><span data-o="draws">还没抽</span></p>
+      <p class="lab-draws"><small>${LT().drawn}</small><span data-o="draws">${LT().none}</span></p>
     </div></div>`; }
 };
 function setupLab(fig) {
@@ -135,14 +159,14 @@ function setupLab(fig) {
       $o("stack").innerHTML = parts.filter(p => p[1]).map(([k, v]) => `<span class="s-${k}" style="flex:${v}"></span>`).join("");
       $o("r").textContent = r; $o("now").textContent = k1(now); $o("sum").textContent = k1(sum);
       const sh = C.rules / now; $o("share").textContent = pctS(sh, sh < .1 ? 1 : 0);
-      $o("shareNote").textContent = sh > .3 ? "一眼就能看到" : sh > .1 ? "开始被摊薄" : "淹没在一大堆内容里";
+      $o("shareNote").textContent = sh > .3 ? LT().shOk : sh > .1 ? LT().shMid : LT().shBad;
       box.dataset.level = sh > .3 ? "ok" : sh > .1 ? "mid" : "bad";
-      $o("msg").textContent = msg || (sh <= .1 ? "规则只占一小角了。试试「压缩对话」或「开新对话」，看看规则的占比怎么变。" : log || files ? "日志和整个项目的文件很占地方：只给这次要用的那几个文件，日志交给子智能体去看。" : "每多聊一轮，下一轮要重读的内容就多一截。");
+      $o("msg").textContent = msg || (sh <= .1 ? LT().mBad : log || files ? LT().mBig : LT().mGrow);
     };
     box.addEventListener("input", () => run());
     box.addEventListener("click", e => { const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
-      if (a === "compact") { compacted = true; base = +$i("r").value; $i("log").checked = $i("files").checked = false; run("压缩后对话变成一份摘要，规则又显眼了。但摘要可能丢掉早期的细节：开头叮嘱过的规矩，最好写进说明文件。"); }
-      if (a === "clear") { compacted = false; base = 0; $i("r").value = 1; $i("log").checked = $i("files").checked = false; run("新对话从干净的桌面开始。需要接着上次干，就让它先读进度文件，而不是靠旧对话的记忆。"); } });
+      if (a === "compact") { compacted = true; base = +$i("r").value; $i("log").checked = $i("files").checked = false; run(LT().mCompact); }
+      if (a === "clear") { compacted = false; base = 0; $i("r").value = 1; $i("log").checked = $i("files").checked = false; run(LT().mClear); } });
     run();
   }
   if (kind === "passk") {
@@ -156,14 +180,13 @@ function setupLab(fig) {
         <line class="cur" x1="${X(k)}" x2="${X(k)}" y1="10" y2="132"/>
         <polyline class="l-at" points="${line(n => 1 - (1 - p) ** n)}"/><polyline class="l-hat" points="${line(n => p ** n)}"/>
         <circle class="d-at" cx="${X(k)}" cy="${Y(at)}" r="4.5"/><circle class="d-hat" cx="${X(k)}" cy="${Y(hat)}" r="4.5"/>`;
-      $o("msg").textContent = k === 1 ? "只跑一次时，两个数一样，就是单次成功率。往右拖“跑几次”，看它们怎么分开。"
-        : `单次 ${pctS(p)} 听起来不错，但连跑 ${k} 次每次都对的概率只有 ${pctS(hat)}。面对客户的系统，要看的是这个数。`;
+      $o("msg").textContent = k === 1 ? LT().k1Msg : LT().kMsg(pctS(p), k, pctS(hat));
     };
     box.addEventListener("input", run); run();
   }
   if (kind === "scope") {
     const svg = $o("quad"), rows = [...box.querySelectorAll(".lab-row")];
-    const Q = (im, ef) => im >= 3 ? (ef <= 3 ? ["快速见效：适合起步", "q1"] : ["大机会：有了基础再做", "q2"]) : (ef <= 3 ? ["员工自己用 AI 解决", "q3"] : ["先放下", "q4"]);
+    const Q = (im, ef) => im >= 3 ? (ef <= 3 ? [LT().q1, "q1"] : [LT().q2, "q2"]) : (ef <= 3 ? [LT().q3, "q3"] : [LT().q4, "q4"]);
     /* 影响 3 分算高、投入 3 分算低（和课里的分法一致），所以 3 分画在中线靠“高影响 / 低投入”的一侧 */
     const PX = [0, 30, 80, 128, 205, 265], PY = [0, 270, 215, 128, 80, 32];
     const run = () => {
@@ -171,8 +194,8 @@ function setupLab(fig) {
         $o("impact", r).textContent = im; $o("effort", r).textContent = ef; const s = $o("q", r); s.textContent = q; s.className = c; return { i, x: PX[ef], y: PY[im], c }; });
       const seen = {};
       svg.innerHTML = `<rect class="qa q1" x="0" y="0" width="150" height="150"/><rect class="qa q2" x="150" y="0" width="150" height="150"/><rect class="qa q3" x="0" y="150" width="150" height="150"/><rect class="qa q4" x="150" y="150" width="150" height="150"/>
-        <text class="ql" x="8" y="18">快速见效</text><text class="ql" x="292" y="18" text-anchor="end">大机会</text><text class="ql" x="8" y="292">员工自己用</text><text class="ql" x="292" y="292" text-anchor="end">先放下</text>
-        <text class="ax" x="150" y="296" text-anchor="middle">投入 →</text><text class="ax" x="6" y="150" transform="rotate(-90 6 150)" text-anchor="middle" dy="6">影响 →</text>
+        <text class="ql" x="8" y="18">${LT().ql1}</text><text class="ql" x="292" y="18" text-anchor="end">${LT().ql2}</text><text class="ql" x="8" y="292">${LT().ql3}</text><text class="ql" x="292" y="292" text-anchor="end">${LT().ql4}</text>
+        <text class="ax" x="150" y="296" text-anchor="middle">${LT().axE}</text><text class="ax" x="6" y="150" transform="rotate(-90 6 150)" text-anchor="middle" dy="6">${LT().axI}</text>
         ${pts.map(p => { const key = p.x + "," + p.y, n = seen[key] = (seen[key] || 0) + 1, dx = (n - 1) * 16; return `<g class="pt ${p.c}"><circle cx="${p.x + dx}" cy="${p.y}" r="11"/><text x="${p.x + dx}" y="${p.y + 4}" text-anchor="middle">${p.i + 1}</text></g>`; }).join("")}`;
     };
     box.addEventListener("input", run); run();
@@ -183,7 +206,7 @@ function setupLab(fig) {
     const run = () => { const t = +$i("t").value / 10, ps = probs(), mx = Math.max(...ps);
       $o("t").textContent = t.toFixed(1);
       bars.forEach((b, i) => { b.querySelector("b").style.width = pctS(ps[i] / mx, 1); b.querySelector("em").textContent = pctS(ps[i], ps[i] < .01 ? 1 : 0); b.classList.toggle("lab-max", ps[i] === mx); });
-      $o("draws").textContent = draws.length ? draws.join("、") : "还没抽"; };
+      $o("draws").textContent = draws.length ? draws.join(LT().sep) : LT().none; };
     const draw = () => { const ps = probs(); let r = Math.random(), i = 0; while (i < ps.length - 1 && (r -= ps[i]) > 0) i++; draws.push(C.words[i][0]); if (draws.length > 30) draws = draws.slice(-30); };
     box.addEventListener("input", run);
     box.addEventListener("click", e => { const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
@@ -233,7 +256,7 @@ export const FIGS = {
   },
 
   /* 互动小工坊：见上面的 LAB_HTML 和 setupLab */
-  lab: f => (LAB_HTML[f.kind] || (() => ""))(f) + `<noscript><p class="lab-ns">这是一个互动示意，需要开启 JavaScript。</p></noscript>`,
+  lab: f => (LAB_HTML[f.kind] || (() => ""))(f) + `<noscript><p class="lab-ns">${LT().ns}</p></noscript>`,
 
   /* 代码块：highlight 是要高亮的行号（从 1 数） */
   code: f => {
@@ -305,7 +328,11 @@ const rich = s => math(esc(s)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(
 /* 小白版：任何块都可以带一个 plain（标题、比喻、可选的插图 site/assets/plain/<pic>.svg）。
    窄屏：放在对应块的下面。宽屏：放进正文左侧空白，用连接线指回对应的块；同一小节里挨得很近的几条（中间最多隔一块）合成一张卡 */
 let PLN = 0;
-const plainItem = (p, n) => { const pic = /^[a-z0-9-]{1,60}$/.test(p.pic || "") ? p.pic : "";
+/* 插图一般只用英文标注，中英文版共用。少数图里写了中文（构建时由 setPlainZh 告知），英文版里有 <pic>.en.svg 就换用，没有就不放图 */
+let PLAIN_ZH = new Set(), PLAIN_EN = new Set();
+export const setPlainZh = (zh, en = []) => { PLAIN_ZH = new Set(zh); PLAIN_EN = new Set(en); };
+const plainItem = (p, n) => { let pic = /^[a-z0-9-]{1,60}$/.test(p.pic || "") ? p.pic : "";
+  if (pic && LANG === "en" && PLAIN_ZH.has(pic)) pic = PLAIN_EN.has(pic) ? `${pic}.en` : "";
   return `<div class="pl-h"><span class="pl-k">${L().plain}</span>${p.title ? `<b>${esc(p.title)}</b>` : ""}</div>${pic ? `<img src="${ASSETS}plain/${pic}.svg" alt="${esc(p.alt || p.title || "")}" loading="lazy" width="240">` : ""}${p.text ? `<p>${rich(p.text)}</p>` : ""}`; };
 function block(b, grouped) {
   const h = block0(b);
@@ -425,6 +452,8 @@ function quickHtml(a, u) {
 }
 
 /* 文章正文：速览、小节目录、各小节（文字 + 图）、来源块 */
+/* 单独渲染图（如概念小词典里的小工坊）之前设定语言 */
+export const setFigLang = l => { LANG = l === "en" ? "en" : "zh"; };
 export function renderArticleBody(a, { lang = "zh", assets = "../assets/", gloss = null } = {}) {
   LANG = lang; ASSETS = assets; PLN = 0; GL = gloss; GL_USED = new Set();
   const s = a.sources || {}, u = L();

@@ -11,7 +11,8 @@
   var rm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   try { list = JSON.parse(localStorage.getItem(KEY)) || []; list.forEach(function (k) { read[k] = 1; }); } catch (e) {}
   try { localStorage.setItem("lj-last", JSON.stringify({ slug: slug, t: Date.now() })); } catch (e) {}
-  var NAME = { r: "读完这一课", q: "自测全对", p: "练手打卡" };
+  var EN = document.documentElement.lang === "en";
+  var NAME = EN ? { r: "Read this lesson", q: "Quiz all correct", p: "Practice done" } : { r: "读完这一课", q: "自测全对", p: "练手打卡" };
   function has(s) { return !!read[s + ":" + slug]; }
   function save(s) {
     var k = s + ":" + slug; if (read[k]) return false;
@@ -28,7 +29,7 @@
   var tt = 0;
   function say(s) {
     var n = count();
-    toast.innerHTML = '<i aria-hidden="true">★</i><b>+1 ' + NAME[s] + "</b><span>这一关 " + n + " / 3 颗星" + (n === 3 ? "，满星！" : "") + "</span>";
+    toast.innerHTML = '<i aria-hidden="true">★</i><b>+1 ' + NAME[s] + "</b><span>" + (EN ? "This level: " + n + " / 3 stars" + (n === 3 ? ". All stars!" : "") : "这一关 " + n + " / 3 颗星" + (n === 3 ? "，满星！" : "")) + "</span>";
     toast.classList.remove("on"); void toast.offsetWidth; toast.classList.add("on");
     clearTimeout(tt); tt = setTimeout(function () { toast.classList.remove("on"); }, 2600);
   }
@@ -48,7 +49,7 @@
       var h = end.querySelector("[data-qend-h]");
       if (h && has("r")) {
         var last = end.classList.contains("qend-last");
-        h.textContent = n === 3 ? (last ? "满星通关！这套课全部拿下" : "满星过关！") : (last ? "主线通关！" : "过关！") + "还差 " + (3 - n) + " 颗星就满星";
+        h.textContent = EN ? (n === 3 ? (last ? "Perfect clear! You finished the whole series" : "Level cleared with all stars!") : (last ? "Main track cleared! " : "Level cleared! ") + (3 - n) + " more star" + (3 - n === 1 ? "" : "s") + " for a perfect score") : (n === 3 ? (last ? "满星通关！这套课全部拿下" : "满星过关！") : (last ? "主线通关！" : "过关！") + "还差 " + (3 - n) + " 颗星就满星");
       }
     }
     if (prac) prac.classList.toggle("done", has("p"));
@@ -58,22 +59,22 @@
   var prac = null;
   document.querySelectorAll(".callout.co-takeaway").forEach(function (c) {
     var t = c.querySelector(".co-h b");
-    if (prac || !t || t.textContent.indexOf("练手") < 0) return;
+    if (prac || !t || !/练手|^\s*Practice/i.test(t.textContent)) return;
     prac = c; c.id = c.id || "practice"; c.classList.add("qprac");
     var b = document.createElement("button");
     b.type = "button"; b.className = "qprac-btn";
-    b.innerHTML = '<span class="qprac-a">我做完了，打卡 <i aria-hidden="true">★</i></span><span class="qprac-b">已打卡 ✓ 拿到练手星</span>';
+    b.innerHTML = EN ? '<span class="qprac-a">I did it, check in <i aria-hidden="true">★</i></span><span class="qprac-b">Checked in ✓ practice star earned</span>' : '<span class="qprac-a">我做完了，打卡 <i aria-hidden="true">★</i></span><span class="qprac-b">已打卡 ✓ 拿到练手星</span>';
     b.addEventListener("click", function () { earn("p"); });
     c.appendChild(b);
   });
-  if (!prac) document.querySelectorAll("[data-jump-practice]").forEach(function (a) { a.parentNode.textContent = "这一课没有练手框"; });
+  if (!prac) document.querySelectorAll("[data-jump-practice]").forEach(function (a) { a.parentNode.textContent = EN ? "No practice task in this lesson" : "这一课没有练手框"; });
 
   /* 自测：每道题都答对过，就拿自测星 */
   var quizzes = Array.prototype.slice.call(document.querySelectorAll(".quiz"));
   if (quizzes.length) {
     quizzes[0].id = quizzes[0].id || "quiz-start";
     quizzes.forEach(function (q) { q.addEventListener("click", function () { setTimeout(function () { if (quizzes.every(function (x) { return x.classList.contains("done"); })) earn("q"); }, 0); }); });
-  } else document.querySelectorAll("[data-jump-quiz]").forEach(function (a) { a.parentNode.textContent = "这一课没有自测题"; });
+  } else document.querySelectorAll("[data-jump-quiz]").forEach(function (a) { a.parentNode.textContent = EN ? "No quiz in this lesson" : "这一课没有自测题"; });
 
   /* 读完：过关卡进入屏幕 */
   if (end && "IntersectionObserver" in window) {

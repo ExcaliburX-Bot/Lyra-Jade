@@ -109,7 +109,7 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn"},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpTools"},{t:"nPrices",i:"grid",href:"prices.html",sec:"prices"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}

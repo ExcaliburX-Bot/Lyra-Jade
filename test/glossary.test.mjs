@@ -53,4 +53,7 @@ test("仓库里的词典没有问题，词条够用", () => {
   const g = loadGlossary(path.resolve("content/glossary.json"));
   assert.ok(g.terms.length >= 30);
   for (const t of g.terms) assert.ok(t.short.length <= 40, t.k);
+  const en = loadGlossary(path.resolve("content/glossary.en.json"));
+  assert.equal(en.terms.length, g.terms.length);
+  for (const t of en.terms) assert.ok(t.short.length <= 110, t.k);
 });
