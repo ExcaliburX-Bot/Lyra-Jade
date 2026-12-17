@@ -49,3 +49,12 @@ test("每套系列课都挂在边做边学的一个方向上", () => {
   const learn = JSON.parse(fs.readFileSync(path.join(ROOT, "content/learn.json"), "utf8"));
   for (const s of series) assert.ok(learn.goals.some(g => g.k === s.learn), `${s.k} 的 learn「${s.learn}」不是边做边学里的方向`);
 });
+
+test("英文课程标题统一前缀：<系列短名>, lesson N: <标题>", async () => {
+  const { tutorialTitleEn } = await import("../scripts/lib/tutorials.mjs");
+  const S = [{ k: "ai-ship", lessons: ["a", "b"] }, { k: "zz", title: "Other series", lessons: ["c"] }];
+  assert.equal(tutorialTitleEn("Launch lesson 2: Save every version", "b", S), "Ship and share, lesson 2: Save every version");
+  assert.equal(tutorialTitleEn("Lesson 1: after launch", "a", S), "Ship and share, lesson 1: After launch");
+  assert.equal(tutorialTitleEn("No prefix here", "c", S), "Other series, lesson 1: No prefix here");
+  assert.equal(tutorialTitleEn("Not a lesson", "x", S), "Not a lesson");
+});

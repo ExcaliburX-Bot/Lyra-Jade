@@ -91,3 +91,15 @@ export function seriesNavHtml(slug, series, { up = "../", goals = [], lang = "zh
   <div class="qend-act">${go}<a class="qend-map" href="${home}#course">${T.map}</a>${pv ? `<a class="qend-prev" href="${up}${esc(pv.href || `a/${pv.slug}.html`)}">${T.prev}</a>` : ""}</div>
 </section>`;
 }
+
+/* 英文版课程标题统一写成「<系列短名>, lesson N: <标题>」：翻译模型每次给的前缀不一样（Coding Lesson 7、Launch lesson 1……），
+   翻译完写文件前和 tools/tutorial/en_titles.mjs 都用这个函数统一 */
+export const SERIES_SHORT_EN = { "ai-coding": "Coding with AI", "ai-ship": "Ship and share", "image-basics": "Images with AI", "video-basics": "Video with AI", "voice-basics": "Voiceovers with AI", "fde": "FDE" };
+export function tutorialTitleEn(title, slug, series) {
+  const s = series.find(x => (x.lessons || []).includes(slug)); if (!s) return title;
+  const n = s.lessons.indexOf(slug) + 1, short = SERIES_SHORT_EN[s.k] || s.title;
+  const m = String(title).match(/^[^:：]{0,60}\blesson\s*\d+\s*[:：]\s*(.+)$/i);
+  let rest = (m ? m[1] : title).trim();
+  rest = rest.charAt(0).toUpperCase() + rest.slice(1);
+  return `${short}, lesson ${n}: ${rest}`;
+}
