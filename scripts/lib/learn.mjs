@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import { esc } from "../../site/assets/components.js";
 
-export const KINDS = ["官方指南", "官方文档", "官方教程", "官方课程", "官方长文", "官方练习", "开源课程", "开源教程", "开源仓库", "开源书", "开源书配套代码", "开源指南", "大学课程", "课程", "短课", "免费教程站", "图解长文", "交互演示", "视频", "X 帖子"];
+export const KINDS = ["官方指南", "深度长文", "研究论文", "调研报告", "安全清单", "法规", "官方文档", "官方教程", "官方课程", "官方长文", "官方练习", "开源课程", "开源教程", "开源仓库", "开源书", "开源书配套代码", "开源指南", "大学课程", "课程", "短课", "免费教程站", "图解长文", "交互演示", "视频", "X 帖子"];
 export const SITE_KINDS = new Set(["paper", "tutorial"]);   // a: 只能指向这两类，新闻不进边做边学
 const LANG = { zh: "中文", en: "英文", "zh-en": "中英" };
 
@@ -17,9 +17,9 @@ const LANG = { zh: "中文", en: "英文", "zh-en": "中英" };
 export const OLD_ROUTES = { "coding-agents": "coding", "agent-tools": "agent", "local-models": "local", "create-media": "image", "read-benchmarks": "llm-basics", "ai-for-science": "" };
 
 export function loadLearn(file) {
-  const empty = { goals: [], groups: [], checked: "" };
+  const empty = { goals: [], groups: [], checked: "", start: null };
   if (!fs.existsSync(file)) return empty;
-  try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return { goals: j.goals || [], groups: j.groups || [], checked: j.checked || "" }; } catch { return empty; }
+  try { const j = JSON.parse(fs.readFileSync(file, "utf8")); return { goals: j.goals || [], groups: j.groups || [], checked: j.checked || "", start: j.start || null }; } catch { return empty; }
 }
 
 /* 外部资料的稳定编号：读者点开过就记 u:<编号> */
@@ -58,6 +58,40 @@ export function groupGoals(goals, groups = []) {
 }
 
 /* 校验：返回问题清单（给构建警告和测试用） */
+/* 新手顺序：learn.json 的 start，跨方向挑出来的入门路线。每一步是一课（lesson）、一个方向（goal）或站内一页（page）；
+   课按「读完」算完成，方向和页面按点开过（ref，s:<名字>）算完成 */
+export function startProblems(start, { articles = [], goals = [] } = {}) {
+  if (!start) return [];
+  const out = [], A = new Map(articles.map(a => [a.slug, a])), G = new Set(goals.map(g => g.k)), R = new Set();
+  if (!start.title || !(start.steps || []).length) out.push("新手顺序缺标题或步骤");
+  for (const [i, st] of (start.steps || []).entries()) {
+    const at = `新手顺序第 ${i + 1} 步`;
+    if ([st.lesson, st.goal, st.page].filter(Boolean).length !== 1) out.push(`${at}：lesson、goal、page 只能写一个`);
+    if (st.lesson && A.get(st.lesson)?.category !== "tutorial") out.push(`${at}：课 ${st.lesson} 找不到或不是教程`);
+    if (st.goal && !G.has(st.goal)) out.push(`${at}：方向 ${st.goal} 不存在`);
+    if (!st.lesson && !/^s:[a-z0-9-]+$/.test(st.ref || "")) out.push(`${at}：不是课的步骤要写 ref（s:<名字>）`);
+    if (!st.lesson && !st.title) out.push(`${at}：缺标题`);
+    if (!st.why) out.push(`${at}：缺 why`);
+    const r = st.lesson ? `a:${st.lesson}` : st.ref; if (R.has(r)) out.push(`${at}：和前面的步骤重复`); R.add(r);
+  }
+  return out;
+}
+function startHtml(start, goals) {
+  const L = new Map(goals.flatMap(g => g.flat.filter(x => x.kind === "lesson").map(x => [x.href.slice(2, -5), { ...x, goal: g }])));
+  const G = new Map(goals.map(g => [g.k, g]));
+  const steps = start.steps.map(st => {
+    if (st.lesson) { const l = L.get(st.lesson); return l && { ref: `a:${st.lesson}`, href: l.href, title: shortTitle(l.title), why: st.why, kind: l.goal.title, time: `约 ${l.min} 分钟`, lesson: st.lesson }; }
+    if (st.goal) { const g = G.get(st.goal); return g && { ref: st.ref, href: `l/${g.k}.html`, title: st.title, why: st.why, kind: `方向 · ${g.title}`, time: st.time }; }
+    return { ref: st.ref, href: st.page, title: st.title, why: st.why, kind: st.kind || "", time: st.time };
+  }).filter(Boolean);
+  return `<section class="lr-start" id="start" data-start data-lessons="${steps.filter(x => x.lesson).map(x => esc(x.lesson)).join(" ")}">
+    <div class="lr-start-h"><div><span class="lr-start-k">第一次来？</span><h2>${esc(start.title)}</h2><p>${esc(start.desc)}</p></div>
+      <div class="lr-start-p"><div class="lr-bar"><b></b></div><span data-prog>还没开始</span></div></div>
+    <ol class="lr-steps">${steps.map((x, i) => `<li data-ref="${esc(x.ref)}"><a href="${esc(x.href)}" data-start-ref="${esc(x.ref)}">
+      <i>${i + 1}</i><small>${esc(x.kind)}${x.time ? ` · ${esc(x.time)}` : ""}</small><b>${esc(x.title)}</b><span>${esc(x.why)}</span><em class="lr-step-next">下一步</em></a></li>`).join("")}</ol>
+  </section>`;
+}
+
 export function learnProblems(goals, { articles = [], groups = [], series = [] } = {}) {
   const A = new Map(articles.map(a => [a.slug, a])), out = [];
   const keys = new Set(goals.map(g => g.k)), seenK = new Set();
@@ -112,7 +146,7 @@ const no = n => String(n).padStart(2, "0");
 const counts = g => [g.nLessons ? `${g.nLessons} 课` : "", g.nRes ? `${g.nRes} 份资料` : ""].filter(Boolean).join(" · ");
 const refs = g => esc(g.flat.map(x => x.key).join(" "));
 
-export function listingHtml(goals, { groups = [], paperTracks = [], checked = "" } = {}) {
+export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0, start = null } = {}) {
   const G = groupGoals(goals, groups);
   const nRes = goals.reduce((s, g) => s + g.nRes, 0), nLes = goals.reduce((s, g) => s + g.nLessons, 0);
   const series = goals.flatMap(g => g.course.map(s => ({ s, g })));
@@ -123,6 +157,8 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
     <h1>想学什么？<em>挑一个方向</em>，照着学、跟着做。</h1>
     <p class="lr-lede">每个方向先是我们自己写的课：一课只教一件事，有练手和自测；再往下是一份份打开核对过的官方文档、开源教程和论文精读，从入门排到进阶。不放新闻。学过的会打勾，只记在你自己的浏览器里。</p>
   </header>
+  ${glossary ? `<a class="lr-gl" href="glossary.html"><b>概念小词典</b><span>Token、上下文、MCP、蒙版……看不懂的词先来这里查，每个都告诉你在哪一课学透</span><em>${glossary} 个词 →</em></a>` : ""}
+  ${start?.steps?.length ? startHtml(start, goals) : ""}
   <div class="lr-resume" data-resume hidden><span class="lr-resume-i" aria-hidden="true">★</span><div><b data-resume-t></b><small data-resume-s></small></div><a class="btn lr-next" data-resume-go href="#">继续闯关 →</a></div>
   <nav class="lr-toc" aria-label="学习方向目录">${G.map(gr => `<div class="lr-toc-g">
     <a class="lr-toc-h" href="#g-${esc(gr.k)}"><b>${esc(gr.title)}</b>${gr.desc ? `<small>${esc(gr.desc)}</small>` : ""}</a>
