@@ -1,0 +1,337 @@
+{
+  "slug": "tut-fde-tools",
+  "category": "tutorial",
+  "publisher": "OpenAI · Anthropic · Industry practice",
+  "date": "2026-12-16",
+  "title": "FDE Lesson 7: Tools and system integration — putting AI to work",
+  "summary": "An AI that only chats can't get a workflow done; it needs to look up orders, create drafts, and send notifications. This lesson covers what tools are, how to design tools that work well for AI (not just wrapping existing APIs as-is), how to control how much information comes back, how to set permissions and keep logs, and what to do when a legacy system has no API.",
+  "ai_summary": "This lesson is about connecting AI to business systems. A tool is a function the model can call: it has a name, a description, and parameters; the model decides when to call it and what arguments to pass, and your code executes it and returns the result. Anthropic sees tools as a new contract between deterministic systems and non-deterministic agents, so don't design them the way you'd design an API for programmers. It suggests several principles: build only a few tools for key workflows instead of wrapping every endpoint; group tools with prefixes; return meaningful information rather than raw IDs; control output size with pagination, filtering, and truncation; and write tool descriptions the way you'd explain them to a new colleague. For permissions, separate read and write, grant only what's needed, and avoid what Simon Willison calls the \"lethal trifecta\".",
+  "brief": [
+    "A tool is a function the model can call: a name, a description, and parameters. The model decides whether and how to call it; your code does the execution.",
+    "Design tools for AI, not thin wrappers around existing APIs: fewer and better tools, combine them by task, return meaningful information, and control output size.",
+    "Write tool descriptions as if for a new colleague; parameter names should be self-explanatory, for example `order_id` instead of `id`.",
+    "Grant only the permissions needed, separate reads from writes, require confirmation for writes, and log every call. For legacy systems without an API, start with exports or read-only views."
+  ],
+  "readMinutes": 16,
+  "tutorial": {
+    "series": "fde",
+    "level": "Intermediate"
+  },
+  "sections": [
+    {
+      "h": "What is a tool?",
+      "blocks": [
+        {
+          "p": "The second gap from Lesson 2 is \"can't connect to systems\": the AI can only chat; it can't look up orders, update tickets, or send notifications. Tools close that gap."
+        },
+        {
+          "p": "A tool is a function the model can call. You tell the model: there is a tool called \"look up order context\"; here is what it does and it takes an order number. While working, the model itself decides whether to call it and what arguments to pass. Your code receives the request, actually queries the order system, then returns the result to the model, and the model continues. **The model only \"makes the request\"; your code does the actual work.** That also means what the model can do depends entirely on which tools you give it and how your code executes them.",
+          "plain": {
+            "title": "Tools are like a few authorization slips you give an assistant.",
+            "text": "You wouldn't hand a new assistant the admin password for every company system. You'd give them a few authorization slips: \"may look up orders,\" \"may draft a reply but not send it.\" When needed, they take the slip to the system, and the system acts only within that scope.",
+            "pic": "fde-tool-contract"
+          }
+        },
+        {
+          "p": "Anthropic has a way of putting it: traditional software is a contract between deterministic systems, where the same input always produces the same result. Tools are a new kind of contract between deterministic systems and non-deterministic agents. The model may call the wrong tool, pass the wrong parameters, fail to call the tool it should, or misread the result. So you can't write tools the way you'd write APIs for programmers."
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "What is MCP?",
+            "text": "MCP (Model Context Protocol) is an open standard that lets AI applications connect to tools and data sources in a consistent way. You can think of it as a universal plug for tools: integrate a system with MCP once, and any MCP-capable AI application can use it. Many companies' internal AI platforms also support connecting MCP services."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Principle 1: Few, focused tools — don't wrap every endpoint as-is",
+      "blocks": [
+        {
+          "p": "A common mistake Anthropic observes is wrapping every feature or endpoint of existing software into a tool as-is. The problem is that AI and programs are different: a program has plenty of memory and can iterate through every record; a model has limited context, and a tool that returns all records wastes precious attention on irrelevant information."
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "Same customer lookup, two designs",
+            "subtitle": "Design based on Anthropic's \"Writing effective tools for AI agents\"; amber marks the recommended design.",
+            "left": {
+              "label": "Wrap endpoints as-is",
+              "sub": "Three tools; the model has to piece the result together itself.",
+              "items": [
+                {
+                  "label": "`get_customer_by_id`: fetch a customer by ID.",
+                  "state": "base"
+                },
+                {
+                  "label": "`list_transactions`: list all transactions.",
+                  "state": "base"
+                },
+                {
+                  "label": "`list_notes`: list all notes.",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "Design around the task",
+              "sub": "One tool returns everything the task needs in one call.",
+              "items": [
+                {
+                  "label": "`get_customer_context`: compiles the customer's recent, relevant information.",
+                  "state": "hi"
+                },
+                {
+                  "label": "Return only the fields this task actually needs.",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "Same for the address book: instead of a \"list all contacts\" tool, build \"search contacts.\""
+          },
+          "plain": {
+            "title": "Don't make it flip through the whole address book.",
+            "text": "If you ask an assistant for Zhang San's phone number, you don't read the whole address book to them from page one; you turn straight to the Z page. Tools should also \"turn to that page\" for the model first.",
+            "pic": "fde-tool-design"
+          }
+        },
+        {
+          "p": "Anthropic's advice is: **start with a few tools for key workflows, tied to your evaluation tasks, then expand gradually.** Each tool should have a clear, independent purpose; if people can't say which tool to use in a given situation, the model won't do any better. When tools multiply, group them under prefixes by service or resource, such as `orders_search`, `orders_get_context`, to help the model see boundaries."
+        }
+      ]
+    },
+    {
+      "h": "Principle 2: Return meaningful information — and control how much of it comes back",
+      "blocks": [
+        {
+          "list": [
+            "**Return information a person can read.** Anthropic found that models handle natural-language names much better than strings of random IDs. Replacing IDs with meaningful names (or simple sequence numbers) noticeably improves precision on retrieval tasks and reduces hallucination. So returning \"item: blue insulated bottle, 500 ml\" is more useful than returning a string of product codes.",
+            "**Offer concise and detailed responses.** Add a parameter that lets the model choose \"concise\" or \"detailed.\" In Anthropic's example, the concise version used roughly one third of the tokens.",
+            "**Use pagination, filtering, and truncation to control the size of responses.** For tools that can return a lot of content, set sensible defaults. Claude Code restricts tool responses to 25,000 tokens by default. If you truncate, tell the model \"there is more; you can narrow it down with parameter X.\"",
+            "**Error messages should point to the next step.** Instead of returning a string of error codes when a parameter is wrong, say what is wrong and what the correct format looks like. The model will adjust accordingly."
+          ]
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "A tool definition in a complaint workflow (example)",
+            "subtitle": "Illustrative example written for this site; field formats depend on your platform.",
+            "lang": "json",
+            "code": "{\n  \"name\": \"orders_get_context\",\n  \"description\": \"Look up the order, shipping, and after-sales status for this order number and return a summary for customer support handling complaints. Read-only; does not modify any data. Order numbers are usually 12 digits; customers may include spaces or hyphens, so remove them before passing the value. Returns possible reasons if not found.\",\n  \"input_schema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"order_id\": { \"type\": \"string\", \"description\": \"12-digit order number, digits only.\" },\n      \"detail\": { \"type\": \"string\", \"enum\": [\"concise\", \"detailed\"], \"description\": \"`concise` returns only status and key timestamps; `detailed` also includes every shipping checkpoint.\" }\n    },\n    \"required\": [\"order_id\"]\n  }\n}"
+          }
+        },
+        {
+          "p": "Notice the description covers three things: it is read-only, the common parameter gotcha (order number format from customers), and what happens when the lookup fails. Anthropic's advice is to write tool descriptions as if for a new colleague: write down all the background you take for granted (specific query formats, what terms mean, how resources relate). Parameter names should be obvious at a glance, such as `user_id` instead of `user`. Anthropic notes that simply refining tool descriptions significantly reduced the model's error rate on a programming benchmark."
+        }
+      ]
+    },
+    {
+      "h": "Permissions: grant only what's needed",
+      "blocks": [
+        {
+          "p": "Tools let AI take action, which means they can also cause damage. OWASP's top ten risks include \"Excessive Agency\": giving AI more functions, permissions, or autonomy than the task requires. Work through permissions at design time:"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Permission design checklist",
+            "subtitle": "Compiled by this site, based on OWASP 2025 and MCP tool annotations.",
+            "columns": [
+              "Approach",
+              "Complaint example"
+            ],
+            "rows": [
+              [
+                "Separate reads from writes; if read-only is enough, keep it read-only.",
+                "Order, shipping, and policy lookups are all read-only tools."
+              ],
+              [
+                "Write actions only create a draft; they don't take effect directly.",
+                "`create_reply_draft` only stores a draft on the ticket; a support agent clicks send."
+              ],
+              [
+                "Don't provide tools that shouldn't exist at all.",
+                "There is no \"send email\" or \"refund\" tool, so the AI can't do those things even if it wants to."
+              ],
+              [
+                "Use dedicated service accounts with the minimum required permissions.",
+                "The order system gives the AI a read-only account that can only see necessary fields."
+              ],
+              [
+                "Flag destructive or externally-facing operations.",
+                "MCP supports tool annotations that say whether a tool modifies data or accesses the outside world."
+              ],
+              [
+                "Log every call.",
+                "Who called, when, which tool, what arguments were passed, and what came back — so incidents can be traced."
+              ]
+            ]
+          },
+          "plain": {
+            "title": "Least privilege",
+            "text": "Give the assistant an access badge that only opens the floors they need. Even if they're tricked, problems can only happen on those floors.",
+            "pic": "fde-least-privilege"
+          }
+        },
+        {
+          "p": "Also be especially careful about what Simon Willison calls the \"lethal trifecta\": if an AI can read your private data, encounter untrusted content, and communicate externally, an attacker can hide instructions in content and trick it into sending data out. The complaint workflow naturally has the first two (order data and customer-composed complaint text), so by not giving it any tool that can send anything externally, you cut off the third. Lesson 10 will cover security systematically."
+        }
+      ]
+    },
+    {
+      "h": "What if the legacy system has no API?",
+      "blocks": [
+        {
+          "p": "The most common situation in enterprise environments is that the system you need is old, has no API, or has an API that requires months of scheduling. Don't let that block you; move through transitional approaches from easiest to hardest:"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "Transitional approaches when a system has no API",
+            "subtitle": "Illustrative list prepared by this site; from top to bottom, each step is closer to a proper solution.",
+            "steps": [
+              {
+                "name": "Scheduled export",
+                "tool": "Fastest",
+                "desc": "Have the system export a spreadsheet daily, and have the AI query that file. Suitable for prototypes and scenarios where freshness isn't critical."
+              },
+              {
+                "name": "Read-only data view",
+                "tool": "Needs IT support",
+                "desc": "Create a read-only view on the database with only the necessary fields, and let the AI query it."
+              },
+              {
+                "name": "UI automation",
+                "tool": "When an API isn't available",
+                "desc": "Use automation scripts or a browser-capable AI to read pages. Fragile and slow — use only as a stopgap."
+              },
+              {
+                "name": "Proper API",
+                "tool": "Long-term solution",
+                "desc": "Work with IT to schedule an API or MCP service, adding authentication, rate limiting, and logging."
+              }
+            ]
+          }
+        },
+        {
+          "p": "This step depends on IT. Bring them in early, and go in with concrete requirements: which fields you need, read-only or write, expected call volume, and whether there is a test environment. a16z's experience is that designing public interfaces and integration patterns well is slower at first, but it lays the groundwork for rapid expansion later."
+        }
+      ]
+    },
+    {
+      "h": "Test whether your tools work well",
+      "blocks": [
+        {
+          "p": "After writing a tool, watch how the model actually uses it. Anthropic lists several typical failures: calling the wrong tool, passing the wrong parameters, failing to call the tool it should, and misreading the result. When you run samples during the prototype phase, log every tool call and look specifically for these problems:"
+        },
+        {
+          "list": [
+            "For the same type of complaint, the model sometimes calls the order lookup tool and sometimes doesn't. That means the description doesn't spell out when to use the tool.",
+            "If the order number is often passed incorrectly, state the format in the description, or have the tool strip spaces and hyphens itself.",
+            "If the model calls a tool but doesn't use the result, the response may be too large and the important part gets buried; try concise mode."
+          ]
+        },
+        {
+          "p": "Anthropic's approach is to build evaluations specifically for tools, then use eval results to improve tool descriptions and response formats. This is the same evaluation approach covered in Lesson 9."
+        }
+      ]
+    },
+    {
+      "h": "Common pitfalls",
+      "blocks": [
+        {
+          "list": [
+            "**Turning every API into a tool.** The more tools there are, the more likely the model is to choose the wrong one, and the more crowded the context becomes.",
+            "**Returning raw data.** Dump a whole page of JSON or dozens of coded fields on the model, and it will struggle to find the point.",
+            "**Granting write permission without a confirmation step.** A single mistaken call can corrupt real data.",
+            "**No logs.** When something goes wrong, you don't know what it called or what it passed.",
+            "**Waiting for an API until the project stalls.** Use exports or read-only views to get the workflow running first."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Practice and self-check",
+      "blocks": [
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "Practice: design two or three tools for your project",
+            "text": "1. Start from the AI step in your swimlane diagram and list what it needs to read and write. 2. Combine those into two or three task-oriented tools. Write names, descriptions, and parameters; in the description, make clear whether it is read-only or modifies data, the parameter formats, and what happens when nothing is found. 3. Write one line of permissions for each tool: which account it uses, which fields it can see, and whether it can write. 4. Check the lethal trifecta: are all three elements present? Which one is cheapest to remove? 5. If the system has no API, write down your transitional approach and schedule a conversation with IT."
+          }
+        },
+        {
+          "quiz": {
+            "q": "To understand a customer's full situation, which tool design is better?",
+            "options": [
+              "Wrap the customer, transaction, and note endpoints into three separate tools.",
+              "Build one tool that summarizes task-relevant information and returns only the fields that are needed.",
+              "Build one tool that exports all customer data."
+            ],
+            "answer": 1,
+            "why": "Combining by task and returning only useful information makes the model more likely to call the tool correctly and saves context."
+          }
+        },
+        {
+          "quiz": {
+            "q": "A complaint-handling AI can read order data and also reads customer complaint text. For safety, what kind of tool should you most avoid giving it?",
+            "options": [
+              "A read-only tool for shipping lookups.",
+              "A tool that can send external emails or call external URLs.",
+              "A tool that saves drafts in the ticket."
+            ],
+            "answer": 1,
+            "why": "It already has private data and untrusted content; adding external communication completes the lethal trifecta."
+          }
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Writing effective tools for AI agents—with AI agents",
+      "publisher": "Anthropic",
+      "date": "2025-09-11",
+      "url": "https://www.anthropic.com/engineering/writing-tools-for-agents"
+    },
+    "more": [
+      {
+        "label": "Anthropic: Effective context engineering for AI agents",
+        "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+      },
+      {
+        "label": "OWASP: Top 10 risks for LLM and generative AI applications (2025)",
+        "url": "https://genai.owasp.org/llm-top-10/"
+      },
+      {
+        "label": "Simon Willison: The lethal trifecta for AI agents",
+        "url": "https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/"
+      },
+      {
+        "label": "a16z: Trading Margin for Moat",
+        "url": "https://a16z.com/services-led-growth/"
+      }
+    ],
+    "note": "The levels, scoring tables, templates, and examples in this lesson (customer complaint handling, etc.) are illustrative material created by this site; adapt them to your own business. They are not official standards from any company or training program. Numbers cited in the text come from the listed sources (verified on December 16, 2026). Disclosure: This lesson cites Anthropic's article and hiring materials; this site is compiled with help from Anthropic's Claude. We also cross-checked materials from OpenAI and other companies. The methods described do not depend on any one vendor's models."
+  },
+  "claims": [
+    {
+      "text": "Claude Code restricts tool responses to 25,000 tokens by default.",
+      "value": "25,000 tokens",
+      "source_url": "https://www.anthropic.com/engineering/writing-tools-for-agents",
+      "quote": "For Claude Code, we restrict tool responses to 25,000 tokens by default.",
+      "as_written": "25,000"
+    },
+    {
+      "text": "Concise responses use about one third of the tokens.",
+      "value": "~⅓ of the tokens",
+      "source_url": "https://www.anthropic.com/engineering/writing-tools-for-agents",
+      "quote": "we use ~⅓ of the tokens with “concise” tool responses",
+      "as_written": "One third"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "f1b5d1b030fba988"
+}
