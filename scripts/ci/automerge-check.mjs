@@ -59,7 +59,7 @@ export function translationProblems(pr, docs, { label = LABEL } = {}) {
     if (!a) { p.push(`读不出 ${f.path}`); continue; }
     if (a.lang !== "en" || !a.translated_from) p.push(`${f.path} 不是翻译流水线生成的英文版`);
     const left = [];
-    const walk = (o, k) => { if (typeof o === "string") { if (CJK.test(o) && !["quote", "zh"].includes(k)) left.push(o.slice(0, 30)); } else if (o && typeof o === "object") for (const [kk, v] of Object.entries(o)) walk(v, kk); };
+    const walk = (o, k) => { if (typeof o === "string") { if (CJK.test(o) && !["quote", "zh"].includes(k) && !/url$/i.test(k)) left.push(o.slice(0, 30)); }   /* 原文引语和链接（中文官网的地址里常有中文）照原样保留 */ else if (o && typeof o === "object") for (const [kk, v] of Object.entries(o)) walk(v, kk); };
     walk(a, "");
     if (left.length) p.push(`${f.path} 还有 ${left.length} 处中文，例如「${left[0]}」`);
   }

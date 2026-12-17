@@ -196,3 +196,13 @@ test("翻译：示例提示词（lang 为 text、markdown）整行翻，保留�
   assert.equal(en.sections[0].blocks[0].fig.code, "Main title: “Autumn Coffee Market”, at the top\n\n  - No other text");
   assert.equal(en.sections[0].blocks[1].fig.code, "echo hello > out.txt");
 });
+
+test("英文版检查：中文官网的链接（url、source_url）和原文引语不算残留中文", async () => {
+  const { translationProblems } = await import("../scripts/ci/automerge-check.mjs");
+  const pr = { headRefName: "translate/x", labels: [{ name: "auto-publish" }], files: [{ path: "content/en/x.json" }] };
+  const u = "https://seed.bytedance.com/zh/blog/细节更清晰";
+  const ok = { lang: "en", translated_from: "abc", title: "Seed3D 3.0", sources: { main: { url: u } }, claims: [{ source_url: u, quote: "支持最高 4K" }] };
+  assert.deepEqual(translationProblems(pr, { "content/en/x.json": ok }, { label: "auto-publish" }), []);
+  const bad = { ...ok, title: "Seed3D 3.0 正式发布" };
+  assert.ok(translationProblems(pr, { "content/en/x.json": bad }, { label: "auto-publish" }).some(m => m.includes("还有 1 处中文")));
+});
