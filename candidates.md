@@ -1,10 +1,17 @@
-# 候选清单（2026-12-17 20:13 UTC）
+# 候选清单（2026-12-17 23:44 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 5.9 | [Introducing Perplexity for Engineering.](https://x.com/perplexity_ai/status/2133618005741645871) | @perplexity_ai | official | 0 |
+| 5.9 | [Introducing Grok Build for Android.](https://x.com/build/status/2133598724538744852) | @build | official | 0 |
 | 5.9 | [Introducing Muse Realtime Voice](https://research.meta.ai/blog/muse-realtime-voice) | Meta | official | 0 |
 | 5.7 | [Global post-election report](https://openai.com/index/global-post-election-report) | OpenAI | official | 0 |
+| 5.4 | [Introducing Claude Conjectures](https://www.anthropic.com/conjectures) | Anthropic | official | 0 |
+| 5.4 | [Introducing EmbeddingGemma for Biomedicine](https://blog.google/innovation-and-ai/technology/health/embeddinggemma-biomed/) | Google | official | 0 |
+| 5.4 | [Introducing Realtime STT-1.5: speech to text for voice agents](https://inworld.ai/blog/introducing-realtime-stt-1-5) | Inworld | official | 0 |
+| 5.1 | [We've lowered TTS-2 prices on every self-serve plan, by up to 20%.](https://x.com/inworld/status/2133653499690770686) | @inworld | official | 0 |
 | 5.1 | [Mistral 5. Nano and Flash](https://mistral.ai/news/mistral-5/) | Mistral | official | 0 |
+| 4.9 | [Fine-Tuning NVIDIA Nemotron 3.5 Decision for Model Handoff in Agents](https://huggingface.co/blog/nvidia/nemotron-decide-handoff) | Hugging Face | primary | 0 |
 | 4.9 | [Granite Switch 4.1.2: Augmenting Frontier Models with Granite Switch](https://huggingface.co/blog/ibm-granite/granite-switch-4-1-2) | Hugging Face | primary | 0 |
 | 4.9 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 4.8 | [Here’s how we help cities time traffic lights to cut emissions.](https://blog.google/innovation-and-ai/models-and-research/google-research/green-light-ask-a-scientist-video/) | Google | official | 0 |
@@ -12,6 +19,8 @@
 | 4.8 | [跨越两千年的“家国同频”：商汤携手湖北体育产业集团打造全国首个孝文化AI+VR大空间展 近日，全国首个孝文化主题 AI+VR 大空间沉浸式展览——《一封家书》，将于2027年春节在孝感市博物馆正式落地。](https://www.sensetime.com/cn/news/sensetime-ai-vr-large-space-exhibition-20261217-1331) | SenseTime | official | 0 |
 | 4.7 | [Dynamic Weird Machine Programming](https://openai.com/index/dynamic-weird-machine-programming) | OpenAI | official | 0 |
 | 4.7 | [AI use is accelerating. So is the gap between companies.](https://openai.com/index/enterprise-ai-in-2027) | OpenAI | official | 0 |
+| 4.6 | [Offer zero data retention with Enterprise Frontier Safeguards to your eligible customers](https://claude.com/resources/articles/offer-zero-data-retention-with-enterprise-frontier-safeguards) | Anthropic | official | 0 |
+| 4.6 | [Talk instead of type with Claude in more apps and languages](https://claude.com/resources/articles/talk-instead-of-type) | Anthropic | official | 0 |
 | 4.1 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
 | 4.1 | [Perplexity Computer creates millions of isolated SPACE sandboxes a day. We are partnering with @CrowdStrike to let our Enterprise customers run SPACE sandboxes with Crowdstrike’s Falcon sensor inside](https://x.com/AravSrinivas/status/2133236581146443841) | @AravSrinivas | official | 0 |
 | 4.1 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
@@ -33,14 +42,5 @@
 | 3.8 | [3 things we learned from 60 million AI interactions](https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/) | Google | official | 0 |
 | 3.7 | [The State of Agent Engineering — Harrison Chase & Julia Schottenstein, LangChain](https://latent.space/p/langchain-agents) | Latent Space | discovery | 0 |
 | 3.6 | [SmolSwarm: learning to collaborate through self-distillation](https://huggingface.co/blog/smolswarm) | Hugging Face | primary | 0 |
-| 3.6 | [Mapping the AI Evaluation Ecosystem: Expertise, Access and Openness](https://huggingface.co/blog/mapping-evaluation-ecosystem) | Hugging Face | primary | 0 |
-| 3.1 | [Hugging Face Memo Series](https://huggingface.co/blog/huggingface/hugging-face-memo-series-security) | Hugging Face | primary | 0 |
-| 3.1 | [tokenizers v1.0.0: Faster. Correct. Everywhere.](https://huggingface.co/blog/tokenizers-v1-release) | Hugging Face | primary | 0 |
-| 3.1 | [Ash drives a real robot arm from an 8 GB Jetson, with skills learned in simulation](https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm) | Hugging Face | primary | 0 |
-| 3.1 | [Programmatic Inference: Compiling Requests into Self-Verifying Programs](https://huggingface.co/blog/ibm-research/programmatic-inference) | Hugging Face | primary | 0 |
-| 2.9 | [字节跳动发布 Seedance 2.6：旗舰版支持原生 4K，还会推出 Flash 版，六项 Elo 盲评全面超过 2.5，Seedance 3.0 已在路上](https://xiaohu.ai/article/seedance-2-6/) | 小互 | discovery | 0 |
-| 2.9 | [Brazil's Nubank will provide an MCP server for AI agents](https://nu-mcp.nubank.com.br/?lang=en) | Hacker News | discovery | 0 |
-| 2.7 | [How Harbor Became the Standard for AI Agent Evals — Alex Shaw, Manifest](https://latent.space/p/harbor) | Latent Space | discovery | 0 |
-| 2.6 | [Show HN: I'm 80 and built a wisdom playground with AI](https://wisdomtable.ai/) | Hacker News | discovery | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
