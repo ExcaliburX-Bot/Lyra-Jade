@@ -1,18 +1,19 @@
-# 候选清单（2026-12-17 15:56 UTC）
+# 候选清单（2026-12-17 20:13 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [MiniMax M4 and M4 Highspeed are now available on U.S. infrastructure through our partners.](https://x.com/MiniMax_AI/status/2133478980510777617) | @MiniMax_AI | official | 0 |
-| 5.6 | [从"看见"到"理解"：多模态智能体如何抑制视觉误报 商汤方舟基于 Monolith 视觉模型生产平台，探索通过多模态智能体编排将视觉检测、场景理解与交互反馈结合起来，为复杂场景下的目标真实性判断提供更灵活的技术路径。](https://www.sensetime.com/cn/news/multimodal-agents-suppress-visual-hallucinations-20261217-1339) | SenseTime | official | 0 |
-| 5.4 | [Google 发布全双工语音模型 Gemini Live Duplex：支持实时语音与视频 支持 70 种语言 学会像真人一样抢话和附和](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-live-duplex-1/) | Google | official | 0 |
-| 5.2 | [PerfectTed is making AI everyone’s advantage](https://openai.com/business/customer-stories/perfectted) | OpenAI | official | 0 |
-| 4.9 | [Introducing Muse Video 2 and Muse Image 2](https://research.meta.ai/blog/muse-video2-and-image2) | Meta | official | 0 |
+| 5.9 | [Introducing Muse Realtime Voice](https://research.meta.ai/blog/muse-realtime-voice) | Meta | official | 0 |
+| 5.7 | [Global post-election report](https://openai.com/index/global-post-election-report) | OpenAI | official | 0 |
+| 5.1 | [Mistral 5. Nano and Flash](https://mistral.ai/news/mistral-5/) | Mistral | official | 0 |
+| 4.9 | [Granite Switch 4.1.2: Augmenting Frontier Models with Granite Switch](https://huggingface.co/blog/ibm-granite/granite-switch-4-1-2) | Hugging Face | primary | 0 |
 | 4.9 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
+| 4.8 | [Here’s how we help cities time traffic lights to cut emissions.](https://blog.google/innovation-and-ai/models-and-research/google-research/green-light-ask-a-scientist-video/) | Google | official | 0 |
+| 4.8 | [Inside our project to curb stop-and-go traffic](https://blog.google/innovation-and-ai/models-and-research/google-research/green-light-traffic-reduction/) | Google | official | 0 |
 | 4.8 | [跨越两千年的“家国同频”：商汤携手湖北体育产业集团打造全国首个孝文化AI+VR大空间展 近日，全国首个孝文化主题 AI+VR 大空间沉浸式展览——《一封家书》，将于2027年春节在孝感市博物馆正式落地。](https://www.sensetime.com/cn/news/sensetime-ai-vr-large-space-exhibition-20261217-1331) | SenseTime | official | 0 |
 | 4.7 | [Dynamic Weird Machine Programming](https://openai.com/index/dynamic-weird-machine-programming) | OpenAI | official | 0 |
 | 4.7 | [AI use is accelerating. So is the gap between companies.](https://openai.com/index/enterprise-ai-in-2027) | OpenAI | official | 0 |
-| 4.6 | [Perplexity Computer creates millions of isolated SPACE sandboxes a day. We are partnering with @CrowdStrike to let our Enterprise customers run SPACE sandboxes with Crowdstrike’s Falcon sensor inside](https://x.com/AravSrinivas/status/2133236581146443841) | @AravSrinivas | official | 0 |
-| 4.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
+| 4.1 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
+| 4.1 | [Perplexity Computer creates millions of isolated SPACE sandboxes a day. We are partnering with @CrowdStrike to let our Enterprise customers run SPACE sandboxes with Crowdstrike’s Falcon sensor inside](https://x.com/AravSrinivas/status/2133236581146443841) | @AravSrinivas | official | 0 |
 | 4.1 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
 | 4.1 | [Grok Build enterprise updates: Windows VMs, custom RBAC, and more](https://grok.com/news/grok-build-enterprise-updates) | Grok Build | official | 0 |
 | 4.1 | [Our developer community and partners have built over 25,000 plugins for @ChatGPT and Codex, up from about 5,000 two months ago.](https://x.com/OpenAIDevs/status/2132935810953728406) | @OpenAIDevs | official | 0 |
@@ -27,10 +28,12 @@
 | 3.9 | [NVIDIA Kumo-Labs Tabular Language Prediction Model Brings Tabular In-Context Learning to LLMs](https://huggingface.co/blog/nvidia/nvidia-kumo-labs-tabular-language-prediction-model) | Hugging Face | primary | 0 |
 | 3.9 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
 | 3.9 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
+| 3.8 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
 | 3.8 | [How scientists really use AI, according to new data](https://blog.google/innovation-and-ai/technology/ai/ai-science-research-december-2026/) | Google | official | 0 |
 | 3.8 | [3 things we learned from 60 million AI interactions](https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/) | Google | official | 0 |
 | 3.7 | [The State of Agent Engineering — Harrison Chase & Julia Schottenstein, LangChain](https://latent.space/p/langchain-agents) | Latent Space | discovery | 0 |
 | 3.6 | [SmolSwarm: learning to collaborate through self-distillation](https://huggingface.co/blog/smolswarm) | Hugging Face | primary | 0 |
+| 3.6 | [Mapping the AI Evaluation Ecosystem: Expertise, Access and Openness](https://huggingface.co/blog/mapping-evaluation-ecosystem) | Hugging Face | primary | 0 |
 | 3.1 | [Hugging Face Memo Series](https://huggingface.co/blog/huggingface/hugging-face-memo-series-security) | Hugging Face | primary | 0 |
 | 3.1 | [tokenizers v1.0.0: Faster. Correct. Everywhere.](https://huggingface.co/blog/tokenizers-v1-release) | Hugging Face | primary | 0 |
 | 3.1 | [Ash drives a real robot arm from an 8 GB Jetson, with skills learned in simulation](https://huggingface.co/blog/MultiverseComputingCAI/ash-on-a-real-robot-arm) | Hugging Face | primary | 0 |
@@ -39,8 +42,5 @@
 | 2.9 | [Brazil's Nubank will provide an MCP server for AI agents](https://nu-mcp.nubank.com.br/?lang=en) | Hacker News | discovery | 0 |
 | 2.7 | [How Harbor Became the Standard for AI Agent Evals — Alex Shaw, Manifest](https://latent.space/p/harbor) | Latent Space | discovery | 0 |
 | 2.6 | [Show HN: I'm 80 and built a wisdom playground with AI](https://wisdomtable.ai/) | Hacker News | discovery | 0 |
-| 2.6 | [Ask HN: Why is there such glee for AI subsuming humanity?](https://news.ycombinator.com/item?id=50922488) | Hacker News | discovery | 0 |
-| 2.6 | [$799-a-month water heater uses two RTX 4090s to heat your shower and run AI](https://www.techspot.com/news/114988-799-month-water-heater-uses-two-rtx-4090s.html) | Hacker News | discovery | 0 |
-| 2.6 | [AI undermines decades of research on effective problem solving](https://www.fast.ai/posts/2026-12-09-problem-finding/) | Hacker News | discovery | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
