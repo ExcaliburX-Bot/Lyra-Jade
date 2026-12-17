@@ -123,6 +123,8 @@ const key = n => String(+n.toPrecision(9));
 
 export function numbersZh(s) {
   const out = [];
+  /* 区间「240–340 万」「2~3 亿」：数量级只写在后一个数后面，前一个数也按同一个数量级算 */
+  s = String(s).replace(/(\d[\d,]*(?:\.\d+)?)(\s*[–—~～\-至到]\s*)(?=\d[\d,]*(?:\.\d+)?\s*(万亿|百万|亿|万))/g, "$1$3$2");
   for (const m of String(s).matchAll(/(\d[\d,]*(?:\.\d+)?)(?:\s*(?:多|余)?\s*(万亿|百万|亿|万|千(?![瓦米克字卡赫焦]))|([KMBT])(?![A-Za-z]))?/g)) {
     /* 「100 多亿」「50 余万」：多 / 余 夹在数字和数量级之间，仍按 100 亿、50 万算 */
     /* 「千」后面跟单位时是单位的一部分（千瓦时、千米、千克），不是数量级 */
@@ -134,7 +136,8 @@ export function numbersZh(s) {
 
 export function numbersEn(s) {
   const out = new Set();
-  const t = String(s);
+  /* 区间「2.4–3.4 million」「$1–2 billion」：数量级只写在后一个数后面，前一个数也按同一个数量级算 */
+  const t = String(s).replace(/(\d[\d,]*(?:\.\d+)?)(\s*(?:[–—~-]|to)\s*\$?)(?=\d[\d,]*(?:\.\d+)?[\s-]*(trillion|billion|million|thousand)\b)/g, "$1 $3$2");
   for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)(?:[\s-]*(trillion|billion|million|thousand)\b|([kKMBT])(?![A-Za-z]))?/g)) {
     const base = parseFloat(m[1].replace(/,/g, ""));
     const mult = m[2] ? EN_MULT[m[2]] : m[3] ? EN_MULT[m[3].toLowerCase()] : 1;
