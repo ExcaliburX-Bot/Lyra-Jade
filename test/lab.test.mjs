@@ -29,3 +29,11 @@ test("校验：kind 不认识的拦下；小工坊不算进「图偏多」", () 
   const bad = validateArticle({ ...base, sections: sec([{ fig: { type: "lab", kind: "nope", title: "t", subtitle: "互动示意" } }]) });
   assert.ok(bad.errors.some(e => e.includes("kind 只能是")));
 });
+
+test("校验：对比图两边的条目必须是 {label} 对象（写成字符串会渲染成空白）", () => {
+  const base = { slug: "x", category: "tutorial", date: "2026-12-16", title: "标题", summary: "导语", ai_summary: "字".repeat(120), brief: ["一", "二"],
+    sources: { main: { url: "https://e.org" } }, claims: [{ value: "1", source_url: "https://e.org" }] };
+  const cmp = items => ({ ...base, sections: [{ h: "一", blocks: [{ fig: { type: "compare", title: "t", subtitle: "示意", left: { label: "a", items }, right: { label: "b", items } } }] }] });
+  assert.ok(validateArticle(cmp(["字符串"])).errors.some(e => e.includes("对比图两边")));
+  assert.ok(!validateArticle(cmp([{ label: "对象" }])).errors.some(e => e.includes("对比图两边")));
+});
