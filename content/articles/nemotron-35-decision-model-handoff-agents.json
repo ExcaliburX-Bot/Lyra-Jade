@@ -1,0 +1,801 @@
+{
+  "slug": "nemotron-35-decision-model-handoff-agents",
+  "date": "2026-12-17",
+  "category": "deep",
+  "publisher": "NVIDIA",
+  "topics": [
+    "nvidia"
+  ],
+  "readMinutes": 7,
+  "title": "NVIDIA 微调 Nemotron 决策模型：智能体适时换小模型，API 成本降 44.2%",
+  "summary": "写代码的智能体不一定要全程用最强模型。NVIDIA 把 Nemotron 3.5 Decision 微调成「交接判断器」，在任务已摸清、可以让小模型接手时自动换人：Terminal-Bench 2.1 上 API 成本降 44.2%，解出率基本持平。",
+  "ai_summary": "NVIDIA 在 Hugging Face 社区文章介绍：他们微调 Nemotron 3.5 Decision，判断写代码智能体何时把任务从强模型交给小模型。做法是让更大的“老师”模型回看完整轨迹，标出最早可交接的一轮，Nemotron 只用当前任务和历史学习。验证集上，微调后与老师判断一致率从 76.00% 升到 86.95%。放进 Switchyard 实测：Terminal-Bench 2.1 的 actor API 花费比只用强模型低 44.2%，解出率基本持平；DeepSWE 1.1 低 39.0%，解出率低 2.95 个百分点。最大限制：交接阈值要按自己的任务调，老师标签也可能有误。适合想省 API 费的多模型智能体团队。",
+  "brief": [
+    "机制：强模型开局，每次工具调用后由微调过的 Nemotron 判断 READY/NOT_READY，超过阈值就单向交给小模型收尾。",
+    "省钱：Terminal-Bench 2.1 的 actor API 花费比只用强模型低 44.2%（$51.58→$28.79/次通过），DeepSWE 1.1 低 39.0%。",
+    "验证集 13,367 条决策：与老师判断一致率从 76.00% 升到 86.95%。",
+    "代价：阈值 0.5→0.9，决策模型平均每轮输入 token 从 261,000 涨到 733,000。"
+  ],
+  "sections": [
+    {
+      "h": "这是什么：给智能体装一个「交接判断器」",
+      "blocks": [
+        {
+          "p": "让一个写代码的智能体（agent）全程用最强模型，解出率好看，但每次工具调用都在烧 API 费用。这篇 NVIDIA 发表在 Hugging Face 的社区文章讲的是另一种打法：强模型只负责「把方向摸清」，一旦判断任务已经没多少不确定，就把剩余工作交给更便宜的小模型。"
+        },
+        {
+          "p": "他们微调了 Nemotron 3.5 Decision（一个决策模型，专门回答「选哪个」这类问题），让它判断交接时机，再把判断器接进 Switchyard（NVIDIA 的模型路由框架）里实测。核心结论：相比只用强模型，在 Terminal-Bench 2.1 上 actor API 花费（只算实际干活的编码模型的调用费，不含决策模型自己的开销）降了 44.2%，解出率基本持平；在 DeepSWE 1.1 上降了 39.0%，解出率低 2.95 个百分点。"
+        }
+      ]
+    },
+    {
+      "h": "为什么值得做：一个任务，两个模型更省钱",
+      "blocks": [
+        {
+          "p": "最直观的例子来自 Terminal-Bench 2.1 里的 fix-git 任务：开发者切了分支后找不到最近的网页改动。强模型先用 git reflog 找到丢失的提交，这时方向已经清楚；Switchyard 决定交接，小模型接着解决合并冲突、恢复改动。两种做法都能解出任务，但交接后单次运行的平均 API 成本从 $0.22 降到 $0.08，降幅 65%。"
+        },
+        {
+          "p": "这个思路延续自 NVIDIA Research 的 AgentBaton：一次时机恰当的交接，能保住大部分准确率。这篇文章做的事，是把同样的「准备度检测器」建立在 Nemotron 3.5 Decision 上，并放进 Switchyard 跑真实基准。"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "任务由强模型开局，READY 之后才交给小模型",
+            "subtitle": "示意：Switchyard 在每次工具调用后问一次 Nemotron，直到交接；NOT_READY 时回到上一轮继续调查",
+            "note": "交接是单向的，小模型带着完整历史和同样工具处理剩余所有请求。",
+            "steps": [
+              {
+                "name": "强模型开局",
+                "tool": "capable model",
+                "desc": "每个任务先由强模型处理，带同一套工具。"
+              },
+              {
+                "name": "每轮打分",
+                "tool": "Nemotron 3.5 Decision",
+                "desc": "读原任务、全部工具调用与结果、之前的 NOT_READY 记录，给 READY / NOT_READY 打分。"
+              },
+              {
+                "name": "超过阈值就交接",
+                "tool": "Switchyard",
+                "desc": "READY 概率超过可配置阈值时，把下一次请求连同完整历史交给小模型。"
+              },
+              {
+                "name": "小模型收尾",
+                "tool": "efficient model",
+                "desc": "交接是单向的，小模型用同样的工具和完整历史处理剩余所有请求。"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "交接怎么判断：每次工具调用后问一次 Nemotron",
+      "blocks": [
+        {
+          "p": "每个任务由强模型开局。每完成一次工具调用，Switchyard 就把原任务、到目前为止的所有工具调用与结果、以及之前的 NOT_READY 记录一起发给 Nemotron。Nemotron 给两个选项打分：NOT_READY（强模型继续调查）和 READY（主要技术不确定性已解决、找到小模型能照着走的路子）。"
+        },
+        {
+          "p": "当 READY 概率超过阈值（可配置）时，Switchyard 把下一次请求连同完整对话历史交给小模型。交接是单向的：小模型带着同样的工具和完整历史，处理剩下所有请求。"
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "注意",
+            "text": "READY 分数只是一个可配置的阈值，不是「小模型能解出这道题」的校准概率。真正合适的阈值要按自己的任务和模型对去试。"
+          }
+        },
+        {
+          "p": "模型用 accuracy 模式一次只评一个问题；双向编码器把完整执行历史读进去，一次前向给两个选项打分，输入最长支持 128K token。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "Nemotron 只回答一个问题：现在能不能交给小模型",
+            "subtitle": "示意：琥珀色是 READY（交接），蓝色是决策模型，普通色是 NOT_READY（继续调查）",
+            "glyph": {
+              "kind": "hub",
+              "center": {
+                "label": "Nemotron 3.5 Decision",
+                "tone": "def"
+              },
+              "nodes": [
+                {
+                  "label": "READY：交给小模型",
+                  "tone": "hi"
+                },
+                {
+                  "label": "NOT_READY：继续调查",
+                  "tone": "base"
+                }
+              ]
+            },
+            "legend": [
+              {
+                "tone": "hi",
+                "label": "READY：交接"
+              },
+              {
+                "tone": "base",
+                "label": "NOT_READY：继续"
+              },
+              {
+                "tone": "def",
+                "label": "决策模型"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "标签从哪来：让老师模型回看整条轨迹",
+      "blocks": [
+        {
+          "p": "训练标签不是人标的，而是让一个更大的「老师」模型回看整条轨迹：它找到「小模型最早能接手」的那一轮，标 READY；如果哪一轮都不合适，就整条标 NOT_READY。例如老师选了第 9 轮，那么第 1–8 轮标 NOT_READY，之后标 READY。"
+        },
+        {
+          "p": "数据来自 1,727 条编码轨迹、覆盖 1,338 个 SWE-rebench 任务，成功和失败都有。每条工具轮单独做成一个训练样本，Nemotron 只看到当时可得的历史——和线上运行时一模一样。原始标注决策超过 98,000 条，按任务切分、按上下文长度过滤后，最终训练集 52,260 条，READY 和 NOT_READY 各占一半。"
+        },
+        {
+          "p": "微调用 LoRA：只改注意力和前馈层，冻结预训练权重和决策头。超参是秩 16、alpha 32、学习率 1×10⁻⁵、全局 batch 32。"
+        }
+      ]
+    },
+    {
+      "h": "微调效果：更会听老师的话",
+      "blocks": [
+        {
+          "p": "在 13,367 条决策的验证集上，微调后的模型与老师判断的一致率（准确率）从 76.00% 升到 86.95%，提升 10.9 个百分点。宏 F1 从 0.748 升到 0.859；READY 精确率从 86.57% 升到 91.98%，召回率从 74.90% 升到 87.67%。"
+        },
+        {
+          "p": "另一个更实用的口径：老师标 NOT_READY 时，模型误判成 READY 的比例从 21.9% 降到 14.4%——过早交接、把小模型坑了的概率明显下降。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "微调后，与老师判断的一致率升了 10.9 个百分点",
+            "subtitle": "验证集 13,367 条决策；数值越高越接近老师模型打的标签，蓝色行是微调后",
+            "columns": [
+              "模型",
+              "准确率",
+              "Macro F1",
+              "READY 精确率",
+              "READY 召回率"
+            ],
+            "rows": [
+              [
+                "基础 Nemotron",
+                "76.00%",
+                "0.748",
+                "86.57%",
+                "74.90%"
+              ],
+              [
+                "微调后",
+                "86.95%",
+                "0.859",
+                "91.98%",
+                "87.67%"
+              ]
+            ],
+            "highlight": {
+              "row": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "h": "两个基准：省了多少、少解了多少",
+      "blocks": [
+        {
+          "p": "先说清楚口径：两个基准都用同一个 LoRA 适配器，但它是训练在内部版 Nemotron 3.5 Decision 上，基础权重和公开版不同。每个基准各选同一供应商的一对强/小模型，并全程固定不变。下面报的是解出率和「每次通过」的 API 成本。"
+        },
+        {
+          "p": "Terminal-Bench 2.1：READY 阈值固定 0.5。微调把 Switchyard 的解出率从 74.16% 提到 78.65%，平均每次通过多解 4 题、多花 $5.51。两轮平均下来，微调策略解出 70/89 题，强模型单独跑是 69/89，作者因为运行次数少，把这个 1 题的差距视为持平。关键在成本：actor API 花费每次通过从 $51.58 降到 $28.79，降 44.2%。基础版 Nemotron 在两个轮次里中位都在第 6 个工具轮就交接，微调把它推迟到第 10、11 轮——给强模型更多时间调查。"
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "Terminal-Bench 2.1：单次通过的 API 花费从 $51.58 降到 $28.79",
+            "subtitle": "琥珀色是微调后的交接策略；花费按每次通过（per pass）计",
+            "note": "同一策略两轮平均解出 70/89 题，强模型单独跑 69/89，作者视为持平。",
+            "legend": [
+              {
+                "tone": "ref",
+                "label": "只用强模型"
+              },
+              {
+                "tone": "hi",
+                "label": "Switchyard + 微调 Nemotron（阈值 0.5）"
+              }
+            ],
+            "groups": [
+              {
+                "label": "actor API 花费 / 每次通过",
+                "items": [
+                  {
+                    "label": "只用强模型",
+                    "value": 51.58,
+                    "display": "$51.58",
+                    "tone": "ref"
+                  },
+                  {
+                    "label": "Switchyard 微调",
+                    "value": 28.79,
+                    "display": "$28.79",
+                    "tone": "hi"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "DeepSWE 1.1：同样的 113 个任务上试了 5 个阈值，每个配置跑 3 次完整通过取均值和标准差。阈值 0.9 时，Switchyard 解出 66.08%，强模型单独跑 69.03%，成本降 39.0%；比 0.8 时平均多解约 4 题、多花 $9.28。"
+        },
+        {
+          "p": "阈值调低会过早交接：0.6 时小模型接下 83.7% 的请求，整体解出率和小模型单独跑一样，但 API 成本却是两倍多。作为对照的 plan-and-execute 路由，解出率比小模型单独跑还低。"
+        },
+        {
+          "p": "阈值从 0.5 提到 0.9，中位交接从第 12 个工具轮推迟到第 20 个。0.9 时小模型处理 72.9% 的请求，却只占 15.4% 的 API 成本。代价是决策模型本身的开销：每次工具结果后都要调它一次，0.5 时平均每轮调 12.1 次、0.9 时 22.3 次；因为它每次都重读越来越长的历史，平均输入 token 数从 261,000 涨到 733,000，接近三倍。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "DeepSWE 1.1 阈值 0.9：省 39.0%，解出率只低 2.95 个百分点",
+            "subtitle": "同一 113 个任务、三次完整通过取均值；对比对象是只用强模型",
+            "items": [
+              {
+                "value": "39.0",
+                "unit": "%",
+                "label": "actor API 花费降幅",
+                "note": "相比只用强模型"
+              },
+              {
+                "value": "66.08",
+                "unit": "%",
+                "label": "Switchyard 解出率（0.9）",
+                "note": "强模型单独 69.03%"
+              },
+              {
+                "value": "72.9",
+                "unit": "%",
+                "label": "小模型接下的请求占比（0.9）",
+                "note": "只占 15.4% 的 API 成本"
+              },
+              {
+                "value": "22.3",
+                "unit": "次",
+                "label": "每轮平均调用决策模型次数（0.9）",
+                "note": "阈值 0.5 时是 12.1 次"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "经验和官方还没说的",
+      "blocks": [
+        {
+          "p": "三条经验：交接时机很重要，过早交接意味着小模型要独自收尾；老师也可能错，它只能估计小模型在某一轮能不能成，完全照抄标签的模型仍可能交接太早或太晚；最佳阈值取决于任务和模型对，应该多试几个阈值，挑「达到目标解出率的前提下最便宜」的那个。"
+        },
+        {
+          "list": [
+            "两个基准具体用的强模型和小模型是谁——原文只说「同一供应商的一对模型」，没点名。",
+            "API 单价没给，只有总花费和降幅，没法直接换算成你自己的成本。",
+            "公开版 Nemotron 3.5 Decision 的基础权重与微调用的内部版不同，直接拿公开版复现，结果可能不完全一致。",
+            "用强化学习按真实执行结果学交接的后续方案还在探索，没有发布。",
+            "训练数据里 1,727 条轨迹、1,338 个任务的构成细节（各模型、各 harness 占比）原文没展开。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁：想省 API 费的多模型智能体团队",
+      "blocks": [
+        {
+          "p": "价值很清楚：多模型代码智能体的团队，可以在解出率基本不变的前提下，把 actor API 花费砍掉近四成到四成多。前提是你已经有一对「强/小」模型，并且任务能拆成「前期调查 + 后期执行」。"
+        },
+        {
+          "p": "代价也要算：你需要给老师模型打标签做训练数据、按自己的任务调阈值；决策模型本身每次工具轮都要跑一遍，阈值越高，它重读的历史越长（DeepSWE 上输入 token 从 261,000 涨到 733,000）。"
+        },
+        {
+          "p": "如果你正在跑多模型编码智能体、想省钱，可以从模型卡和 NeMo AutoModel 微调配方入手；如果你的任务难、小模型经常接不住，先把阈值调高、并多试几组阈值；如果你只追求最高解出率、不在乎费用，那保持强模型单独跑依然是上限。"
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Fine-Tuning NVIDIA Nemotron 3.5 Decision for Model Handoff in Agents",
+      "publisher": "NVIDIA",
+      "date": "2026-12-17",
+      "url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff"
+    },
+    "more": [],
+    "note": "图 1、图 2 为根据原文描述重绘的流程与结构示意；其余图的数据直接取自原文。所有 API 花费都是原文报告的「每次通过（per pass）」口径。"
+  },
+  "claims": [
+    {
+      "text": "Terminal-Bench 2.1 上，Switchyard 交接策略的 actor API 花费比只用强模型低 44.2%",
+      "value": "44.2%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "44.2%",
+      "quote": "cut actor API spend by 44.2% on Terminal-Bench 2.1 with a similar solve rate"
+    },
+    {
+      "text": "DeepSWE 1.1 上，actor API 花费比只用强模型低 39.0%",
+      "value": "39.0%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "39.0%",
+      "quote": "and by 39.0% on DeepSWE 1.1, with a solve rate 2.95 percentage points lower"
+    },
+    {
+      "text": "DeepSWE 1.1 上解出率低 2.95 个百分点",
+      "value": "2.95 percentage points",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "2.95 个百分点",
+      "quote": "with a solve rate 2.95 percentage points lower"
+    },
+    {
+      "text": "DeepSWE 1.1 最高阈值下，高效模型处理 72.9% 的编码请求",
+      "value": "72.9%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "72.9%",
+      "quote": "the efficient model handled 72.9% of coding requests while accounting for just 15.4% of actor API spend"
+    },
+    {
+      "text": "同一设置下，高效模型只占 15.4% 的 actor API 花费",
+      "value": "15.4%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "15.4%",
+      "quote": "accounting for just 15.4% of actor API spend"
+    },
+    {
+      "text": "fix-git 例子中，交接前平均每次运行 API 成本 $0.22",
+      "value": "$0.22",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$0.22",
+      "quote": "Handoff cut average API cost from $0.22 to $0.08 per run, a 65% reduction"
+    },
+    {
+      "text": "fix-git 例子中，交接后平均每次运行 API 成本 $0.08",
+      "value": "$0.08",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$0.08",
+      "quote": "Handoff cut average API cost from $0.22 to $0.08 per run, a 65% reduction"
+    },
+    {
+      "text": "fix-git 例子中，平均每次运行 API 成本降 65%",
+      "value": "65%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "65%",
+      "quote": "from $0.22 to $0.08 per run, a 65% reduction"
+    },
+    {
+      "text": "共收集 1,727 条编码轨迹",
+      "value": "1,727",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "1,727",
+      "quote": "We collected 1,727 coding trajectories across 1,338 SWE-rebench tasks"
+    },
+    {
+      "text": "覆盖 1,338 个 SWE-rebench 任务",
+      "value": "1,338",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "1,338",
+      "quote": "We collected 1,727 coding trajectories across 1,338 SWE-rebench tasks"
+    },
+    {
+      "text": "原始标注决策超过 98,000 条",
+      "value": "98,000",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "9.8 万",
+      "quote": "We split the resulting dataset of more than 98,000 labeled decisions by task and filtered examples by context length."
+    },
+    {
+      "text": "最终训练集 52,260 条样本",
+      "value": "52,260",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "52,260",
+      "quote": "The final training set contained 52,260 examples, half READY and half NOT_READY."
+    },
+    {
+      "text": "Nemotron 3.5 Decision 输入最长支持 128K token",
+      "value": "128K",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "128K",
+      "quote": "with support for inputs of up to 128K tokens"
+    },
+    {
+      "text": "LoRA 微调秩为 16",
+      "value": "16",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "16",
+      "quote": "We trained with rank 16, alpha 32, zero dropout, a learning rate of 1 × 10⁻⁵, and a global batch size of 32."
+    },
+    {
+      "text": "LoRA alpha 为 32",
+      "value": "32",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "32",
+      "quote": "We trained with rank 16, alpha 32, zero dropout, a learning rate of 1 × 10⁻⁵, and a global batch size of 32."
+    },
+    {
+      "text": "学习率为 1 × 10⁻⁵",
+      "value": "1 × 10⁻⁵",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "1×10⁻⁵",
+      "quote": "a learning rate of 1 × 10⁻⁵, and a global batch size of 32."
+    },
+    {
+      "text": "全局 batch size 为 32",
+      "value": "32",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "32",
+      "quote": "and a global batch size of 32."
+    },
+    {
+      "text": "验证集包含 13,367 条决策",
+      "value": "13,367",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "13,367",
+      "quote": "on a validation set of 13,367 decisions"
+    },
+    {
+      "text": "基础 Nemotron 验证集准确率 76.00%",
+      "value": "76.00%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "76.00%",
+      "quote": "Base 76.00% 0.748 86.57% 74.90%"
+    },
+    {
+      "text": "基础 Nemotron 宏 F1 为 0.748",
+      "value": "0.748",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.748",
+      "quote": "Base 76.00% 0.748 86.57% 74.90%"
+    },
+    {
+      "text": "基础 Nemotron READY 精确率 86.57%",
+      "value": "86.57%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "86.57%",
+      "quote": "Base 76.00% 0.748 86.57% 74.90%"
+    },
+    {
+      "text": "基础 Nemotron READY 召回率 74.90%",
+      "value": "74.90%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "74.90%",
+      "quote": "Base 76.00% 0.748 86.57% 74.90%"
+    },
+    {
+      "text": "微调后验证集准确率 86.95%",
+      "value": "86.95%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "86.95%",
+      "quote": "Fine-tuned 86.95% 0.859 91.98% 87.67%"
+    },
+    {
+      "text": "微调后宏 F1 为 0.859",
+      "value": "0.859",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.859",
+      "quote": "Fine-tuned 86.95% 0.859 91.98% 87.67%"
+    },
+    {
+      "text": "微调后 READY 精确率 91.98%",
+      "value": "91.98%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "91.98%",
+      "quote": "Fine-tuned 86.95% 0.859 91.98% 87.67%"
+    },
+    {
+      "text": "微调后 READY 召回率 87.67%",
+      "value": "87.67%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "87.67%",
+      "quote": "Fine-tuned 86.95% 0.859 91.98% 87.67%"
+    },
+    {
+      "text": "微调后与老师判断的一致率提升 10.9 个百分点",
+      "value": "10.9 percentage points",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "10.9 个百分点",
+      "quote": "fine-tuning improved agreement with the teacher by 10.9 percentage points"
+    },
+    {
+      "text": "老师标 NOT_READY 时，微调后模型误判 READY 的比例为 14.4%",
+      "value": "14.4%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "14.4%",
+      "quote": "the model predicted READY 14.4% of the time, down from 21.9%"
+    },
+    {
+      "text": "微调前这一误判比例为 21.9%",
+      "value": "21.9%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "21.9%",
+      "quote": "the model predicted READY 14.4% of the time, down from 21.9%"
+    },
+    {
+      "text": "Terminal-Bench 2.1 的 READY 阈值为 0.5",
+      "value": "0.5",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.5",
+      "quote": "with the same handoff prompt and a READY threshold of 0.5"
+    },
+    {
+      "text": "Terminal-Bench 2.1 上，基础版 Switchyard 解出率 74.16%",
+      "value": "74.16%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "74.16%",
+      "quote": "Fine-tuning raised Switchyard's solve rate from 74.16% to 78.65%."
+    },
+    {
+      "text": "微调后解出率 78.65%",
+      "value": "78.65%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "78.65%",
+      "quote": "Fine-tuning raised Switchyard's solve rate from 74.16% to 78.65%."
+    },
+    {
+      "text": "Terminal-Bench 2.1 上，微调后平均每次通过多解 4 题",
+      "value": "four",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "4",
+      "quote": "Switchyard solved four more tasks per pass for an additional $5.51"
+    },
+    {
+      "text": "为此平均每次通过多花 $5.51",
+      "value": "$5.51",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$5.51",
+      "quote": "Switchyard solved four more tasks per pass for an additional $5.51"
+    },
+    {
+      "text": "Terminal-Bench 2.1 两轮平均，微调策略解出 70/89 题",
+      "value": "70 of 89",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "70/89",
+      "quote": "the fine-tuned policy solved an average of 70 of 89 tasks, compared with 69 for the capable model alone"
+    },
+    {
+      "text": "强模型单独跑解出 69 题",
+      "value": "69",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "69",
+      "quote": "compared with 69 for the capable model alone"
+    },
+    {
+      "text": "Terminal-Bench 2.1 上，只用强模型的 actor API 花费每次通过 $51.58",
+      "value": "$51.58",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$51.58",
+      "quote": "Actor API spend per pass fell 44.2%, from $51.58 to $28.79."
+    },
+    {
+      "text": "Switchyard 微调策略的 actor API 花费每次通过 $28.79",
+      "value": "$28.79",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$28.79",
+      "quote": "Actor API spend per pass fell 44.2%, from $51.58 to $28.79."
+    },
+    {
+      "text": "Terminal-Bench 2.1 上，基础版 Nemotron 中位在第 6 个工具轮交接",
+      "value": "six",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "6",
+      "quote": "base Nemotron Decision handed off at a median of six tool turns in both passes"
+    },
+    {
+      "text": "微调后中位交接推迟到第 10、11 轮",
+      "value": "10 and 11",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "10、11",
+      "quote": "Fine-tuning delayed the median handoff to turns 10 and 11"
+    },
+    {
+      "text": "DeepSWE 1.1 用同一批 113 个任务测试",
+      "value": "113",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "113",
+      "quote": "We tested five READY thresholds on the same 113 DeepSWE 1.1 tasks."
+    },
+    {
+      "text": "DeepSWE 1.1 试了 5 个 READY 阈值",
+      "value": "five",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "5",
+      "quote": "We tested five READY thresholds on the same 113 DeepSWE 1.1 tasks."
+    },
+    {
+      "text": "DeepSWE 1.1 每个配置跑 3 次完整通过",
+      "value": "three",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "3",
+      "quote": "across three complete passes for each configuration"
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.9 比 0.8 平均多解约 4 题",
+      "value": "four",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "4",
+      "quote": "At 0.9, Switchyard solved about four more tasks per pass than at 0.8 for an extra $9.28 on average."
+    },
+    {
+      "text": "为此平均多花 $9.28",
+      "value": "$9.28",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "$9.28",
+      "quote": "for an extra $9.28 on average."
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.9 时 Switchyard 解出 66.08%",
+      "value": "66.08%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "66.08%",
+      "quote": "It solved 66.08% of tasks versus 69.03% for the capable model alone"
+    },
+    {
+      "text": "强模型单独跑解出 69.03%",
+      "value": "69.03%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "69.03%",
+      "quote": "versus 69.03% for the capable model alone"
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.6 时，高效模型处理 83.7% 的编码请求",
+      "value": "83.7%",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "83.7%",
+      "quote": "At 0.6, the efficient model handled 83.7% of coding requests"
+    },
+    {
+      "text": "阈值 0.6 时 API 成本是小模型单独跑的两倍多",
+      "value": "more than twice",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "两倍多",
+      "quote": "despite more than twice the API cost"
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.5 时中位交接在第 12 个工具轮",
+      "value": "12",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "12",
+      "quote": "moved the median handoff from tool turn 12 to turn 20"
+    },
+    {
+      "text": "阈值 0.9 时中位交接在第 20 个工具轮",
+      "value": "20",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "20",
+      "quote": "moved the median handoff from tool turn 12 to turn 20"
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.5 时每轮平均调用决策模型 12.1 次",
+      "value": "12.1",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "12.1",
+      "quote": "Calls per run averaged 12.1 at 0.5 and 22.3 at 0.9."
+    },
+    {
+      "text": "阈值 0.9 时每轮平均调用 22.3 次",
+      "value": "22.3",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "22.3",
+      "quote": "Calls per run averaged 12.1 at 0.5 and 22.3 at 0.9."
+    },
+    {
+      "text": "DeepSWE 1.1 阈值 0.5 时决策模型平均每轮输入 261,000 token",
+      "value": "261,000",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "261,000",
+      "quote": "the model's average input token count per run nearly tripled, from 261,000 to 733,000."
+    },
+    {
+      "text": "阈值 0.9 时平均每轮输入 733,000 token",
+      "value": "733,000",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "733,000",
+      "quote": "from 261,000 to 733,000."
+    },
+    {
+      "text": "DeepSWE 1.1 上，阈值从 0.5 提到 0.9 后，决策模型平均每轮输入 token 数接近三倍",
+      "value": "tripled",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "接近三倍",
+      "quote": "the model's average input token count per run nearly tripled, from 261,000 to 733,000."
+    },
+    {
+      "text": "DeepSWE 1.1 的低阈值设置之一为 0.6",
+      "value": "0.6",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.6",
+      "quote": "At 0.6, the efficient model handled 83.7% of coding requests"
+    },
+    {
+      "text": "DeepSWE 1.1 的低阈值设置之一为 0.8",
+      "value": "0.8",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.8",
+      "quote": "than at 0.8 for an extra $9.28 on average"
+    },
+    {
+      "text": "DeepSWE 1.1 的高阈值设置之一为 0.9",
+      "value": "0.9",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "0.9",
+      "quote": "At 0.9, Switchyard solved about four more tasks per pass than at 0.8"
+    },
+    {
+      "text": "Terminal-Bench 2.1 结果取两轮平均",
+      "value": "two",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "两轮",
+      "quote": "Across two passes, the fine-tuned policy solved an average of 70 of 89 tasks"
+    },
+    {
+      "text": "Terminal-Bench 2.1 微调策略与强模型单独跑相差 1 题，作者视为持平",
+      "value": "one",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "1",
+      "quote": "we treat that one-task difference as parity"
+    },
+    {
+      "text": "训练示例中，老师把第 9 个工具轮选为最早可交接点",
+      "value": "9",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "第 9 轮",
+      "quote": "the teacher chose turn 9, so we labeled turns 1–8 NOT_READY and the rest READY"
+    },
+    {
+      "text": "该训练示例中，第 1–8 轮标为 NOT_READY",
+      "value": "1–8",
+      "source_url": "https://huggingface.co/blog/nvidia/nemotron-decide-handoff",
+      "as_written": "1–8",
+      "quote": "we labeled turns 1–8 NOT_READY and the rest READY"
+    }
+  ],
+  "cover": {
+    "headline": "Nemotron 3.5 学会交接",
+    "highlight": "智能体 API 成本降 44.2%",
+    "big": {
+      "value": "44.2",
+      "unit": "%",
+      "label": "Terminal-Bench 2.1 actor API 花费降幅"
+    },
+    "glyph": {
+      "kind": "hub",
+      "center": {
+        "label": "Nemotron",
+        "tone": "def"
+      },
+      "nodes": [
+        {
+          "label": "READY",
+          "tone": "hi"
+        },
+        {
+          "label": "NOT_READY",
+          "tone": "base"
+        }
+      ]
+    }
+  },
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "59f1bf3e6f",
+    "tier": "primary",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-18T05:41:32.081Z"
+  }
+}
