@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { CONTENT, PROMPTS, ROOT, FIXTURES } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
-import { htmlToText, sha } from "./lib/text.mjs";
+import { htmlToText, publishedDate, sha } from "./lib/text.mjs";
 import { fetchUrlFor, looksLikePdf, pdfToText } from "./lib/pdf.mjs";
 import { writeArticle, withRetry, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
@@ -54,7 +54,8 @@ async function sourceText(url, postText = null) {
   }
   const text = (pdfText ?? htmlToText(html)).slice(0, 60_000);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
+  const pub = pdfText == null ? publishedDate(html) : null;
+  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pub ? `PUBLISHED: ${pub}（页面元数据里的发布日期）\n` : ""}${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
   return text;
 }
 
