@@ -1,4 +1,4 @@
-# 候选清单（2026-12-19 19:34 UTC）
+# 候选清单（2026-12-19 22:40 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
@@ -16,6 +16,7 @@
 | 4.1 | [Grok Build adds Mac VMs and Android emulator support](https://grok.com/news/grok-build-adds-mac-vms) | Grok Build | official | 0 |
 | 3.9 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
+| 3.1 | [Cancel Claude and Keep AI Research Open](https://dumpclaude.com/) | Hacker News | discovery | 0 |
 | 3.1 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
 | 3.1 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
 | 3.1 | [SmolSwarm: learning to collaborate through self-distillation](https://huggingface.co/blog/smolswarm) | Hugging Face | primary | 0 |
@@ -24,11 +25,11 @@
 | 2.7 | [The State of Agent Engineering — Harrison Chase & Julia Schottenstein, LangChain](https://latent.space/p/langchain-agents) | Latent Space | discovery | 0 |
 | 2.6 | [a16z 长文拆解 Stripe：钱和智能，是每家公司底下的两条管道](https://x.com/aleximm/status/2133578869735395407) | @aleximm | discovery | 0 |
 | 2.6 | [知名投资人Elad Gil 的 2027 预测：AI 进入 10 倍加速，世界会分成 99%、1% 和 0.0001% 三种人](https://x.com/eladgil/status/2133665154470683001) | @eladgil | discovery | 0 |
-| 2.6 | [I resigned from Google today. I ran the AI interpretability team for 3 years](https://twitter.com/NeelNanda5/status/2134011578966216936) | Hacker News | discovery | 0 |
-| 2.6 | [I resigned from Google today. I ran the interpretability team for 3 years. I don’t think the field is on track to solve AI safety or interpretability in time. AI is going too fast. We urgently need to](https://x.com/NeelNanda5/status/2134011578966216936) | @NeelNanda5 | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
+| 2.1 | [I resigned from Google today. I ran the AI interpretability team for 3 years](https://twitter.com/NeelNanda5/status/2134011578966216936) | Hacker News | discovery | 0 |
+| 2.1 | [I resigned from Google today. I ran the interpretability team for 3 years. I don’t think the field is on track to solve AI safety or interpretability in time. AI is going too fast. We urgently need to](https://x.com/NeelNanda5/status/2134011578966216936) | @NeelNanda5 | discovery | 0 |
 | 2.1 | [Major US retailers pull AI chatbot toys after troubling consumer tests](https://apnews.com/article/toys-artificial-intelligence-chatbots-amazon-walmart-136f07eec327f3bedce3e30873ad2bfc) | Hacker News | discovery | 0 |
 | 2.1 | [Ask HN: What is the point of LICENCE in the AI age?](https://news.ycombinator.com/item?id=50954030) | Hacker News | discovery | 0 |
 | 2.1 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
@@ -41,6 +42,5 @@
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
 | 1.6 | [Perplexity Computer creates millions of isolated SPACE sandboxes a day. We are partnering with @CrowdStrike to let our Enterprise customers run SPACE sandboxes with Crowdstrike’s Falcon sensor inside](https://x.com/AravSrinivas/status/2133236581146443841) | @AravSrinivas | official | 0 |
-| 1.6 | [Our developer community and partners have built over 25,000 plugins for @ChatGPT and Codex, up from about 5,000 two months ago.](https://x.com/OpenAIDevs/status/2132935810953728406) | @OpenAIDevs | official | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
