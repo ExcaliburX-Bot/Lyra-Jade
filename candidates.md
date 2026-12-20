@@ -1,17 +1,16 @@
-# 候选清单（2026-12-20 18:04 UTC）
+# 候选清单（2026-12-20 21:49 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 3.9 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 3.6 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
+| 3.1 | [Ask HN: Future of AI?](https://news.ycombinator.com/item?id=50977135) | Hacker News | discovery | 0 |
 | 3.1 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
-| 3.1 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
 | 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
-| 2.1 | [AI companies said the quiet part out loud](https://coryalthoff.com/essays/ai-companies-finally-said-the-quiet-part-out-loud) | Hacker News | discovery | 0 |
 | 1.9 | [Dark Factories Are Total Bullshit — Atlassian CEO Mike Cannon-Brookes](https://latent.space/p/atlassian) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
@@ -42,5 +41,6 @@
 | 1.6 | [用 MiniCPM-RobotTrack 做机械狗动态目标跟踪与遮挡场景跟随](https://openbmb.cn/blog/minicpm-robottrack-robot-dog-dynamic-tracking-occlusion) | OpenBMB | official | 0 |
 | 1.6 | [同时阅读多份私有长报告：在 MiniCPM5-2B 与 MiniCPM-SALA 之间做选择](https://openbmb.cn/blog/reading-long-private-reports-minicpm5-2b-vs-minicpm-sala) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM-o 4.5 打造语音与视觉管家：它能做什么，怎样选交互模式](https://openbmb.cn/blog/minicpm-o-4-5-voice-vision-concierge-interaction-mode) | OpenBMB | official | 0 |
+| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
