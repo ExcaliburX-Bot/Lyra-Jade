@@ -1,24 +1,9 @@
-# 候选清单（2026-12-20 01:34 UTC）
+# 候选清单（2026-12-20 07:26 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [You can import your CC and Codex into Perplexity Mac app and continue seamlessly. Also can switch to models (eg Helium, Neon) and everything still works. https://t.co/Jw1Mu2rLN0](https://x.com/AravSrinivas/status/2134352605853954397) | @AravSrinivas | official | 0 |
-| 5.9 | [Muse Glimmer 1.5 from Meta is live on Inworld Inference. We're also the first provider serving it on @openrouter, hours after release.](https://x.com/inworld/status/2134325902460801529) | @inworld | official | 0 |
-| 5.2 | [Expanding our safeguards on AI research](https://www.anthropic.com/news/expanding-safeguards-ai-research) | Anthropic | official | 0 |
-| 4.9 | [Thinking Machines 发布实时交互模型 Inkling Interaction：边听边看边说，说话的同时还能派出好几个活](https://thinkingmachines.ai/news/inkling-interaction/) | thinkingmachines.ai | official | 0 |
-| 4.9 | [Gemini Helium is now available in Grok Build.](https://x.com/build/status/2134069587792781466) | @build | official | 0 |
-| 4.7 | [Market beyond your means](https://openai.com/index/market-beyond-your-means) | OpenAI | official | 0 |
-| 4.4 | [Anthropic 开源全新编程语言 Rattle：写代码时附带数学证明，编译器一路验证到机器码](https://github.com/anthropics/rattle) | GitHub | primary | 0 |
-| 4.4 | [Five Controls That Help Keep Computer-Use Agents Within Scope](https://research.nvidia.com/ai-security/five-controls-help-keep-computer-use-agents-within-scope) | NVIDIA | primary | 0 |
-| 4.1 | [Frontier intelligence, designed for scale.](https://x.com/MiniMax_AI/status/2134089442394870019) | @MiniMax_AI | official | 0 |
-| 4.1 | [Gemini Helium is now live on Perplexity.](https://x.com/perplexity_ai/status/2134086822766759970) | @perplexity_ai | official | 0 |
-| 4.1 | [a16z 每周图表：美国家庭开始为 AI 掏钱：付费的人一年翻倍 Grok、Claude 付费户月均花 54、45 美元，是 ChatGPT 的两倍多](https://www.a16z.news/p/charts-of-the-break-peering-into) | a16z.news | official | 0 |
-| 4.1 | [Claude Code 团队公开新版最佳实践：推翻之前大部分规则 把规矩交给拒绝规则、钩子和 CI](https://claude.dev/blog/rethinking-claude-code-best-practices/) | claude.dev | official | 0 |
-| 4.1 | [Mistral 5. Nano and Flash](https://mistral.ai/news/mistral-5/) | Mistral | official | 0 |
-| 3.9 | [Gemini Helium is now available on the Perplexity Agent API and Orchestrator API.](https://x.com/perplexitydevs/status/2134106718498099528) | @perplexitydevs | discovery | 1 |
 | 3.9 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
-| 3.1 | [Cancel Claude and Keep AI Research Open](https://dumpclaude.com/) | Hacker News | discovery | 0 |
 | 3.1 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
 | 3.1 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
 | 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
@@ -36,11 +21,26 @@
 | 2.1 | [AI companies said the quiet part out loud](https://coryalthoff.com/essays/ai-companies-finally-said-the-quiet-part-out-loud) | Hacker News | discovery | 0 |
 | 2.1 | [If AI takes all the jobs, what will people do all day?](https://www.economist.com/interactive/christmas-specials/2026/12/17/if-ai-takes-all-the-jobs-what-will-people-do-all-day) | Hacker News | discovery | 0 |
 | 1.9 | [Dark Factories Are Total Bullshit — Atlassian CEO Mike Cannon-Brookes](https://latent.space/p/atlassian) | Latent Space | discovery | 0 |
-| 1.9 | [🔬 A GPU for Biology — Adrian Veres & Sam Sinai, Dyno Therapeutics](https://latent.space/p/dyno) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
 | 1.6 | [Offer zero data retention with Enterprise Frontier Safeguards to your eligible customers](https://claude.com/resources/articles/offer-zero-data-retention-with-enterprise-frontier-safeguards) | Anthropic | official | 0 |
 | 1.6 | [Talk instead of type with Claude in more apps and languages](https://claude.com/resources/articles/talk-instead-of-type) | Anthropic | official | 0 |
+| 1.6 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 0 |
+| 1.6 | [Grok Build adds Mac VMs and Android emulator support](https://grok.com/news/grok-build-adds-mac-vms) | Grok Build | official | 0 |
+| 1.6 | [Perplexity Computer creates millions of isolated SPACE sandboxes a day. We are partnering with @CrowdStrike to let our Enterprise customers run SPACE sandboxes with Crowdstrike’s Falcon sensor inside](https://x.com/AravSrinivas/status/2133236581146443841) | @AravSrinivas | official | 0 |
+| 1.6 | [Our developer community and partners have built over 25,000 plugins for @ChatGPT and Codex, up from about 5,000 two months ago.](https://x.com/OpenAIDevs/status/2132935810953728406) | @OpenAIDevs | official | 0 |
+| 1.6 | [OpenAI 公开用 GPT-6.3 Astra 制作网页游戏全过程：一句话起步、边玩边改 bug 附全套提示词](https://developers.openai.com/blog/building-afterlight-with-astra) | OpenAI | official | 0 |
+| 1.6 | [Meta 公开广告长记忆检索：把 RAG 搬进推荐系统，点击率涨 1%、转化率涨 1.2%，算力效率高 5 到 10 倍](https://engineering.fb.com/2026/12/04/ml-applications/meta-long-memory-search/) | engineering.fb.com | official | 0 |
+| 1.6 | [Anthropic 公开 Claude Docs「混沌闭环」：让 Claude 自己压测自己修两周，20 亿次请求仅 60 次服务器错误](https://claude.dev/blog/chaos-loop-claude-docs-launch/) | claude.dev | official | 0 |
+| 1.6 | [Salesforce in Claude is now generally available](https://claude.com/changelog/salesforce-in-claude-is-generally-available) | Anthropic | official | 0 |
+| 1.6 | [Anthropic Economic Index report: Undercurrents](https://www.anthropic.com/research/economic-index-december-2026-report) | Anthropic | official | 0 |
+| 1.6 | [Active concealment of information](https://alignment.anthropic.com/reports/active-concealment-of-information/) | Anthropic | official | 0 |
+| 1.6 | [Making Claude Science easier to use and share](https://claude.com/resources/articles/claude-science-easier-to-use-and-share) | Anthropic | official | 0 |
+| 1.6 | [MAI Transcribe in Dragon Copilot: Powering 10 million clinical conversations a month](https://microsoft.ai/news/mai-transcribe-in-dragon-copilot/) | Microsoft AI | official | 0 |
+| 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
+| 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
+| 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
