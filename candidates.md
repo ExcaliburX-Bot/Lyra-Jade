@@ -1,4 +1,4 @@
-# 候选清单（2026-12-20 13:37 UTC）
+# 候选清单（2026-12-20 18:04 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,6 @@
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
 | 2.1 | [AI companies said the quiet part out loud](https://coryalthoff.com/essays/ai-companies-finally-said-the-quiet-part-out-loud) | Hacker News | discovery | 0 |
-| 2.1 | [If AI takes all the jobs, what will people do all day?](https://www.economist.com/interactive/christmas-specials/2026/12/17/if-ai-takes-all-the-jobs-what-will-people-do-all-day) | Hacker News | discovery | 0 |
 | 1.9 | [Dark Factories Are Total Bullshit — Atlassian CEO Mike Cannon-Brookes](https://latent.space/p/atlassian) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
@@ -42,5 +41,6 @@
 | 1.6 | [Android 截图理解：用 MiniCPM-V 4.7 匹配任务与合适的版本](https://openbmb.cn/blog/minicpm-v-4-7-android-screenshot-understanding) | OpenBMB | official | 0 |
 | 1.6 | [用 MiniCPM-RobotTrack 做机械狗动态目标跟踪与遮挡场景跟随](https://openbmb.cn/blog/minicpm-robottrack-robot-dog-dynamic-tracking-occlusion) | OpenBMB | official | 0 |
 | 1.6 | [同时阅读多份私有长报告：在 MiniCPM5-2B 与 MiniCPM-SALA 之间做选择](https://openbmb.cn/blog/reading-long-private-reports-minicpm5-2b-vs-minicpm-sala) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM-o 4.5 打造语音与视觉管家：它能做什么，怎样选交互模式](https://openbmb.cn/blog/minicpm-o-4-5-voice-vision-concierge-interaction-mode) | OpenBMB | official | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
