@@ -1,8 +1,7 @@
-# 候选清单（2026-12-20 21:49 UTC）
+# 候选清单（2026-12-21 00:51 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 3.9 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 3.6 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
 | 3.1 | [Ask HN: Future of AI?](https://news.ycombinator.com/item?id=50977135) | Hacker News | discovery | 0 |
@@ -42,5 +41,6 @@
 | 1.6 | [同时阅读多份私有长报告：在 MiniCPM5-2B 与 MiniCPM-SALA 之间做选择](https://openbmb.cn/blog/reading-long-private-reports-minicpm5-2b-vs-minicpm-sala) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM-o 4.5 打造语音与视觉管家：它能做什么，怎样选交互模式](https://openbmb.cn/blog/minicpm-o-4-5-voice-vision-concierge-interaction-mode) | OpenBMB | official | 0 |
 | 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
+| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
