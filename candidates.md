@@ -1,12 +1,10 @@
-# 候选清单（2026-12-21 16:28 UTC）
+# 候选清单（2026-12-21 23:11 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 6.5 | [Introducing OpenAI Voyager](https://openai.com/index/voyager) | OpenAI | official | 0 |
-| 5.9 | [本地声音克隆：选择模型与准备参考录音](https://openbmb.cn/blog/local-voice-cloning-choosing-model-reference-audio) | OpenBMB | official | 0 |
-| 5.8 | [Unexpected goal drift during use of an internal model outside its approved safety case](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/) | OpenAI | official | 1 |
-| 5.7 | [GPT-Ada helps physicists make progress on decades-old problems](https://openai.com/index/gpt-ada-physics) | OpenAI | official | 0 |
-| 5.7 | [The next generation of game development](https://openai.com/index/next-generation-game-development) | OpenAI | official | 0 |
+| 6 | [Introducing GPT‑6.2 Cyber and cyber-critical models in Daybreak](https://openai.com/index/introducing-gpt-6-2-cyber) | OpenAI | official | 0 |
+| 5.9 | [Anthropic 发布 Claude Opus 5.6 与 Sonnet 5.6：视觉和空间能力大涨，价格不变，免费版默认用上 Sonnet 5.6](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6) | Anthropic | official | 0 |
+| 5.7 | [Updating Claude’s constitution](https://www.anthropic.com/news/updating-claudes-constitution) | Anthropic | official | 0 |
 | 5.1 | [用MiniCPM-V 4.7在本地概括私有视频片段中的关键事件](https://openbmb.cn/blog/summarizing-private-video-clip-locally-minicpm-v-4-7) | OpenBMB | official | 0 |
 | 5.1 | [从产品事实到中英文商品描述：在 Mac 上用 MiniCPM5-2B 起草](https://openbmb.cn/blog/minicpm5-2b-product-facts-bilingual-store-descriptions-mac) | OpenBMB | official | 0 |
 | 5.1 | [MiniCPM5-2B 能把中英文请求变成可运行的 Python 代码吗？在 Mac 上本地实测](https://openbmb.cn/blog/minicpm5-2b-chinese-english-requests-python-code-mac) | OpenBMB | official | 0 |
@@ -16,6 +14,8 @@
 | 5.1 | [用MiniCPM-o 4.5打造可随时打断的学习助手](https://openbmb.cn/blog/learning-assistant-you-can-interrupt-minicpm-o-4-5) | OpenBMB | official | 0 |
 | 5.1 | [用VoxCPM2为离线游戏生成角色语音](https://openbmb.cn/blog/offline-character-dialogue-voxcpm2) | OpenBMB | official | 0 |
 | 5.1 | [用MiniCPM-V 4.7在本地比较两张产品图片](https://openbmb.cn/blog/comparing-two-product-images-locally-minicpm-v-4-7) | OpenBMB | official | 0 |
+| 4.9 | [From Prompt to Action: Agentic Control of Microduck in Isaac Sim and Jetson Orin Nano](https://huggingface.co/blog/nvidia/from-prompt-to-action-agentic-control-of-microduck) | Hugging Face | primary | 0 |
+| 4.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
 | 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
 | 2.9 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
