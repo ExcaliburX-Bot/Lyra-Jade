@@ -1,16 +1,17 @@
-# 候选清单（2026-12-21 00:51 UTC）
+# 候选清单（2026-12-21 06:41 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 3.9 | [EY study: 58% employees say checking the output of AI agents takes more effort](https://www.ey.com/en_gl/newsroom/2026/12/ey-study-finds-ai-is-everywhere-but-value-is-lost-where-work-hasnt-been-redesigned) | Hacker News | discovery | 0 |
+| 3.9 | [OpenAI halts AI experiment after agents begin pursuing own goals](https://www.reuters.com/business/openai-halts-ai-experiment-after-agents-begin-pursuing-own-goals-2026-12-21/) | Hacker News | discovery | 0 |
+| 3.9 | [Anthropic to block Claude from being used to pretrain new AI models](https://www.cnbc.com/2026/12/20/anthropic-ai-claude.html) | Hacker News | discovery | 0 |
 | 3.6 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
-| 3.1 | [Ask HN: Future of AI?](https://news.ycombinator.com/item?id=50977135) | Hacker News | discovery | 0 |
-| 3.1 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
+| 3.1 | [Anthropic's Endgame: AI Guardrails Enforced by Law, Verified by Cryptography](https://danclark.org/blog/anthropic-verified-ai-guardrails) | Hacker News | discovery | 0 |
 | 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
-| 1.9 | [Dark Factories Are Total Bullshit — Atlassian CEO Mike Cannon-Brookes](https://latent.space/p/atlassian) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
@@ -41,6 +42,5 @@
 | 1.6 | [同时阅读多份私有长报告：在 MiniCPM5-2B 与 MiniCPM-SALA 之间做选择](https://openbmb.cn/blog/reading-long-private-reports-minicpm5-2b-vs-minicpm-sala) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM-o 4.5 打造语音与视觉管家：它能做什么，怎样选交互模式](https://openbmb.cn/blog/minicpm-o-4-5-voice-vision-concierge-interaction-mode) | OpenBMB | official | 0 |
 | 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
-| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
