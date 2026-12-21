@@ -1,14 +1,24 @@
-# 候选清单（2026-12-21 06:41 UTC）
+# 候选清单（2026-12-21 16:28 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 3.9 | [EY study: 58% employees say checking the output of AI agents takes more effort](https://www.ey.com/en_gl/newsroom/2026/12/ey-study-finds-ai-is-everywhere-but-value-is-lost-where-work-hasnt-been-redesigned) | Hacker News | discovery | 0 |
-| 3.9 | [OpenAI halts AI experiment after agents begin pursuing own goals](https://www.reuters.com/business/openai-halts-ai-experiment-after-agents-begin-pursuing-own-goals-2026-12-21/) | Hacker News | discovery | 0 |
-| 3.9 | [Anthropic to block Claude from being used to pretrain new AI models](https://www.cnbc.com/2026/12/20/anthropic-ai-claude.html) | Hacker News | discovery | 0 |
-| 3.6 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
+| 6.5 | [Introducing OpenAI Voyager](https://openai.com/index/voyager) | OpenAI | official | 0 |
+| 5.9 | [本地声音克隆：选择模型与准备参考录音](https://openbmb.cn/blog/local-voice-cloning-choosing-model-reference-audio) | OpenBMB | official | 0 |
+| 5.8 | [Unexpected goal drift during use of an internal model outside its approved safety case](https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/) | OpenAI | official | 1 |
+| 5.7 | [GPT-Ada helps physicists make progress on decades-old problems](https://openai.com/index/gpt-ada-physics) | OpenAI | official | 0 |
+| 5.7 | [The next generation of game development](https://openai.com/index/next-generation-game-development) | OpenAI | official | 0 |
+| 5.1 | [用MiniCPM-V 4.7在本地概括私有视频片段中的关键事件](https://openbmb.cn/blog/summarizing-private-video-clip-locally-minicpm-v-4-7) | OpenBMB | official | 0 |
+| 5.1 | [从产品事实到中英文商品描述：在 Mac 上用 MiniCPM5-2B 起草](https://openbmb.cn/blog/minicpm5-2b-product-facts-bilingual-store-descriptions-mac) | OpenBMB | official | 0 |
+| 5.1 | [MiniCPM5-2B 能把中英文请求变成可运行的 Python 代码吗？在 Mac 上本地实测](https://openbmb.cn/blog/minicpm5-2b-chinese-english-requests-python-code-mac) | OpenBMB | official | 0 |
+| 5.1 | [用MiniCPM-V 4.7在本地读取快递标签](https://openbmb.cn/blog/reading-parcel-labels-locally-minicpm-v-4-7) | OpenBMB | official | 0 |
+| 5.1 | [用MiniCPM5离线把短消息改得更礼貌](https://openbmb.cn/blog/rewriting-messages-politely-offline-minicpm5) | OpenBMB | official | 0 |
+| 5.1 | [用MiniCPM-o 4.5辅助免手持设备巡检](https://openbmb.cn/blog/hands-free-equipment-inspection-minicpm-o-4-5) | OpenBMB | official | 0 |
+| 5.1 | [用MiniCPM-o 4.5打造可随时打断的学习助手](https://openbmb.cn/blog/learning-assistant-you-can-interrupt-minicpm-o-4-5) | OpenBMB | official | 0 |
+| 5.1 | [用VoxCPM2为离线游戏生成角色语音](https://openbmb.cn/blog/offline-character-dialogue-voxcpm2) | OpenBMB | official | 0 |
+| 5.1 | [用MiniCPM-V 4.7在本地比较两张产品图片](https://openbmb.cn/blog/comparing-two-product-images-locally-minicpm-v-4-7) | OpenBMB | official | 0 |
 | 3.6 | [MiniMax-M4 的 RL 与 MOPD 背后：3T 规模下大道至简的算法配方](https://www.minimax.cn/blog/m4-rl-mopd) | MiniMax | official | 0 |
-| 3.1 | [Anthropic's Endgame: AI Guardrails Enforced by Law, Verified by Cryptography](https://danclark.org/blog/anthropic-verified-ai-guardrails) | Hacker News | discovery | 0 |
 | 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
+| 2.9 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
@@ -32,15 +42,5 @@
 | 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
 | 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
-| 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
-| 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
-| 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
-| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
-| 1.6 | [多语言产品旁白：用 VoxCPM2 兼顾声音一致性与生成速度](https://openbmb.cn/blog/multilingual-product-narration-voxcpm2) | OpenBMB | official | 0 |
-| 1.6 | [Android 截图理解：用 MiniCPM-V 4.7 匹配任务与合适的版本](https://openbmb.cn/blog/minicpm-v-4-7-android-screenshot-understanding) | OpenBMB | official | 0 |
-| 1.6 | [用 MiniCPM-RobotTrack 做机械狗动态目标跟踪与遮挡场景跟随](https://openbmb.cn/blog/minicpm-robottrack-robot-dog-dynamic-tracking-occlusion) | OpenBMB | official | 0 |
-| 1.6 | [同时阅读多份私有长报告：在 MiniCPM5-2B 与 MiniCPM-SALA 之间做选择](https://openbmb.cn/blog/reading-long-private-reports-minicpm5-2b-vs-minicpm-sala) | OpenBMB | official | 0 |
-| 1.6 | [MiniCPM-o 4.5 打造语音与视觉管家：它能做什么，怎样选交互模式](https://openbmb.cn/blog/minicpm-o-4-5-voice-vision-concierge-interaction-mode) | OpenBMB | official | 0 |
-| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
 
 **超过 30 天没有新内容的源**：Kimi 博客
