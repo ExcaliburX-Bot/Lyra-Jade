@@ -1,23 +1,22 @@
-# 候选清单（2026-12-22 11:54 UTC）
+# 候选清单（2026-12-22 18:34 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 6.3 | [Muse Network: Connect Your Muses and Get More Done Together](https://about.fb.com/news/2026/12/muse-network-connect-your-muses-and-get-more-done-together/) | Meta | official | 1 |
-| 5.7 | [Piloting a speed limit on AI self-improvement](https://www.anthropic.com/news/piloting-a-speed-limit) | Anthropic | official | 0 |
-| 5.5 | [Introducing GPT‑6.2 Cyber and cyber-critical models in Daybreak](https://openai.com/index/introducing-gpt-6-2-cyber) | OpenAI | official | 0 |
-| 5.2 | [Updating Claude’s constitution](https://www.anthropic.com/news/updating-claudes-constitution) | Anthropic | official | 0 |
+| 6.5 | [Bringing real-time security oversight to AI agents](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/) | Google DeepMind | official | 0 |
+| 5.2 | [Opening an OpenAI Office in Canada](https://openai.com/index/opening-an-openai-office-in-canada) | OpenAI | official | 0 |
+| 5.1 | [Mistral Discovery: Frontier AI in the hands of scientists](https://mistral.ai/news/mistral-discovery/) | Mistral | official | 0 |
 | 5.1 | [迈向芯片设计智能化，MiniMax 与四家 EDA 龙头企业达成战略合作](https://www.minimax.cn/blog/eda-chip-design) | MiniMax | official | 0 |
-| 5.1 | [Kimi K3.2 Flash](https://www.kimi.ai/blog/kimi-k3-2-flash) | Moonshot AI | official | 0 |
+| 4.6 | [Kimi K3.2 Flash](https://www.kimi.ai/blog/kimi-k3-2-flash) | Moonshot AI | official | 0 |
+| 4.6 | [Claude Code 创造者 Boris Cherny：软件奇点来了，做软件比做计划还快](https://borischerny.com/ai/2026/12/21/software-singularity.html) | borischerny.com | official | 0 |
 | 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 4.1 | [Turn ideas into physical objects with Claude 3D Builds](https://claude.com/resources/articles/claude-3d-builds) | Anthropic | official | 0 |
-| 3.6 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
 | 3.1 | [Ask HN: Any way we could have an additional, non-AI frontpage?](https://news.ycombinator.com/item?id=51004044) | Hacker News | discovery | 0 |
-| 3 | [Introducing Gemini Helium](https://deepmind.google/blog/introducing-gemini-helium/) | Google DeepMind | official | 0 |
-| 2.6 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
-| 2.4 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
+| 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
 | 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
+| 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
+| 1.9 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
@@ -42,3 +41,4 @@
 | 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
+| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
