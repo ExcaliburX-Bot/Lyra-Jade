@@ -461,7 +461,7 @@ const UI = {
     stamp: { solid: "Holds up", mixed: "Half right", discount: "Take with salt", tool: "Use it" }, originalNote: "Each section first summarizes what the author says, then gives our close reading and fact-check. The original is the author's; we summarize rather than reprint it." }
 };
 /* 涉及 Anthropic / Claude 的文章，本站说明里没写利益相关说明时自动补一句（写稿模型常漏，见 #450、#456、#518） */
-const ANTHROPIC_HOST = /^https?:\/\/([^/]*\.)?(anthropic\.com|claude\.com|claude\.ai)(\/|$)/i;
+const ANTHROPIC_HOST = /^https?:\/\/([^/]*\.)?(anthropic\.com|claude\.(?:com|ai|dev))(\/|$)/i;
 export function needsCoi(a) {
   const about = ANTHROPIC_HOST.test(a.sources?.main?.url || "") || /Anthropic|Claude/i.test(`${a.publisher || ""} ${a.title || ""}`);
   return about && !/利益相关|conflict of interest|disclosure/i.test(a.sources?.note || "");

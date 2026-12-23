@@ -31,6 +31,25 @@ export function cluster(items, { threshold = 0.55, windowHours = 72 } = {}) {
   return [...groups.values()].map(evItems => ({ t: Date.parse(evItems[0].published || evItems[0].fetched_at), title: evItems[0].title, items: evItems }));
 }
 
+/* 客户案例按规则不写（AGENTS.md 第 5 节）。标题常看不出来（「How Brex is testing Daybreak…」），看网址最准 */
+export const CASE_PENALTY = 3;
+const CASE_URL = /\/(customer-stor(y|ies)|customers|case-stud(y|ies))\//i;
+export const isCaseStudy = it => CASE_URL.test(it?.url || "");
+/* 渠道上线短讯：别家平台的 X 帖说「某某模型现在能在我们这里用了」，模型本身早就写过。
+   只认「模型名 + now available / live + on / in」，而且发帖的不是模型的厂商；平台自家的新功能不算 */
+export const CHANNEL_PENALTY = 1.5;
+const MODEL_OWNER = [[/\b(GPT|Codex|Sora)\b/i, /openai/i], [/\bClaude\b/i, /claude|anthropic/i], [/\b(Gemini|Gemma|Nano Banana|Veo)\b/i, /google|gemini|deepmind/i], [/\bGrok\b/i, /xai|spacex|grok|build/i],
+  [/\b(Muse|Llama)\b/i, /meta/i], [/\bQwen/i, /qwen|alibaba|阿里/i], [/\bDeepSeek/i, /deepseek/i], [/\bKimi/i, /kimi|moonshot/i], [/\bGLM/i, /zai|zhipu|智谱/i], [/\bMiniMax/i, /minimax/i], [/\b(Mistral|Voxtral)\b/i, /mistral/i]];
+const LIVE_ON = /\b(?:(?:now|is|are) (?:available|live)|now supported)\b.{0,20}?\b(?:on|in|via)\b/i;
+export function isChannelNote(it) {
+  if (!/^https:\/\/(x|twitter)\.com\//.test(it?.url || "")) return false;
+  const m = String(it.title || "").match(LIVE_ON);
+  if (!m) return false;
+  const subject = it.title.slice(0, m.index);
+  const owner = MODEL_OWNER.find(([re]) => re.test(subject));
+  return !!owner && !owner[1].test(it.publisher || "");
+}
+
 export function scoreEvent(ev, now = Date.now()) {
   const best = ev.items.reduce((a, b) => tierWeight(b) * (b.weight ?? 1) > tierWeight(a) * (a.weight ?? 1) ? b : a);
   const sources = new Set(ev.items.map(x => x.source)).size;
@@ -40,6 +59,8 @@ export function scoreEvent(ev, now = Date.now()) {
   s += ageH < 12 ? 1.5 : ageH < 24 ? 1 : ageH < 72 ? 0.5 : 0;
   if (BOOST.test(ev.title)) s += 0.8;
   if (DAMP.test(ev.title)) s -= 1.5;
+  if (ev.items.every(isCaseStudy)) s -= CASE_PENALTY;
+  if (ev.items.every(isChannelNote)) s -= CHANNEL_PENALTY;
   return Math.round(s * 100) / 100;
 }
 
