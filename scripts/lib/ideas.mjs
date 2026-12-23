@@ -52,7 +52,7 @@ export function cardHtml(it, { base = "", hero = false } = {}) {
   const typo = !it.cover || it.cover.type === "none";
   return `<a class="ic${hero ? " ic-hero" : ""}${typo ? " is-typo" : ""}" href="${base}i/${esc(it.id)}.html" data-idea="${esc(it.id)}" data-band="${esc(it.band)}" data-q="${esc(searchText(it))}">
     <figure class="ic-m" style="aspect-ratio:${hero ? "auto" : ratioOf(it)}">${mediaHtml(it)}
-      <span class="ic-band b-${esc(it.band)}"><i></i>${b.name}</span>${st ? `<span class="ic-st">${esc(st)}</span>` : ""}
+      <span class="ic-tags"><span class="ic-band b-${esc(it.band)}"><i></i>${b.name}</span>${st ? `<span class="ic-st">${esc(st)}</span>` : ""}</span>
     </figure>
     <div class="ic-b">
       <h3>${titleHtml(it)}</h3>
