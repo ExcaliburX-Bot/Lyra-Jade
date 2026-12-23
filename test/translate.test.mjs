@@ -214,3 +214,23 @@ test("数字核对：区间只在后一个数后写数量级（240–340 万、2
   const en = numbersEn("about 2.4–3.4 million rubles (about $29,000–$41,500), or $1 to 2 billion");
   for (const k of ["2400000", "3400000", "29000", "41500", "1000000000", "2000000000"]) assert.ok(en.has(k), k);
 });
+
+test("数字核对：折扣按「便宜百分之几」对，写反要拦下；分数可以写成单词", async () => {
+  const { checkTranslation } = await import("../scripts/lib/translate.mjs");
+  const bad = (zh, en) => checkTranslation([{ id: "s1", text: zh }], { s1: en }).length;
+  assert.equal(bad("文本低至 5 折", "text models up to 50% off"), 0);
+  assert.equal(bad("5 折", "Half price"), 0);
+  assert.equal(bad("DeepSeek 减 50%（即 5 折），Gemma 减 15%", "DeepSeek is 50% off and Gemma is 15% off"), 0);
+  assert.equal(bad("打 8 折", "20% off"), 0);
+  assert.equal(bad("打 8 折", "you pay 80% of the list price"), 0);
+  assert.equal(bad("打 8.5 折", "15% off"), 0);
+  assert.equal(bad("打 95 折", "5% off"), 0);
+  assert.equal(bad("打 95 折", "95% off"), 1, "方向写反");
+  assert.equal(bad("打 8 折", "80% off"), 1, "方向写反");
+  assert.equal(bad("文本低至 5 折", "text models are discounted"), 1, "漏了折扣");
+  assert.equal(bad("成本约 1/3", "at roughly a third of the cost"), 0);
+  assert.equal(bad("成本约 1/3", "about one-third the cost"), 0);
+  assert.equal(bad("占 2/3", "two-thirds of the total"), 0);
+  assert.equal(bad("成本约 1/3", "about a quarter of the cost"), 1);
+  assert.equal(bad("快 5 倍", "50% faster"), 1, "不是折扣的数字照旧核对");
+});
