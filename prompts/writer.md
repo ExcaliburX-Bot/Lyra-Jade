@@ -79,7 +79,7 @@
 | 开发者要怎么调用（参数、请求格式） | code（代码块） | lang, code（多行字符串）, highlight: [要高亮的行号，从 1 数]；代码原文里有就逐字用；是你写的示例，subtitle 要写「示意」 |
 | 厂商或合作方说的一句关键原话 | quote（引语） | text（原文逐字复制，原文语言，两三句以内）, zh（中文意思）, who, role, source_url |
 | 装不装得下、有没有超过上限 | capacity | unit, max, thresholds: [{value, label}], items: [{label, sub, value, display, tone: good/warn/bad, calc}] |
-| 一天 / 一周里谁在什么时间做什么 | timeline | axis: {from, to, ticks, unit}; lanes: [{label, sub, tone, segments: [{from, to, n, label}]}] |
+| 一天 / 一周里谁在什么时间做什么；几个日期之间先后发生的事 | timeline | axis: {from, to, ticks, unit}; lanes: [{label, sub, tone, segments: [{from, to, n, label}]}]。时间写数字，或写日期 2026-11-18 / 2026-11（同一天的事 from 和 to 写同一天）；ticks 要写成数组 |
 | 任务或数据被分到不同地方 | route | root: {label, sub}; branches: [{tone: local/cloud, label, items: [文字], note}] |
 | 一个工作流有先后几步（必须有先后顺序） | steps | steps: [{name, tool, desc}] |
 | 两种做法在流程或架构上差在哪一层 | pipeline | rows: [{label, note, nodes: [{label, hi}]}]; compare: {label, max, items: [{label, value, display, tone: main/ref}]} |
