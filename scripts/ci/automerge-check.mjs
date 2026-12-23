@@ -20,8 +20,11 @@ export function automergeProblems(pr, article, { categories = CATEGORIES, label 
   const p = [];
   if (pr.isCrossRepository) p.push("来自别人 fork 的 PR，不自动合并");
   if (!pr.headRefName?.startsWith("draft/")) p.push(`分支 ${pr.headRefName} 不是写稿流水线开的 draft/ 分支`);
-  if (!(pr.labels || []).some(l => l.name === label)) p.push(`没有「${label}」标签`);
+  /* 直接上线模式下，Grok Bot 初审修好、打了 bot-reviewed 的稿子也算（复查仍要零个必须修改） */
+  const ok = direct ? [label, "bot-reviewed"] : [label];
+  if (!(pr.labels || []).some(l => ok.includes(l.name))) p.push(`没有「${ok.join("」或「")}」标签`);
   if ((pr.labels || []).some(l => l.name === "需修改")) p.push("带着「需修改」标签");
+  if ((pr.labels || []).some(l => l.name === "bot-needs-human")) p.push("初审标了「需要人看」");
   const files = pr.files || [];
   if (files.length !== 1) p.push(`改了 ${files.length} 个文件，只允许 1 个`);
   const f = files[0];
