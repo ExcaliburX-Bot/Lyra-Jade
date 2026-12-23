@@ -10,6 +10,7 @@ test("利益相关：涉及 Anthropic / Claude 且没写说明时自动补", () 
   assert.equal(needsCoi(art({ sources: { main: { url: "https://www.anthropic.com/news/x" } } })), true);
   assert.equal(needsCoi(art({ sources: { main: { url: "https://claude.com/blog/x" } } })), true);
   assert.equal(needsCoi(art({ title: "Claude Opus 5.6 发布" })), true);
+  assert.equal(needsCoi(art({ sources: { main: { url: "https://claude.dev/blog/x" } } })), true);
   assert.equal(needsCoi(art({ title: "Claude Opus 5.6 发布", sources: { note: "利益相关说明：……" } })), false);
   assert.equal(needsCoi(art({ title: "Claude ships X", sources: { note: "Disclosure: …" } })), false);
   assert.equal(needsCoi(art({ sources: { main: { url: "https://notanthropic.com.evil.io/x" } } })), false);
