@@ -119,3 +119,10 @@ test("详情页底部有勘误和作者请求入口", () => {
   assert.ok(h.includes("提交勘误") && h.includes("想修改或下线") && h.includes("template=author-request.yml"));
   assert.ok(!detailHtml(it, { list: [it] }).includes("提交勘误"));
 });
+
+test("灵感引擎：存档头部的网址和抓取时间不算原文", () => {
+  const it = base(); it.what += "它支持 5 种图型。";
+  it.claims = [{ text: "图型数量", value: "5", as_written: "5 种", source_url: SRC }];
+  assert.ok(validateIdea(it, { sourceTexts: { [SRC]: "URL: https://x\nFETCHED: 2026-12-20T05:09:00Z\n\nno number here" } }).errors.some(e => e.includes("在原文里找不到")));
+  assert.deepEqual(validateIdea(it, { sourceTexts: { [SRC]: "URL: https://x\nFETCHED: 2026-12-20T05:09:00Z\n\n5 diagram types" } }).errors, []);
+});

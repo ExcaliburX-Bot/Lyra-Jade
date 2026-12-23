@@ -121,7 +121,10 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     const text = sourceTexts[c.source_url];
     if (!text) { warnings.push(`事实 #${i + 1}「${c.text}」的原文没有存档，无法自动回查，需人工核对`); return; }
     const hay = normNum(text);
-    if (!hay.includes(normNum(c.value)) && !hay.includes(numCore(c.value))) {
+    /* 数值只在正文里找：存档头部的网址和抓取时间不是原文，抓取时间里的「05」「2026」曾让数值 5、6 误判为找到了（#503）。
+       日期另由 dateCheck 在整份存档里找（相对日期、页面元数据日期要靠头部） */
+    const body = normNum(String(text).replace(/^(?:(?:URL|FETCHED):[^\n]*\n)+/, ""));
+    if (!body.includes(normNum(c.value)) && !body.includes(numCore(c.value))) {
       const d = dateCheck(c.value, hay, [a.date, a.sources?.main?.date]);
       if (d === "relative") warnings.push(`事实 #${i + 1}「${c.text}」：原文写的是相对日期（如 Today），已按发布日换算为 ${c.value}，请确认`);
       else if (!d) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);

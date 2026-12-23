@@ -12,16 +12,33 @@ export function decodeEntities(s) {
 
 export function stripCdata(s) { return String(s ?? "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1"); }
 
+/* 网页给读屏软件看的链接提示，如「(opens in new tab)」：不是正文，会把原话拆开，存档和比对前去掉 */
+const LINK_MARKER = /\s*\(\s*opens\s+in\s+(?:a\s+)?new\s+(?:tab|window)\s*\)/gi;
+export function stripLinkMarkers(text) {
+  return String(text ?? "").replace(LINK_MARKER, "");
+}
+
+/* 网页的发布日期（YYYY-MM-DD）：依次看 article:published_time、JSON-LD 的 datePublished、<time datetime>。
+   页眉里的日期常被 htmlToText 当页头去掉，所以单独取出来写进存档头 */
+export function publishedDate(html) {
+  const h = String(html ?? "");
+  const m = h.match(/<meta[^>]+(?:property|name|itemprop)=["'](?:article:published_time|datePublished|publish(?:ed)?[_-]?date)["'][^>]*content=["'](\d{4}-\d{2}-\d{2})/i)
+    || h.match(/<meta[^>]+content=["'](\d{4}-\d{2}-\d{2})[^"']*["'][^>]*(?:property|name|itemprop)=["'](?:article:published_time|datePublished)["']/i)
+    || h.match(/"datePublished"\s*:\s*"(\d{4}-\d{2}-\d{2})/)
+    || h.match(/<time[^>]+datetime=["'](\d{4}-\d{2}-\d{2})/i);
+  return m ? m[1] : null;
+}
+
 /* 网页 → 纯文本：去掉脚本、样式、导航，保留段落换行 */
 export function htmlToText(html) {
-  return decodeEntities(String(html ?? "")
+  return stripLinkMarkers(decodeEntities(String(html ?? "")
     .replace(/<(script|style|noscript|svg|nav|footer|header|form)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<\/(p|div|li|h[1-6]|tr|section|article|br)>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " "))
     .replace(/[ \t ]+/g, " ")
     .replace(/\n\s*\n+/g, "\n\n")
-    .trim();
+    .trim());
 }
 
 /* 去掉跟踪参数和锚点，统一结尾斜杠，用来去重 */
