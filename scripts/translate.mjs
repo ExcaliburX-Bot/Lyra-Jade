@@ -9,7 +9,8 @@
    需要 DEEPSEEK_API_KEY。结果清单写到 --out（默认 data/new-translations.json），开 PR 的脚本读它 */
 import fs from "node:fs";
 import path from "node:path";
-import { CONTENT, CONTENT_EN } from "./lib/paths.mjs";
+import { ROOT, CONTENT, CONTENT_EN } from "./lib/paths.mjs";
+import { tutorialTitleEn } from "./lib/tutorials.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { loadSourceTexts } from "./lib/archive.mjs";
 import { translateArticle, sourceHash, numbersZh, ZH_ONLY_CATEGORIES } from "./lib/translate.mjs";
@@ -52,6 +53,7 @@ async function main() {
       const src = texts[a.sources?.main?.url] || Object.values(texts)[0] || "";
       const r = await translateArticle(a, { sourceText: src, mock: mock ? mockMap : null });
       if (!r.article) { console.log(`  ✗ 没通过核对（${r.problems.length} 处），这篇先不发英文版：\n    ${r.problems.slice(0, 5).map(p => `${p.id} ${p.msg}`).join("\n    ")}`); continue; }
+      if (r.article.category === "tutorial") r.article.title = tutorialTitleEn(r.article.title, a.slug, readJson(path.join(ROOT, "content", "tutorials.en.json"))?.series || []);   /* 课程标题统一前缀 */
       writeJson(path.join(CONTENT_EN, `${a.slug}.json`), r.article);
       console.log(`  ✓ ${r.segments} 段 → ${r.article.title}`);
       done.push({ slug: a.slug, file: `content/en/${a.slug}.json`, title: r.article.title, zh: a.title });
