@@ -80,3 +80,11 @@ test("页面片段：方向目录、单个方向（课程在前）、底部导�
   const tr = tutorialsRedirectHtml([{ k: "s", learn: "demo" }], "x");
   assert.ok(tr.includes('"s":"l/demo.html#course"') && tr.includes('url=learn.html'));
 });
+
+test("跳转页：中英文各用自己的话", async () => {
+  const { redirectHtml } = await import("../scripts/lib/learn.mjs");
+  assert.match(redirectHtml("b.html", "B", "这篇已并入另一篇解读"), /lang="zh-CN".*url=b\.html.*正在跳转/s);
+  const en = redirectHtml("b.html", "B", "This article has moved", "en");
+  assert.match(en, /lang="en".*Redirecting to/s);
+  assert.ok(!/[\u4e00-\u9fff]/.test(en));
+});
