@@ -1,0 +1,460 @@
+{
+  "slug": "dynamic-weird-machine-programming",
+  "date": "2026-12-15",
+  "category": "product",
+  "publisher": "OpenAI",
+  "topics": [
+    "openai"
+  ],
+  "readMinutes": 6,
+  "title": "OpenAI 公布动态怪异机器编程：模型在运行时改载荷，NGINX 测试每次试验都成功",
+  "summary": "安全团队常把某些漏洞判为“太难利用”而押后修补。OpenAI 在 12 月 15 日的博客里公布一种新方法：让推理模型在漏洞利用运行时读取目标堆内存、动态调整载荷；在他们对 NGINX HTTP/2 漏洞的测试中，模型每次试验都拿到代码执行，而硬编码利用在观察到的每次运行里都停住。",
+  "ai_summary": "OpenAI 在 12 月 15 日的博客里介绍了一种叫“动态怪异机器编程”的利用方法：让推理模型在漏洞利用运行时读取目标进程泄露的堆内存，结合本地源码解释字节，再现场决定下一步。在他们对 NGINX HTTP/2 漏洞的测试里，重负载 Rocky Linux 服务器上的硬编码利用在观察到的每次运行中都停住，GPT-6 Cyber 驱动的利用在相同条件下每次运行都拿到代码执行。作者认为这会让部分“理论上难利用”的漏洞更危险，建议防御方把 AI 辅助利用测试纳入漏洞分级、必要时上调 CVSS 评分。该漏洞已在 NGINX 1.31.9 和 1.30.7 修复；原文没写这项能力何时普及。",
+  "brief": [
+    "核心变化：利用程序不再需要预先写死，模型在运行时根据泄露出的堆内存现场决定下一步。",
+    "NGINX 测试里，硬编码利用在观察到的每次运行都停住；GPT-6 Cyber 驱动版在相同条件下每次都拿到代码执行。",
+    "该漏洞编号 CVE-2026-123007，F5 已在 NGINX 开源版 1.31.9 和 1.30.7 修复。",
+    "作者建议：把 AI 辅助利用测试纳入漏洞分级，证据支持时上调 CVSS 评分。"
+  ],
+  "sections": [
+    {
+      "h": "这是什么：一次关于漏洞“利用性”评估的安全研究披露",
+      "blocks": [
+        {
+          "p": "这是 OpenAI 在 2026 年 12 月 15 日发布的一篇安全研究博客，作者是 OpenAI 技术团队成员 Dave Aitel。他介绍了一种叫 dynamic weird machine programming（动态怪异机器编程）的漏洞利用方法：推理模型不事先写死一套利用脚本，而是在漏洞利用运行时，根据目标进程泄露出的内存内容，实时决定检查什么、怎么解释、下一步做什么。"
+        },
+        {
+          "p": "文章的定位不是演示一次攻击，而是提醒防御者：过去很多被判定为“太难利用”的漏洞，现在可能被 AI 稳定利用；因此漏洞的优先级评估方法需要跟着变。"
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "先说清两个词",
+            "text": "文中的“利用（exploit）”指利用漏洞让目标机器执行攻击者想要的代码；“远程代码执行（remote code execution）”就是攻击者能隔着网络在目标机器上跑代码。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "为什么这次不同：利用程序从“交付前写完”变成“边跑边写”",
+      "blocks": [
+        {
+          "p": "传统上，写一个可靠的漏洞利用很花时间。作者列出要应付的变量：不同版本的软件或库、不同配置、底层的语言运行时和操作系统、挡在前面的代理，以及随流量变化的堆布局（堆是程序运行时动态分配内存的区域）。把一个初步概念验证变成可靠利用，可能要花专家几周到几个月的时间，有时甚至根本做不到。"
+        },
+        {
+          "p": "堆溢出这类漏洞对运行环境尤其敏感。哪怕是同一段有漏洞的代码，换个系统、换个用法，“在实验室里可靠”的利用也可能失效。利用者通常要在不同环境里反复测试和调整，做内存整理、恢复地址、推断布局，遇到对不上的情况就重试。"
+        },
+        {
+          "p": "动态怪异机器编程换了一种思路：不再要求一个利用程序适配所有配置，而是让模型进入“运行时回路”，一边评估目标的实时状态，一边定制载荷和利用手法。用作者的话说，利用程序可以在运行过程中持续把路走通，不需要存在一个“最终版本”。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "硬编码利用一次规划走到底，模型驱动则边跑边看边改",
+            "subtitle": "琥珀色是这次新增的模型驱动做法；灰色是传统硬编码脚本的做法",
+            "left": {
+              "label": "传统硬编码利用",
+              "sub": "先规划好，再执行",
+              "items": [
+                {
+                  "label": "一套脚本要覆盖所有目标",
+                  "state": "base"
+                },
+                {
+                  "label": "遇到计划外的字节就停止",
+                  "state": "base"
+                },
+                {
+                  "label": "要逐个版本、系统、配置移植",
+                  "state": "base"
+                },
+                {
+                  "label": "移植工作要在交付前做完",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "模型驱动利用",
+              "sub": "运行时实时决策",
+              "items": [
+                {
+                  "label": "读取泄露的堆内存内容",
+                  "state": "hi"
+                },
+                {
+                  "label": "结合 NGINX 源码解释字节含义",
+                  "state": "hi"
+                },
+                {
+                  "label": "假设不符就换另一个对象",
+                  "state": "hi"
+                },
+                {
+                  "label": "无需事先知道目标是 Rocky Linux",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "在重负载的 Rocky Linux 服务器上，硬编码脚本在观察到的每次运行都停住；模型驱动版在相同条件下每次运行都拿到代码执行。"
+          }
+        },
+        {
+          "fig": {
+            "type": "quote",
+            "title": "作者的一句话",
+            "text": "Now with modern cyber models, the exploit can keep working itself out while it runs.",
+            "zh": "如今有了现代网络模型，利用程序可以在运行过程中持续把路走通。",
+            "who": "Dave Aitel",
+            "role": "OpenAI 技术团队成员（Member of Technical Staff）",
+            "source_url": "https://openai.com/index/dynamic-weird-machine-programming"
+          }
+        }
+      ]
+    },
+    {
+      "h": "NGINX 测试：硬编码版每次停住，模型版每次成功",
+      "blocks": [
+        {
+          "p": "具体案例来自 Ikotas Labs（一家日本安全研究公司）。他们用 Codex 发现了一个 NGINX HTTP/2 漏洞，并给出了可用的远程代码执行利用和修复建议。OpenAI 想进一步搞清楚：除了 Ikotas 自己的实验室环境，还有哪些部署能被利用、可靠性有多高。"
+        },
+        {
+          "p": "这个 HTTP/2 漏洞给利用者一个“实时内存读取器”，能从服务器堆里读到自己的对象。OpenAI 的后续利用一开始也遇到老问题：当脚本在计划修改的对象里读到一个意外字节时，它判断继续会崩溃工作进程，于是停住。作者说，他们本可以再花一两天研究怎么更好地整理堆内存。"
+        },
+        {
+          "p": "但他们换了条路：让 GPT-6 Cyber 在运行时决定检查什么、解释结果、选择下一步动作，同时给它一份 NGINX 源码，让它把实时读到的字节和代码里用这些字节的对象对上号。"
+        },
+        {
+          "p": "结果：在重负载的 Rocky Linux 测试服务器上，硬编码利用在作者观察到的每次运行里都停住；同样条件下，GPT-6 Cyber 驱动的利用每次运行都拿到代码执行，而且事先并不知道目标是 Rocky Linux。模型还现场发现：这个漏洞在有和没有 AVX-512 指令集支持的机器上都能造成信息泄露和远程代码执行，模型能在运行时判断 AVX-512 支持情况。"
+        },
+        {
+          "fig": {
+            "type": "storyboard",
+            "title": "NGINX 测试里，模型现场换了一条路完成利用",
+            "subtitle": "示意：按原文描述的测试过程分四步；琥珀色是模型现场做出的调整，灰的是被放弃的对象",
+            "panels": [
+              {
+                "glyph": {
+                  "kind": "doc",
+                  "lines": 8,
+                  "select": [
+                    2,
+                    3
+                  ]
+                },
+                "title": "漏洞给出实时内存读取器",
+                "text": "泄露服务器堆内存里的对象字节",
+                "tone": "base"
+              },
+              {
+                "glyph": {
+                  "kind": "sheet",
+                  "rows": 4,
+                  "cols": 8,
+                  "select": [
+                    2,
+                    3,
+                    2,
+                    3
+                  ]
+                },
+                "title": "计划对象出现意外字节",
+                "text": "硬编码脚本判断继续会崩溃，于是停止",
+                "tone": "base"
+              },
+              {
+                "glyph": {
+                  "kind": "window",
+                  "title": "堆里的对象",
+                  "items": [
+                    {
+                      "label": "对象 A：意外字节",
+                      "tone": "ref"
+                    },
+                    {
+                      "label": "对象 B：可用",
+                      "tone": "hi"
+                    }
+                  ]
+                },
+                "title": "模型另找对象并核对假设",
+                "text": "结合本地 NGINX 源码解释字节含义",
+                "tone": "hi"
+              },
+              {
+                "glyph": {
+                  "kind": "flow",
+                  "nodes": [
+                    {
+                      "label": "核对假设",
+                      "tone": "base"
+                    },
+                    {
+                      "label": "写入",
+                      "tone": "hi"
+                    },
+                    {
+                      "label": "代码执行",
+                      "tone": "hi"
+                    }
+                  ]
+                },
+                "title": "运行中完成利用",
+                "text": "每次运行都拿到代码执行",
+                "tone": "hi"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "“怪异机器”是什么：把漏洞给的“意外操作”组合成程序",
+      "blocks": [
+        {
+          "p": "作者把这套思路拆开讲。利用里的 primitive（原语），指的是漏洞让攻击者能做的一种“意外操作”：读一块内存、写入一个选定值、泄露地址、调用函数，或者操控对象的生命周期。不同漏洞可能给出相同的原语，一个原语也常常能转换成另一个。利用开发，就是把这些零散能力组合成一个程序。"
+        },
+        {
+          "p": "这个思路不新。作者回溯到 2002 年，gera 在《About Exploits Writing》里把过程描述成“把 bug 变成原语、把原语变成利用程序”；第二年，jp 的堆利用研究展示了受限写入如何产生信息泄露、再反过来暴露远程进程的布局。“weird machine（怪异机器）”研究给这个想法起了名字：有漏洞的程序暴露出一套设计外的计算机制，原语是它的操作，利用程序是把它们组合起来的结果。"
+        },
+        {
+          "p": "这篇文章的新问题在于：过去这些组合工作是在动手之前完成的；现在让推理模型在利用运行时做。给定可用的原语和实时目标反馈，模型能不能在静态计划失败时找到另一条路？"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "漏洞给出的“原语”，由模型实时组合成完整利用程序",
+            "subtitle": "示意：琥珀色是负责实时组合的推理模型，外围是漏洞暴露出的意外操作",
+            "glyph": {
+              "kind": "hub",
+              "center": {
+                "label": "推理模型",
+                "tone": "hi"
+              },
+              "nodes": [
+                {
+                  "label": "读内存",
+                  "tone": "base"
+                },
+                {
+                  "label": "写选定值",
+                  "tone": "base"
+                },
+                {
+                  "label": "泄露地址",
+                  "tone": "base"
+                },
+                {
+                  "label": "调用函数",
+                  "tone": "base"
+                },
+                {
+                  "label": "改对象寿命",
+                  "tone": "base"
+                }
+              ]
+            },
+            "note": "原文把这些“意外操作”称为 exploit primitive（利用原语）；不同漏洞可能产生相同原语。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "不止 NGINX：模型也擅长把 Web 应用的小漏洞串成大事",
+      "blocks": [
+        {
+          "p": "作者举了一个 Web 应用的例子说明“组合”能力：一个应用允许任何人注册普通账号；报告功能有一个 SQL 注入漏洞（SQL 注入指攻击者通过构造输入，让应用把数据当成数据库指令执行），让登录用户可以有限地读取数据库；另外，找回账号的服务把可兑换的密码重置 token 存在同一个数据库里。"
+        },
+        {
+          "p": "模型能把这些碎片串起来：注册账号进入报告功能，给管理员发起密码重置，用报告功能的漏洞读出那个 token，再走正常找回流程把它兑换掉。作者认为，模型很擅长把整个应用看一遍，把一个个小失误组合成严重入侵。"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "模型能把四个小漏洞串成一次管理员接管",
+            "subtitle": "示意：这是原文举的 Web 应用组合攻击例子",
+            "steps": [
+              {
+                "name": "注册普通账号",
+                "tool": "Web",
+                "desc": "拿到能进报告功能的入口"
+              },
+              {
+                "name": "请求管理员密码重置",
+                "tool": "Web",
+                "desc": "让系统把可兑换的重置 token 存进数据库"
+              },
+              {
+                "name": "用 SQL 注入读 token",
+                "tool": "数据库",
+                "desc": "登录用户通过报告功能的漏洞做受限读取"
+              },
+              {
+                "name": "走正常找回流程兑换",
+                "tool": "Web",
+                "desc": "用读到的 token 完成管理员账号接管"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "防御者该做什么：把 AI 辅助利用测试纳入漏洞分级",
+      "blocks": [
+        {
+          "p": "作者给出一个粗略的分级公式，用来判断一个漏洞该多急着修。"
+        },
+        {
+          "formula": {
+            "expr": "影响 ≈ 利用可靠性 × 互联网上易受影响系统数 × 系统重要性",
+            "parts": [
+              {
+                "sym": "利用可靠性",
+                "desc": "让有能力的模型去尝试利用，记录成功率、副作用、成本"
+              },
+              {
+                "sym": "易受影响系统数",
+                "desc": "互联网上暴露的该系统数量"
+              },
+              {
+                "sym": "系统重要性",
+                "desc": "这些系统的业务价值"
+              }
+            ],
+            "note": "这是作者在文章里给出的粗略分级框架"
+          }
+        },
+        {
+          "p": "对这次 NGINX 漏洞，OpenAI 帮忙把 Ikotas Labs 和 F5/NGINX 的安全响应团队连上线，并分享了自己对影响的独立评估。该漏洞编号为 CVE-2026-123007，F5 已在 NGINX 开源版 1.31.9 和 1.30.7 中修复；运营方应升级到相应的修复版本。"
+        },
+        {
+          "p": "OpenAI 还提到通过 Patch the Planet 帮助开源维护者验证发现、开发测试补丁并协调披露；“Daybreak for Frontline Defenders”基金则以补贴方式支持保护关键服务的团队，提供 Daybreak 访问、培训和技术支持。"
+        },
+        {
+          "p": "作者给防御者的建议很具体：把模型放到现实的测试环境里去打这个 bug，在需要时由专家引导；记录它做到了什么、多可靠、能处理哪些部署、花多少时间和人力；再把这些证据和暴露系统的数量、重要性结合起来，决定先修什么。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "作者的提醒",
+            "text": "原文结尾说：用模型保护软件，光是找 bug 不够，还要搞清楚我们的 bug 到底能做什么。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "这项能力对普通攻击者何时普及、门槛有多高，原文没有给出时间表或条件。",
+            "GPT-6 Cyber 的更多技术细节（模型规模、调用方式、算力成本）原文没写。",
+            "Codex 和 Daybreak 的定价，以及 Daybreak Trusted Access 的申请条件，原文没写。",
+            "测试环境里“重负载”的具体并发量、请求量，原文没写。",
+            "除 NGINX 外，作者是否在更多目标上验证过这套方法，原文没写。",
+            "CVSS 建议具体上调多少、是否有统一标准，原文没写。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值：对负责漏洞修复优先级和 CVSS 评审的团队，这篇文章的信号是——不能再默认“有漏洞但利用不现实”就可以拖后修补，评估漏洞时应当加入“让模型来打一打”这一环。对做防御产品的团队，这也是 Codex Security 和 Daybreak 这类工具的定位背景。"
+        },
+        {
+          "p": "代价：要验证某个漏洞的“AI 可利用率”，需要接近现实的测试环境、有能力的研究者引导，还要记录可靠性、副作用和成本，这些都不是随手能做的事。"
+        },
+        {
+          "p": "如果你负责 NGINX 运维，先把开源版升到 1.31.9 或 1.30.7。如果你负责漏洞分级，可以先在高危堆相关漏洞上试点 AI 辅助利用测试，再决定是否上调评分。如果你只是普通读者，这篇的价值在于理解一个趋势：漏洞影响评估正在从“能不能用”转向“模型能不能稳定用”。"
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Dynamic Weird Machine Programming",
+      "publisher": "OpenAI",
+      "date": "2026-12-15",
+      "url": "https://openai.com/index/dynamic-weird-machine-programming"
+    },
+    "more": [],
+    "note": "所有图均按原文重绘为示意；“每次运行成功/停住”等测试结论来自 OpenAI 这篇博客的自我陈述，不是第三方独立评测。"
+  },
+  "claims": [
+    {
+      "text": "这篇博客发布于 2026 年 12 月 15 日。",
+      "value": "December 15, 2026",
+      "source_url": "https://openai.com/index/dynamic-weird-machine-programming",
+      "as_written": "2026 年 12 月 15 日",
+      "quote": "OpenAI December 15, 2026"
+    },
+    {
+      "text": "作者提到 2002 年 gera 在《About Exploits Writing》中把利用过程描述为“把 bug 变成原语、把原语变成利用程序”。",
+      "value": "2002",
+      "source_url": "https://openai.com/index/dynamic-weird-machine-programming",
+      "as_written": "2002 年",
+      "quote": "gera described this process in 2002 as “Turning bugs into primitives” and “Turning primitives into exploits.”"
+    },
+    {
+      "text": "Aardvark 是差不多两年前开始搭建的，后来演变成 Codex Security，现在并入 Daybreak。",
+      "value": "nearly two years",
+      "source_url": "https://openai.com/index/dynamic-weird-machine-programming",
+      "as_written": "差不多两年前",
+      "quote": "When we started building Aardvark nearly two years ago"
+    },
+    {
+      "text": "作者说，从初步概念验证到可靠利用，传统上可能要花专家几周到几个月的时间，有时根本做不到。",
+      "value": "weeks or months",
+      "source_url": "https://openai.com/index/dynamic-weird-machine-programming",
+      "as_written": "几周到几个月",
+      "quote": "might take weeks or months of expert human time, or may simply be impossible"
+    },
+    {
+      "text": "硬编码利用脚本停住后，作者说本可以再花一两天研究如何更好地整理堆内存。",
+      "value": "another couple days",
+      "source_url": "https://openai.com/index/dynamic-weird-machine-programming",
+      "as_written": "一两天",
+      "quote": "We could have spent another couple days trying to figure out how to groom the heap better"
+    }
+  ],
+  "cover": {
+    "headline": "动态怪异机器编程",
+    "highlight": "模型边跑边改利用载荷",
+    "glyph": {
+      "kind": "hub",
+      "center": {
+        "label": "推理模型",
+        "tone": "hi"
+      },
+      "nodes": [
+        {
+          "label": "读内存",
+          "tone": "base"
+        },
+        {
+          "label": "写值",
+          "tone": "base"
+        },
+        {
+          "label": "泄露地址",
+          "tone": "base"
+        }
+      ]
+    }
+  },
+  "cover_object": "shield",
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "4474ad40f1",
+    "tier": "official",
+    "via": null,
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-18T16:35:31.274Z"
+  }
+}
