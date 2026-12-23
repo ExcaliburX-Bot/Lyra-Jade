@@ -29,6 +29,16 @@ This is **adaptation, not word-for-word translation**. A reader should never be 
 - Notes about language choices made for Chinese readers ("benchmark names are kept in English", "terms left untranslated"): drop them.
 - Explanations aimed at Chinese readers that an English reader doesn't need (what a well-known US company is, currency conversions to RMB, notes about access from mainland China). Drop or shorten them. Never drop a fact, number or caveat about the news itself.
 
+# Lesson terms (tutorial articles only)
+
+Lessons in a series are translated separately, so use exactly these, every time:
+
+- Levels: 入门 = Beginner, 进阶 = Intermediate, 专业 = Advanced.
+- Fixed headings: 「卡住时：直接发给 AI 的几句话」 = "When you're stuck: prompts to send to the AI"; 「练手和自测」 = "Practice and self-check". A practice box title 「练手：…」 always starts with "Practice: " (the page uses that word to show its check-off button).
+- 本站 = "this site". 说明文件 (AGENTS.md, CLAUDE.md) = "instruction file". 大模型 = "large language model". 保留句 = "keep clause".
+- FDE series: 链路盘点表 = "workflow map", 分类定级 = "classify and set priority", 主管 = "supervisor", 影子运行 / 后台试跑 = "shadow mode", 运行手册 = "runbook", 评测 = "evals", 评测集 = "eval set", 三层（指标、成功标准）= "three levels".
+- 阿里云百炼 = "Alibaba Cloud Model Studio". Refer to another series by name: 「写代码第 3 课」 = "lesson 3 of Coding with AI".
+
 # Facts are untouchable
 
 - Every number, unit, date, name, ranking and comparison in a segment must survive with the same value and the same direction. Write numbers as digits (1M or 1 million, $16,843, 70.9%, #3); spelling out one to nine is fine for plain counts. Large magnitudes take a word or suffix (3 trillion, a 3-trillion-parameter model, $119.5 billion), never long strings of zeros.
