@@ -1,16 +1,17 @@
-# 候选清单（2026-12-23 18:28 UTC）
+# 候选清单（2026-12-23 23:24 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 5.4 | [Google Research 推出 Model Specializer：不懂代码也能微调模型，聊 5 轮就行，一次选参追平人类专家](https://research.google/blog/beyond-the-bottleneck-rapid-ai-prototyping-with-model-specializer/) | research.google | official | 0 |
 | 5.2 | [Animating worlds](https://openai.com/index/animating-worlds) | OpenAI | official | 0 |
-| 4.6 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
+| 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
 | 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 4.1 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 4 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
+| 3.9 | [Show HN: Tracking HN sentiment on AI labs and their models](https://www.adriankrebs.ch/hn-lab-sentiment/) | Hacker News | discovery | 0 |
 | 3.1 | [The Great AI Freakout Is Coming](https://www.fortressofdoors.com/the-great-ai-freakout-is-coming/) | Hacker News | discovery | 0 |
-| 3.1 | [Ask HN: Will "AI Safety and Guardrails" ultimately lead us to a dystopia?](https://news.ycombinator.com/item?id=51020354) | Hacker News | discovery | 0 |
 | 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
+| 2.6 | [Ask HN: Will "AI Safety and Guardrails" ultimately lead us to a dystopia?](https://news.ycombinator.com/item?id=51020354) | Hacker News | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
 | 2.1 | [让 Agent “看懂”业务数据：本体（Ontology）在搜索运营中的探索与实践](https://tech.meituan.com/2026/12/10/Agent-Ontology-in-meituan.html) | 美团 | official | 0 |
@@ -41,4 +42,3 @@
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
 | 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
 | 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
-| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
