@@ -1,19 +1,18 @@
-# 候选清单（2026-12-22 23:37 UTC）
+# 候选清单（2026-12-23 04:12 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 6.5 | [Bringing real-time security oversight to AI agents](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/) | Google DeepMind | official | 0 |
+| 6 | [Bringing real-time security oversight to AI agents](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/) | Google DeepMind | official | 0 |
+| 5.9 | [Inworld is now on @openrouter, and we are already the top provider across most models we serve, including Gemma 4, GLM 5.3 Flash, DeepSeek V4.1 Flash and Meta's new Muse Glimmer 1.5, where we were the](https://x.com/inworld/status/2135436098709123409) | @inworld | official | 0 |
 | 5.7 | [The new ChatGPT for Financial Services gets smarter with GPT-6.3 Astra](https://openai.com/index/chatgpt-financial-services-updates) | OpenAI | official | 0 |
-| 5.7 | [An update on OpenAI’s approach to safety cases](https://openai.com/index/openai-safety-cases-update) | OpenAI | official | 0 |
-| 5.2 | [Opening an OpenAI Office in Canada](https://openai.com/index/opening-an-openai-office-in-canada) | OpenAI | official | 0 |
-| 5.1 | [Mistral Discovery: Frontier AI in the hands of scientists](https://mistral.ai/news/mistral-discovery/) | Mistral | official | 0 |
-| 5.1 | [迈向芯片设计智能化，MiniMax 与四家 EDA 龙头企业达成战略合作](https://www.minimax.cn/blog/eda-chip-design) | MiniMax | official | 0 |
-| 4.6 | [Kimi K3.2 Flash](https://www.kimi.ai/blog/kimi-k3-2-flash) | Moonshot AI | official | 0 |
-| 4.6 | [Claude Code 创造者 Boris Cherny：软件奇点来了，做软件比做计划还快](https://borischerny.com/ai/2026/12/21/software-singularity.html) | borischerny.com | official | 0 |
+| 5.2 | [An update on OpenAI’s approach to safety cases](https://openai.com/index/openai-safety-cases-update) | OpenAI | official | 0 |
+| 5.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
+| 4.6 | [Mistral Discovery: Frontier AI in the hands of scientists](https://mistral.ai/news/mistral-discovery/) | Mistral | official | 0 |
 | 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
-| 4.1 | [Turn ideas into physical objects with Claude 3D Builds](https://claude.com/resources/articles/claude-3d-builds) | Anthropic | official | 0 |
-| 3.1 | [AI is worse for the climate than previously known](https://skepticalscience.com/ai-worse-for-climate.html) | Hacker News | discovery | 0 |
-| 3.1 | [I do not consent to be governed by AI corporations](https://humanparadox.org/i-do-not-consent-to-be-governed-by-ai-corporations/) | Hacker News | discovery | 0 |
+| 4.1 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
+| 4 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
+| 3.1 | [Cloudflare's Responsible AI page stops saying they don't train LLMs on your data](https://news.ycombinator.com/item?id=51016411) | Hacker News | discovery | 0 |
+| 3.1 | [Perplexity for Engineering is now on Windows.](https://x.com/perplexitydevs/status/2135443604575592631) | @perplexitydevs | discovery | 0 |
 | 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
 | 2.6 | [Ask HN: Any way we could have an additional, non-AI frontpage?](https://news.ycombinator.com/item?id=51004044) | Hacker News | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
@@ -42,3 +41,4 @@
 | 1.6 | [MAI Transcribe in Dragon Copilot: Powering 10 million clinical conversations a month](https://microsoft.ai/news/mai-transcribe-in-dragon-copilot/) | Microsoft AI | official | 0 |
 | 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
 | 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
