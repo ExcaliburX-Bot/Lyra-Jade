@@ -112,3 +112,16 @@ test("时间轴：ticks 写成数字时校验拦下，渲染仍按等分点出�
   const html = renderArticleBody({ ...a, sections: [{ h: "s", blocks: [{ fig }] }] });
   for (const t of ["0 秒", "1 秒", "4 秒"]) assert.ok(html.includes(t), t);
 });
+
+test("写稿自修：有必须修改时交回模型改一轮，没变好就用第一版并记下来", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wg-"));
+  const env = { ...process.env, WG_DATA: path.join(tmp, "data"), WG_CONTENT: path.join(tmp, "content"), WG_DIST: path.join(tmp, "dist"), WG_SOURCES: path.join(FX, "sources.test.json"), WG_SELF_REPAIR: "force" };
+  const run = (...a) => execFileSync(process.execPath, a, { cwd: ROOT, env, encoding: "utf8" });
+  run("scripts/fetch.mjs", "--fixtures");
+  const out = run("scripts/draft.mjs", "--top", "1", "--mock", "--min-score", "0");
+  assert.match(out, /交回模型自修一轮/);
+  assert.match(out, /自修后：1 处必须修改（原来 1 处）/);
+  const a = JSON.parse(fs.readFileSync(path.join(tmp, "content", "orbit-7-open-coding-model.json"), "utf8"));
+  assert.deepEqual(a.pipeline.self_repair, { before: 1, after: 1 });
+  assert.equal(a.slug, "orbit-7-open-coding-model", "自修版沿用第一版的 slug");
+});
