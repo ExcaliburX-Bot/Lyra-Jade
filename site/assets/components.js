@@ -10,6 +10,24 @@ import { glyph, GLYPHS, GLYPH_SPEC } from "./glyphs.js";
 export { glyph, GLYPHS, GLYPH_SPEC };
 
 export const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+/* 时间线的时间值：数字照用；日期写法换成「天」：2026-11-18、2026-11（当月 1 日）、11/18、11-18（没写年份的，用坐标轴里的年份） */
+const MON_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+export const refYear = ax => { const m = `${ax?.from ?? ""} ${ax?.unit ?? ""}`.match(/\b(19|20)\d{2}\b/); return m ? +m[0] : 2001; };
+export function timeVal(v, year = 2001) {
+  if (typeof v === "number") return v;
+  const s = String(v ?? "").trim(); let m;
+  const day = (y, mo, d) => Date.UTC(y, mo - 1, d) / 864e5;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))) return day(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{4})-(\d{1,2})$/))) return day(+m[1], +m[2], 1);
+  if ((m = s.match(/^(\d{1,2})[/-](\d{1,2})$/))) return day(year, +m[1], +m[2]);
+  return s !== "" && Number.isFinite(+s) ? +s : NaN;
+}
+export function timeLabel(v, lang = "zh") {
+  const s = String(v ?? "").trim(); let m;
+  if ((m = s.match(/^\d{4}-(\d{1,2})-(\d{1,2})$/)) || (m = s.match(/^(\d{1,2})[/-](\d{1,2})$/))) return `${+m[1]}/${+m[2]}`;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})$/))) return lang === "en" ? `${MON_EN[+m[2] - 1]} ${m[1]}` : `${m[1]} 年 ${+m[2]} 月`;
+  return s;
+}
 const pct = (v, max) => Math.max(0, Math.min(100, (v / max) * 100)).toFixed(2) + "%";
 
 /* 每种图的必填字段（validate.mjs 用它检查 AI 的输出） */
@@ -219,13 +237,18 @@ export const FIGS = {
   kpi: f => `<div class="kpis">${f.items.map((k, i) => `<div class="kpi" style="--i:${i}"><b>${esc(k.value)}<small>${esc(k.unit || "")}</small></b><span>${esc(k.label)}</span>${k.note ? `<em>${esc(k.note)}</em>` : ""}</div>`).join("")}</div>`,
 
   timeline: f => {
-    const { from, to, ticks, unit } = f.axis, span = to - from; let k = 0;
-    /* 刻度应为数组；写成数字 n 时按 n 个等分点处理，免得一篇稿子拖垮整站构建 */
-    const tks = Array.isArray(ticks) ? ticks : Number.isInteger(ticks) && ticks > 1 ? Array.from({ length: ticks }, (_, i) => +(from + i * span / (ticks - 1)).toFixed(2)) : [from, to];
+    const { ticks, unit } = f.axis, ref = refYear(f.axis), T = v => timeVal(v, ref);
+    const from = T(f.axis.from), to = T(f.axis.to), span = to - from, dated = typeof f.axis.from === "string"; let k = 0;
+    /* 日期轴：刻度和图例显示成「11/18」「12 月」，不再拼单位；数字轴照旧显示「数值 单位」 */
+    const show = v => dated ? esc(timeLabel(v, LANG)) : `${esc(v)} ${esc(unit)}`;
+    /* 刻度应为数组；写成数字 n 时按 n 个等分点处理，免得一篇稿子拖垮整站构建。认不出的刻度（如「Jan」）按顺序均分 */
+    const raw = Array.isArray(ticks) ? ticks : Number.isInteger(ticks) && ticks > 1 && !dated ? Array.from({ length: ticks }, (_, i) => +(from + i * span / (ticks - 1)).toFixed(2)) : [f.axis.from, f.axis.to];
+    const tks = raw.map((x, i) => ({ x, at: Number.isFinite(T(x)) ? T(x) - from : raw.length > 1 ? span * i / (raw.length - 1) : 0 }));
+    const minW = span / 60;   /* 同一天的事件（from＝to）也画出一小段 */
     const lanes = f.lanes.map(l => `<div class="row2"><div class="lab"><b>${esc(l.label)}</b><span>${esc(l.sub || "")}</span></div>
-      <div class="ftrack">${l.segments.map(s => `<div class="tseg t-${esc(l.tone)}" style="left:${pct(s.from - from, span)};width:${pct(s.to - s.from, span)};--i:${k++}">${s.n || ""}</div>`).join("")}</div></div>`).join("");
-    const legend = f.lanes.flatMap(l => l.segments.filter(s => s.label)).map(s => `<div><i>${s.n ?? ""}</i><b>${s.from}–${s.to} ${esc(unit)}</b><span>${esc(s.label)}</span></div>`).join("");
-    return `<div class="tl">${lanes}<div class="row2"><span></span><div class="ticks">${tks.map(x => `<span style="left:${pct(x - from, span)}">${x} ${esc(unit)}</span>`).join("")}</div></div>${legend ? `<div class="tl-legend">${legend}</div>` : ""}</div>`;
+      <div class="ftrack">${l.segments.map(s => `<div class="tseg t-${esc(l.tone)}" style="left:${pct(T(s.from) - from, span)};width:${pct(Math.max(T(s.to) - T(s.from), minW), span)};--i:${k++}">${s.n || ""}</div>`).join("")}</div></div>`).join("");
+    const legend = f.lanes.flatMap(l => l.segments.filter(s => s.label)).map(s => `<div><i>${s.n ?? ""}</i><b>${dated ? (String(s.from) === String(s.to) ? show(s.from) : `${show(s.from)}–${show(s.to)}`) : `${esc(s.from)}–${esc(s.to)} ${esc(unit)}`}</b><span>${esc(s.label)}</span></div>`).join("");
+    return `<div class="tl">${lanes}<div class="row2"><span></span><div class="ticks">${tks.map(t => `<span style="left:${pct(t.at, span)}">${Number.isFinite(T(t.x)) ? show(t.x) : esc(t.x)}</span>`).join("")}</div></div>${legend ? `<div class="tl-legend">${legend}</div>` : ""}</div>`;
   },
 
   capacity: f => `<div class="cap"><div class="cap-lines">${(f.thresholds || []).map(th => `<div class="cap-line" style="left:${pct(th.value, f.max)}"><span>${esc(th.label)}</span></div>`).join("")}</div>
