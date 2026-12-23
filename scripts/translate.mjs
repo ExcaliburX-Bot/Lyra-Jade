@@ -14,6 +14,7 @@ import { tutorialTitleEn } from "./lib/tutorials.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { loadSourceTexts } from "./lib/archive.mjs";
 import { translateArticle, sourceHash, numbersZh, ZH_ONLY_CATEGORIES } from "./lib/translate.mjs";
+import { fixTerms } from "../tools/tutorial/en_terms.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -54,6 +55,7 @@ async function main() {
       const r = await translateArticle(a, { sourceText: src, mock: mock ? mockMap : null });
       if (!r.article) { console.log(`  ✗ 没通过核对（${r.problems.length} 处），这篇先不发英文版：\n    ${r.problems.slice(0, 5).map(p => `${p.id} ${p.msg}`).join("\n    ")}`); continue; }
       if (r.article.category === "tutorial") r.article.title = tutorialTitleEn(r.article.title, a.slug, readJson(path.join(ROOT, "content", "tutorials.en.json"))?.series || []);   /* 课程标题统一前缀 */
+      if (r.article.category === "tutorial") fixTerms(r.article, a);   /* 术语、固定小节标题、难度名和其他课一致 */
       writeJson(path.join(CONTENT_EN, `${a.slug}.json`), r.article);
       console.log(`  ✓ ${r.segments} 段 → ${r.article.title}`);
       done.push({ slug: a.slug, file: `content/en/${a.slug}.json`, title: r.article.title, zh: a.title });
