@@ -206,3 +206,11 @@ test("英文版检查：中文官网的链接（url、source_url）和原文引�
   const bad = { ...ok, title: "Seed3D 3.0 正式发布" };
   assert.ok(translationProblems(pr, { "content/en/x.json": bad }, { label: "auto-publish" }).some(m => m.includes("还有 1 处中文")));
 });
+
+test("数字核对：区间只在后一个数后写数量级（240–340 万、2.4–3.4 million）", () => {
+  assert.deepEqual(numbersZh("约 240–340 万卢布（约 29,000–41,500 美元）"), ["2400000", "3400000", "29000", "41500"]);
+  assert.deepEqual(numbersZh("2~3 亿"), ["200000000", "300000000"]);
+  assert.deepEqual(numbersZh("第 3-5 章"), ["3", "5"]);
+  const en = numbersEn("about 2.4–3.4 million rubles (about $29,000–$41,500), or $1 to 2 billion");
+  for (const k of ["2400000", "3400000", "29000", "41500", "1000000000", "2000000000"]) assert.ok(en.has(k), k);
+});
