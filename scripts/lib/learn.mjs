@@ -301,8 +301,8 @@ export function learnNavHtml(ref, goals, { up = "../" } = {}) {
 }
 
 /* 旧地址的跳转页 */
-export function redirectHtml(to, title, msg = "学用路线已改名「边做边学」") {
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>${esc(title)}</title><meta name="robots" content="noindex"><link rel="canonical" href="${esc(to)}"><meta http-equiv="refresh" content="0; url=${esc(to)}"></head><body><p>${esc(msg)}，正在跳转：<a href="${esc(to)}">${esc(title)}</a></p></body></html>`;
+export function redirectHtml(to, title, msg = "学用路线已改名「边做边学」", lang = "zh") {
+  return `<!DOCTYPE html><html lang="${lang === "en" ? "en" : "zh-CN"}"><head><meta charset="utf-8"><title>${esc(title)}</title><meta name="robots" content="noindex"><link rel="canonical" href="${esc(to)}"><meta http-equiv="refresh" content="0; url=${esc(to)}"></head><body><p>${esc(msg)}${lang === "en" ? ". Redirecting to: " : "，正在跳转："}<a href="${esc(to)}">${esc(title)}</a></p></body></html>`;
 }
 
 /* 原来的教程总览 tutorials.html：带 #系列 的旧链接跳到对应方向页的课程区，其余跳到边做边学总览 */

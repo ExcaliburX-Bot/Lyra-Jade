@@ -447,6 +447,17 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
   MAIN: `<article class="reader" id="reader"><h1>找不到这个页面 · Page not found</h1><p class="lede">链接可能写错了，或者文章已经改了地址。The link may be wrong, or the article has moved.</p><p class="body"><a href="${root404}index.html" data-home>回到 AI 解读首页</a> · <a href="${root404}en/index.html">English edition</a></p></article>`,
   DATAJS: `<script src="${root404}assets/data/${LANGS.zh.dataFile}"></script>`, DATA: safeJson((({ articles, ...rest }) => rest)(zh.data)) }));
 
+/* 下线的文章（status 不是 published）不出页面；写了 moved_to 的，旧网址跳到合并后的那一篇，已经分享出去的链接不会断 */
+for (const f of fs.existsSync(CONTENT) ? fs.readdirSync(CONTENT).filter(f => f.endsWith(".json")) : []) {
+  const a = readJson(path.join(CONTENT, f)), to = a?.moved_to && articles.find(x => x.slug === a.moved_to);
+  if (!to || a.status === "published") continue;
+  const msg = { "": "这篇已并入另一篇解读", "en/": "This article has moved" };
+  for (const dir of ["", "en/"]) {
+    fs.mkdirSync(path.join(DIST, dir, "a"), { recursive: true });
+    fs.writeFileSync(path.join(DIST, dir, "a", `${a.slug}.html`), redirectHtml(`${dir && !hasEn.has(to.slug) ? "../../a/" : ""}${to.slug}.html`, dir ? articlesEn.find(x => x.slug === to.slug)?.title || to.slug : to.title, msg[dir], dir ? "en" : "zh"));
+  }
+}
+
 /* sitemap.xml 和 robots.txt */
 const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], [`${SITE_URL}/picks.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
