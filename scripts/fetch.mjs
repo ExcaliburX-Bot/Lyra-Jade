@@ -10,7 +10,7 @@ import { parseFeed, parseLinks } from "./lib/feed.mjs";
 import { normalizeUrl, sha } from "./lib/text.mjs";
 import { toCandidates } from "./lib/score.mjs";
 import { ingestInbox } from "./lib/inbox.mjs";
-import { extractOriginal, publisherOf } from "./lib/original.mjs";
+import { extractOriginal, publisherOf, strictTier } from "./lib/original.mjs";
 
 const args = process.argv.slice(2);
 const useFixtures = args.includes("--fixtures");
@@ -78,7 +78,7 @@ async function main() {
           try { const html = await loadArticlePage(p.url); orig = html && extractOriginal(html, p.url); } catch { orig = null; }
           item.summary = "";
           if (orig && orig.tier !== "media") {
-            item = { ...item, url: orig.url, key: normalizeUrl(orig.url), via: p.url, discovered_by: src.id, tier: orig.tier, publisher: publisherOf(orig.url) };
+            item = { ...item, url: orig.url, key: normalizeUrl(orig.url), via: p.url, discovered_by: src.id, tier: src.knownOfficialOnly ? strictTier(orig.url, orig.tier) : orig.tier, publisher: publisherOf(orig.url) };
             found++;
           }
         }
