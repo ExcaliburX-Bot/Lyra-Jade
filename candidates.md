@@ -1,15 +1,14 @@
-# 候选清单（2026-12-23 11:42 UTC）
+# 候选清单（2026-12-23 18:28 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 6 | [Bringing real-time security oversight to AI agents](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/) | Google DeepMind | official | 0 |
-| 5.9 | [Zyphra 开源 ZONOS3-Small 语音模型：多语种听写开源第一，连语气、喘气和背景声一起记下来](https://zyphra.com/our-work/zonos3-small) | zyphra.com | official | 0 |
-| 5.9 | [Ideogram 发布 4.6 Layerize 模型：可以将任意图像拆分为二十多层，自动补背景，文字直接改](https://ideogram.ai/models/ideogram-4.6-layerize/) | ideogram.ai | official | 0 |
-| 5.1 | [Mistral Pricing / Vibe Plans and Enterprise](https://mistral.ai/pricing/) | Mistral | official | 0 |
+| 5.4 | [Google Research 推出 Model Specializer：不懂代码也能微调模型，聊 5 轮就行，一次选参追平人类专家](https://research.google/blog/beyond-the-bottleneck-rapid-ai-prototyping-with-model-specializer/) | research.google | official | 0 |
+| 5.2 | [Animating worlds](https://openai.com/index/animating-worlds) | OpenAI | official | 0 |
 | 4.6 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
 | 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 4.1 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 4 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
+| 3.1 | [The Great AI Freakout Is Coming](https://www.fortressofdoors.com/the-great-ai-freakout-is-coming/) | Hacker News | discovery | 0 |
 | 3.1 | [Ask HN: Will "AI Safety and Guardrails" ultimately lead us to a dystopia?](https://news.ycombinator.com/item?id=51020354) | Hacker News | discovery | 0 |
 | 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
@@ -42,3 +41,4 @@
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
 | 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
 | 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
+| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
