@@ -42,3 +42,11 @@ test("封面：cover 字段优先，大数字必须在事实清单里", () => {
   const r2 = validateArticle({ ...a, cover: { glyph: { kind: "nope" } }, claims: [{ text: "t", value: "13%" }] });
   assert.ok(r2.errors.some(e => e.includes("不认识的示意零件")));
 });
+
+test("校验：数值只在存档正文里找，不算头部的抓取时间（#503）", () => {
+  const url = "https://example.com/p";
+  const a = { slug: "x-test", claims: [{ text: "五个标签", value: "5", as_written: "五个", source_url: url }] };
+  const head = "URL: https://example.com/p\nFETCHED: 2026-12-20T05:09:00.566Z\n\n";
+  assert.ok(validateArticle(a, { sourceTexts: { [url]: head + "Research Briefs Email Ads Video" } }).errors.some(e => e.includes("数值 5 在原文里找不到")));
+  assert.ok(!validateArticle(a, { sourceTexts: { [url]: head + "5 tabs" } }).errors.some(e => e.includes("在原文里找不到")));
+});

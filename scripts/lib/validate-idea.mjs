@@ -94,7 +94,7 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
     need(c.value != null && c.source_url, `事实 #${i + 1} 缺少 value 或 source_url`);
     const text = sourceTexts[c.source_url];
     if (!text) { warnings.push(`事实 #${i + 1}「${c.text}」的原文没有存档，无法自动回查，需人工核对`); return; }
-    const hay = normNum(text);
+    const hay = normNum(String(text).replace(/^(?:(?:URL|FETCHED):[^\n]*\n)+/, ""));   /* 存档头部的网址和抓取时间不算原文 */
     if (!hay.includes(normNum(c.value)) && !hay.includes(numCore(c.value))) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);
     if (c.quote && !hay.includes(normNum(c.quote))) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
   });
