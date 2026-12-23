@@ -1,25 +1,20 @@
-# 候选清单（2026-12-23 04:12 UTC）
+# 候选清单（2026-12-23 11:42 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 6 | [Bringing real-time security oversight to AI agents](https://deepmind.google/blog/bringing-real-time-security-oversight-to-ai-agents/) | Google DeepMind | official | 0 |
-| 5.9 | [Inworld is now on @openrouter, and we are already the top provider across most models we serve, including Gemma 4, GLM 5.3 Flash, DeepSeek V4.1 Flash and Meta's new Muse Glimmer 1.5, where we were the](https://x.com/inworld/status/2135436098709123409) | @inworld | official | 0 |
-| 5.7 | [The new ChatGPT for Financial Services gets smarter with GPT-6.3 Astra](https://openai.com/index/chatgpt-financial-services-updates) | OpenAI | official | 0 |
-| 5.2 | [An update on OpenAI’s approach to safety cases](https://openai.com/index/openai-safety-cases-update) | OpenAI | official | 0 |
-| 5.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
-| 4.6 | [Mistral Discovery: Frontier AI in the hands of scientists](https://mistral.ai/news/mistral-discovery/) | Mistral | official | 0 |
+| 5.9 | [Zyphra 开源 ZONOS3-Small 语音模型：多语种听写开源第一，连语气、喘气和背景声一起记下来](https://zyphra.com/our-work/zonos3-small) | zyphra.com | official | 0 |
+| 5.9 | [Ideogram 发布 4.6 Layerize 模型：可以将任意图像拆分为二十多层，自动补背景，文字直接改](https://ideogram.ai/models/ideogram-4.6-layerize/) | ideogram.ai | official | 0 |
+| 5.1 | [Mistral Pricing / Vibe Plans and Enterprise](https://mistral.ai/pricing/) | Mistral | official | 0 |
+| 4.6 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
 | 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 4.1 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 4 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
-| 3.1 | [Cloudflare's Responsible AI page stops saying they don't train LLMs on your data](https://news.ycombinator.com/item?id=51016411) | Hacker News | discovery | 0 |
-| 3.1 | [Perplexity for Engineering is now on Windows.](https://x.com/perplexitydevs/status/2135443604575592631) | @perplexitydevs | discovery | 0 |
+| 3.1 | [Ask HN: Will "AI Safety and Guardrails" ultimately lead us to a dystopia?](https://news.ycombinator.com/item?id=51020354) | Hacker News | discovery | 0 |
 | 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
-| 2.6 | [Ask HN: Any way we could have an additional, non-AI frontpage?](https://news.ycombinator.com/item?id=51004044) | Hacker News | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
-| 2.2 | [How teams across MIXI build software with Codex](https://openai.com/business/customer-stories/mixi-codex) | OpenAI | official | 0 |
-| 2.2 | [At CodeRabbit, a designer turns ideas into software with Codex](https://openai.com/business/customer-stories/coderabbit-design-production-codex) | OpenAI | official | 0 |
-| 2.1 | [IACR Board Statement on AI and the Future of Open Cryptographic Research](https://iacr.org/policy/ai_statement.html) | Hacker News | discovery | 0 |
 | 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
+| 2.1 | [让 Agent “看懂”业务数据：本体（Ontology）在搜索运营中的探索与实践](https://tech.meituan.com/2026/12/10/Agent-Ontology-in-meituan.html) | 美团 | official | 0 |
 | 1.9 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
@@ -42,3 +37,8 @@
 | 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
 | 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
+| 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
+| 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
+| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
+| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
