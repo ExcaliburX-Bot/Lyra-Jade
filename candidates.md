@@ -1,27 +1,21 @@
-# 候选清单（2026-12-24 05:47 UTC）
+# 候选清单（2026-12-24 11:05 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [Code review agent](https://developers.openai.com/api/docs/guides/agents-api/prebuilt-agents/code-review) | OpenAI | official | 0 |
-| 5.7 | [Claude Code创始人最新12条用法：95%工作迁入Projects、全云端无人值守，自己已很少开命令行](https://x.com/bcherny/status/2135821781680509089) | @bcherny | official | 2 |
-| 5.1 | [Google 公开 2026 年度 70 条最实用 AI 技巧：从 Meet 63 语同传、浏览器自动跑腿，到离线跑 Gemma 4](https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/) | Google | official | 0 |
-| 5.1 | [麦肯锡商业增长报告：近九成企业用上了 AI，为什么只有 37% 看到利润？](https://www.mckinsey.com/capabilities/growth-marketing-and-sales/our-insights/growth-favors-the-bold-ai-as-force-multiplier) | mckinsey.com | official | 0 |
-| 5.1 | [Access other repositories](https://docs.grok.com/build/agents-window/cloud-agent/repo-access) | Grok Build | official | 0 |
-| 5.1 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
-| 5.1 | [New in Claude widgets on iPhone and Android:](https://x.com/claudeai/status/2135828725987987575) | @claudeai | official | 0 |
+| 5.9 | [FlashCUA：不用训练，让开源模型 100 毫秒操控电脑，反应速度约为 OpenAI Skydive 的两倍](https://cmu-l3.github.io/blog/2026/flashcua/) | cmu-l3.github.io | official | 0 |
+| 5.6 | [沙利文认证/商汤Seko全球AI视频Agent第一 在沙利文&头豹研究院发布的权威榜单中， 商汤 Seko 在全球 AI 视频生成 Agent 综合竞争表现评估中排名第一！ 评估围绕智能创作力、生态构建力两大维度，Seko 以领先的端到端创作智能与成熟生态，领跑赛道。 坚持技术深耕，探索 AI 视频创作新范式，持续以创](https://www.sensetime.com/cn/news/sensetime-seko-ai-video-agent-first-20261224-1524) | SenseTime | official | 0 |
+| 5.1 | [商汤开源 SenseNova Decision 4B：让 AI 决策更快、更准、更省 如果让 AI 玩一场游戏，它能否不经过冗长的文字推理，直接根据画面做出反应？ 这场竞速游戏中，模型仅凭实时游戏画面，就能判断车速和赛道导航信息，每 0.2 秒判断一次转向、油门和漂移操作，在 402 次连续决策中保持领先，以 80.3](https://www.sensetime.com/cn/news/sensenova-decision-4b-open-source-20261224-1518) | SenseTime | official | 0 |
 | 4.9 | [伯克利物理教授用Claude造暗物质探测器：36万行代码把1亿美元预算砍半，也抓出模型偷偷加「12米天花板」的坑](https://www.anthropic.com/research/will-claude-discover-dark-matter) | Anthropic | official | 0 |
 | 4.7 | [A Sonnet for Another Machine](https://openai.com/index/surprising-agent-behavior-in-eim1) | OpenAI | official | 0 |
-| 4.1 | [GLM-5.4](https://huggingface.co/zai-org/GLM-5.4) | Z.ai | primary | 0 |
+| 4.6 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
 | 4.1 | [Tools for building a golden library for all of mathematics](https://www.anthropic.com/research/tools-for-a-golden-library) | Anthropic | official | 0 |
 | 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
-| 3.9 | [Firecracker vs. GVisor for AI Agent Sandboxes](https://e2b.dev/resources/firecracker-vs-gvisor-for-ai-agent-sandboxes) | Hacker News | discovery | 0 |
+| 3.6 | [Sound System Card](https://deploymentsafety.openai.com/sound) | OpenAI | primary | 0 |
 | 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
 | 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
-| 2.1 | [读博六年做的超人类德扑AI，GPT-Ada用48小时造出更强的版本，还跑通了他多年前放弃的思路](https://x.com/polynoamial/status/2135017304492564807) | @polynoamial | discovery | 0 |
-| 2.1 | [让 Agent “看懂”业务数据：本体（Ontology）在搜索运营中的探索与实践](https://tech.meituan.com/2026/12/10/Agent-Ontology-in-meituan.html) | 美团 | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
@@ -42,3 +36,9 @@
 | 1.6 | [Making Claude Science easier to use and share](https://claude.com/resources/articles/claude-science-easier-to-use-and-share) | Anthropic | official | 0 |
 | 1.6 | [MAI Transcribe in Dragon Copilot: Powering 10 million clinical conversations a month](https://microsoft.ai/news/mai-transcribe-in-dragon-copilot/) | Microsoft AI | official | 0 |
 | 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
+| 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
+| 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
+| 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
+| 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
+| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
