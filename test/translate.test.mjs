@@ -234,3 +234,13 @@ test("数字核对：折扣按「便宜百分之几」对，写反要拦下；�
   assert.equal(bad("成本约 1/3", "about a quarter of the cost"), 1);
   assert.equal(bad("快 5 倍", "50% faster"), 1, "不是折扣的数字照旧核对");
 });
+
+test("数字核对：句首的 Fifty-eight 就是 58，写成别的数仍会拦下", () => {
+  assert.ok(numbersEn("Fifty-eight sounds scary").has("58"));
+  assert.ok(numbersEn("about twenty two tasks").has("22"));
+  assert.ok(numbersEn("ninety-one of them").has("91"));
+  assert.ok(numbersEn("Sixty people").has("60"));
+  const segs = [{ id: "s1", text: "58 种听起来吓人" }];
+  assert.deepEqual(checkTranslation(segs, { s1: "Fifty-eight sounds like a lot." }), []);
+  assert.equal(checkTranslation(segs, { s1: "Fifty-nine sounds like a lot." }).length, 1);
+});
