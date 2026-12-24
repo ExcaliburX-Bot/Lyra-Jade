@@ -170,6 +170,10 @@ export function numbersEn(s) {
   for (const m of t.toLowerCase().matchAll(/\b(a|one|two|three|four|five|six|seven|eight|nine)[\s-]+(half|third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(s?)\b/g)) {
     out.add(key(m[1] === "a" ? 1 : WORDS[m[1]])); out.add(key(DENOM[m[2]]));
   }
+  /* 几十几：中文「58 种」放在句首，英文按习惯写 Fifty-eight，是 58，不是 50 和 8 */
+  for (const m of t.toLowerCase().matchAll(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-](one|two|three|four|five|six|seven|eight|nine)\b/g)) {
+    out.add(key(WORDS[m[1]] + WORDS[m[2]]));
+  }
   for (const m of t.toLowerCase().matchAll(/\b([a-z]+)\b/g)) {
     const w = m[1];
     if (w in WORDS) out.add(key(WORDS[w]));
