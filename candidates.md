@@ -1,21 +1,19 @@
-# 候选清单（2026-12-24 11:05 UTC）
+# 候选清单（2026-12-24 17:51 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [FlashCUA：不用训练，让开源模型 100 毫秒操控电脑，反应速度约为 OpenAI Skydive 的两倍](https://cmu-l3.github.io/blog/2026/flashcua/) | cmu-l3.github.io | official | 0 |
-| 5.6 | [沙利文认证/商汤Seko全球AI视频Agent第一 在沙利文&头豹研究院发布的权威榜单中， 商汤 Seko 在全球 AI 视频生成 Agent 综合竞争表现评估中排名第一！ 评估围绕智能创作力、生态构建力两大维度，Seko 以领先的端到端创作智能与成熟生态，领跑赛道。 坚持技术深耕，探索 AI 视频创作新范式，持续以创](https://www.sensetime.com/cn/news/sensetime-seko-ai-video-agent-first-20261224-1524) | SenseTime | official | 0 |
-| 5.1 | [商汤开源 SenseNova Decision 4B：让 AI 决策更快、更准、更省 如果让 AI 玩一场游戏，它能否不经过冗长的文字推理，直接根据画面做出反应？ 这场竞速游戏中，模型仅凭实时游戏画面，就能判断车速和赛道导航信息，每 0.2 秒判断一次转向、油门和漂移操作，在 402 次连续决策中保持领先，以 80.3](https://www.sensetime.com/cn/news/sensenova-decision-4b-open-source-20261224-1518) | SenseTime | official | 0 |
-| 4.9 | [伯克利物理教授用Claude造暗物质探测器：36万行代码把1亿美元预算砍半，也抓出模型偷偷加「12米天花板」的坑](https://www.anthropic.com/research/will-claude-discover-dark-matter) | Anthropic | official | 0 |
-| 4.7 | [A Sonnet for Another Machine](https://openai.com/index/surprising-agent-behavior-in-eim1) | OpenAI | official | 0 |
+| 5.8 | [OpenAI 在 ChatGPT 和 Codex 上线音效生成：一句话叠出立体声音效、配乐和对白，搭配 GPT-6.3 Astra 自动卡点](https://deploymentsafety.openai.com/sound) | OpenAI | official | 1 |
+| 4.6 | [Claude Code 负责人：代码 100% 由 Claude 来写，一个工程师顶过去 10 到 100 个](https://lexfridman.com/boris-cherny-katelyn-lesse) | lexfridman.com | official | 0 |
 | 4.6 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
 | 4.1 | [Tools for building a golden library for all of mathematics](https://www.anthropic.com/research/tools-for-a-golden-library) | Anthropic | official | 0 |
 | 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
-| 3.6 | [Sound System Card](https://deploymentsafety.openai.com/sound) | OpenAI | primary | 0 |
+| 3.9 | [Jensen Huang says Nvidia will now be a frontier AI model company](https://vectorwire.ai/article/jensen-huang-says-nvidia-will-now-be-a-frontier-ai-model-company-9abdda) | Hacker News | discovery | 0 |
 | 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
+| 3.4 | [Anthropic's "shadow company" of AI agents](https://the-decoder.com/anthropics-shadow-company-of-ai-agents-shows-just-how-weird-the-future-of-work-could-get/) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
-| 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
+| 2.1 | [A Former Student Tricked Me for a NYT Story About AI. He Missed the Point](https://www.wired.com/story/former-student-tricked-me-for-new-york-times-story-about-ai/) | Hacker News | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
@@ -42,3 +40,5 @@
 | 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
 | 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
+| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
+| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
