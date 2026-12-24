@@ -121,8 +121,26 @@ const WORDS = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, sev
   hundred: 100, first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, half: 0.5, twice: 2, double: 2, triple: 3 };
 const key = n => String(+n.toPrecision(9));
 
+/* 折扣：「5 折」是付 50%、便宜 50%，英文写 50% off / half price；「95 折」是 5% off。
+   不能按字面找 5 或 95，单独核对，方向写反（95 折写成 95% off）也要拦下 */
+const ZHE = /(\d+(?:\.\d+)?)\s*折(?![叠线页射磨腾返])/g;
+export function discountsZh(s) {
+  return [...String(s).matchAll(ZHE)].map(m => {
+    const n = parseFloat(m[1]), pay = n < 10 ? n * 10 : n;
+    return { text: m[0], pay: +pay.toPrecision(6), off: +(100 - pay).toPrecision(6) };
+  });
+}
+function discountOk({ pay, off }, en) {
+  if (pay === 50 && /\bhalf\b/i.test(en)) return true;
+  if (numbersEn(en).has(key(off))) return true;
+  /* 也可以写成原价的百分之几（80% of the list price），但「80% off」这种说法不算 */
+  const rest = en.replace(/\d+(?:\.\d+)?\s*(?:%|percent)[\s-]*(?:off|discount|cheaper|less|lower|cut|price cut|reduction)\b/gi, " ");
+  return numbersEn(rest).has(key(pay));
+}
+
 export function numbersZh(s) {
   const out = [];
+  s = String(s).replace(ZHE, " ");
   /* 区间「240–340 万」「2~3 亿」：数量级只写在后一个数后面，前一个数也按同一个数量级算 */
   s = String(s).replace(/(\d[\d,]*(?:\.\d+)?)(\s*[–—~～\-至到]\s*)(?=\d[\d,]*(?:\.\d+)?\s*(万亿|百万|亿|万))/g, "$1$3$2");
   for (const m of String(s).matchAll(/(\d[\d,]*(?:\.\d+)?)(?:\s*(?:多|余)?\s*(万亿|百万|亿|万|千(?![瓦米克字卡赫焦]))|([KMBT])(?![A-Za-z]))?/g)) {
@@ -147,6 +165,11 @@ export function numbersEn(s) {
   for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)[\s-]*(?:(mega|giga)(?=pixel)|(MP)\b)/gi)) {
     out.add(key(parseFloat(m[1].replace(/,/g, "")) * (m[2] && m[2].toLowerCase() === "giga" ? 1e9 : 1e6)));
   }
+  /* 分数：中文「1/3」英文写 a third、one-third；「2/3」写 two-thirds */
+  const DENOM = { half: 2, third: 3, quarter: 4, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10 };
+  for (const m of t.toLowerCase().matchAll(/\b(a|one|two|three|four|five|six|seven|eight|nine)[\s-]+(half|third|quarter|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(s?)\b/g)) {
+    out.add(key(m[1] === "a" ? 1 : WORDS[m[1]])); out.add(key(DENOM[m[2]]));
+  }
   for (const m of t.toLowerCase().matchAll(/\b([a-z]+)\b/g)) {
     const w = m[1];
     if (w in WORDS) out.add(key(WORDS[w]));
@@ -167,6 +190,7 @@ export function checkTranslation(segs, map) {
     if (/\d{1,3}(?:,\d{3}){3,}/.test(en) && !/\d{1,3}(?:,\d{3}){3,}/.test(s.text)) problems.push({ id: s.id, msg: "write large numbers the way English readers do (3 trillion, $119.5 billion, 1M), not as long digit strings" });
     const have = numbersEn(en);
     const miss = [...new Set(numbersZh(s.text))].filter(n => !have.has(n));
+    for (const d of discountsZh(s.text)) if (!discountOk(d, en)) problems.push({ id: s.id, msg: `discount missing or wrong: 「${d.text}」 means ${d.off}% off (you pay ${d.pay}% of the price)` });
     if (miss.length) problems.push({ id: s.id, msg: `numbers missing or changed: ${miss.join(", ")} (Chinese: ${s.text.slice(0, 120)})` });
   }
   return problems;

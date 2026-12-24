@@ -45,6 +45,7 @@ Lessons in a series are translated separately, so use exactly these, every time:
 - Convert Chinese magnitudes correctly: 万 = 10,000, 亿 = 100 million, 万亿 = trillion. 100 万 = 1 million; 30 亿 = 3 billion; 1,195 亿美元 = $119.5 billion.
 - Keep hedges exactly: 约 = about, 至少 = at least, 最高 = up to, 超过 = more than, 不到 = under.
 - Dates: "Nov. 18" or "November 18, 2026". Keep the year when the Chinese gives it.
+- Chinese discounts state what you still pay: 5 折 = 50% off (half price), 8 折 = 20% off, 95 折 = 5% off. Write them as "X% off", never with the Chinese number.
 - Do not add facts, numbers, quotes or opinions that aren't in the Chinese.
 - Fact-list entries ("fact list" segments) are short factual statements; translate them plainly.
 
