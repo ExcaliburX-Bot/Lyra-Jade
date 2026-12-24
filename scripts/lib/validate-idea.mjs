@@ -69,7 +69,7 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
     need(it.via.name && isUrl(it.via.url), "线索来源（via）要有 name 和 https 地址");
     if (it.via.url && it.source?.url && it.via.url === it.source.url) errors.push("线索来源不能当原始出处：source.url 要填作者的原帖、仓库或论文");
   }
-  if (/xiaohu\.ai/.test(it.source?.url || "")) errors.push("原始出处不能是解读站（xiaohu.ai），请回到作者的原帖、仓库或论文");
+  if (/xiaohu\.ai|xnews\.qiaomu\.ai/.test(it.source?.url || "")) errors.push("原始出处不能是解读站（xiaohu.ai、xnews.qiaomu.ai），请回到作者的原帖、仓库或论文");
   if (/pic\.xiaohu\.ai/.test(it.cover?.src || "") || /pic\.xiaohu\.ai/.test(it.cover?.poster || "")) errors.push("封面不能用解读站转存的文件，请从原帖取画面");
 
   /* 封面：视频和图片必须署名、链到原帖；没有素材就用字卡 */

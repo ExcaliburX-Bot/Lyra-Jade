@@ -251,6 +251,23 @@ test("选题入口（发现渠道）：只取「查看主材料」链接回到�
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
+test("乔木 X News：取「原文链接」；媒体不算一手，不认得的个人站点不当官方", async () => {
+  const { extractOriginal, tierOfUrl, strictTier, publisherOf } = await import("../scripts/lib/original.mjs");
+  const src = JSON.parse(fs.readFileSync(path.join(ROOT, "sources/sources.json"), "utf8")).find(s => s.id === "qiaomu-xnews");
+  assert.ok(src.resolveOriginal && src.knownOfficialOnly && src.tier === "discovery");
+  const page = u => `<a href="https://xnews.qiaomu.ai/archive">往期</a><a class="reader-source" href="${u}" target="_blank">原文链接 ↗</a><a href="https://x.com/a/status/1">相关链接 ↗</a>`;
+  const at = "https://xnews.qiaomu.ai/a/x";
+  const tier = u => { const o = extractOriginal(page(u), at); return o && strictTier(o.url, o.tier); };
+  assert.equal(tier("https://www.anthropic.com/news/piloting-a-speed-limit"), "official");
+  assert.equal(tier("https://alignment.anthropic.com/2026/worse-together/"), "official", "子域名也认得");
+  assert.equal(tier("https://github.com/a/b"), "primary");
+  assert.equal(tier("https://borischerny.com/ai/2026/12/21/software-singularity.html"), "discovery");
+  assert.equal(tier("https://notopenai.com/x"), "discovery", "只是名字相似的域名不认");
+  assert.equal(tier("https://www.theguardian.com/commentisfree/2026/dec/18/x"), null, "媒体文章不当主材料");
+  assert.equal(tierOfUrl("https://www.scientificamerican.com/article/x/"), "media");
+  assert.equal(publisherOf("https://claude.dev/blog/x/"), "Anthropic");
+});
+
 test("按链接读 X 帖子：用帖子 ID 推算日期，只认引用了这条帖子的结果", async () => {
   assert.equal(xPostDate("2123506733524136446").toISOString().slice(0, 10), "2026-11-19");
   const q = xPostRequest("https://x.com/OpenAIDevs/status/2123506733524136446");

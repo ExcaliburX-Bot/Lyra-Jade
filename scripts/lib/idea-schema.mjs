@@ -51,7 +51,7 @@ export function normalizeIdea(raw, { date, source, cover, via, ideasDir }) {
     for_you: (it.for_you || []).slice(0, 3),
     ...(it.band === "now" && it.steps?.length ? { steps: it.steps.slice(0, 6) } : {}),
     ...(it.band !== "now" && it.gap && String(it.gap).trim() ? { gap: String(it.gap).trim() } : {}),
-    links: (it.links || []).filter(l => /^https:\/\//.test(l.url || "") && !/xiaohu\.ai/.test(l.url)).slice(0, 3),
+    links: (it.links || []).filter(l => /^https:\/\//.test(l.url || "") && !/xiaohu\.ai|xnews\.qiaomu\.ai/.test(l.url)).slice(0, 3),
     claims: (it.claims || []).map(c => ({ text: c.text, value: String(c.value), ...(c.quote ? { quote: c.quote } : {}), ...(c.as_written ? { as_written: c.as_written } : {}), source_url: source.sourceUrl })),
     ...(it.coi && String(it.coi).trim() ? { coi: String(it.coi).trim() } : {}),
     ...(via ? { via } : {})

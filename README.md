@@ -68,7 +68,7 @@ npm run dev         # 构建并在 http://localhost:4321 预览
 - **不想写某一篇**：`node scripts/bot.mjs skip <ID> --reason "…"`，再 `bash scripts/ci/commit-data.sh "跳过"`。
 - **审核一篇稿子**：打开 PR，先看描述里的「必须修改」，再看机器人的初审评论。核对完确认 `"verified": true`，合并即发布；不要的稿子直接关闭。
 - **加 / 修数据源**：编辑 `sources/sources.json`（RSS 写 `rss`；没有 RSS 的写 `page` 加 `pattern`）。先用 `node scripts/bot.mjs source-test --url … --type page --pattern …` 试抓。
-- **选题入口（小互）**：`sources.json` 里的 `xiaohu` 源只当线索：每篇只打开一次文章页取「查看主材料」链接，回到一手原文写；不用对方的标题、简介和正文。找不到一手原文的直接跳过，不改写对方的稿子。同样的方式可以接别的解读站：加 `"resolveOriginal": true`。
+- **选题入口（小互）**：`sources.json` 里的 `xiaohu` 源只当线索：每篇只打开一次文章页取「查看主材料」链接，回到一手原文写；不用对方的标题、简介和正文。找不到一手原文的直接跳过，不改写对方的稿子。同样的方式还接了乔木 X News（`qiaomu-xnews`，取「原文链接」），也可以接别的解读站：加 `"resolveOriginal": true`；对方收录个人博客或媒体文章较多时，再加 `"knownOfficialOnly": true`，不认得的网站就不会被当成官方来源。
 - **X 监测名单**：`sources/x-accounts.json`，每组最多 20 个账号；KOL 两组默认关着。Actions 里的「X 监测」走 xAI API、按帖子数收费，2026-11-22 起因额度用完已停用（在 Actions 里点 Enable 可恢复）。现在由 Grok Bot 用订阅自带的 X 访问来看（`bot/skills/x-watch.md`），读到的帖子用 `node scripts/bot.mjs x-add` 进素材库并存档原文，写稿时不再调用 xAI API。
 - **换写稿模型**：默认 Grok。改用 DeepSeek：加 `DEEPSEEK_API_KEY`，把变量 `WG_PROVIDER` 设为 `deepseek`；想先试一篇，手动运行「写稿」时在 provider 里选 deepseek 即可。定时写稿已避开 DeepSeek 的工作日高峰（UTC 01–04、06–10 点），按半价计费。
 - **英文版**：中文稿合并进主分支后，「翻译」工作流自动用 DeepSeek 翻成英文（先整篇翻译改写，再由「母语编辑」润色；每个数字都和中文版核对，对不上的让模型修，修不好就不发这篇的英文版），开 PR，直接上线模式下自动合并。英文页面在网站的 `en/` 下，右上角「EN / 中文」切换。翻译规则在 `prompts/translator.md`。补翻旧稿：Actions → 翻译 → Run workflow（max 填篇数）；只想先看效果就不勾「发布」，译文只推到 `preview/en-*` 分支。中文稿改过后，旧译文先下线，下一次翻译自动重翻。
