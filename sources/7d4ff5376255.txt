@@ -1,0 +1,217 @@
+URL: https://cmu-l3.github.io/blog/2026/flashcua/
+FETCHED: 2026-12-24T17:16:59.313Z
+PUBLISHED: 2026-12-22（页面元数据里的发布日期）
+
+FlashCUA · Turning Open-Source VLMs into Real-Time Computer-Use Click Grid Google Flights 2,000-Word Story 
+ 1x Restart 
+
+ Figure 1. Real-time comparison of FlashCUA and Skydive. OpenAI’s Skydive recently showed that real-time computer use is possible. We are releasing FlashCUA, an open-source stack that lets you turn off-the-shelf VLMs into real-time computer-use agents without any training. Using FlashCUA on a single B300 GPU, Qwen4-35B-A3B runs at ~100 ms end-to-end latency with reaction times around 2x faster than Skydive.
+ In this post, we will walk through the seven engineering techniques behind FlashCUA (from GPU kernels and efficient output representations to networking and pipelining), evaluate the stack across multiple open-source models, and discuss how existing research can train models to be even faster and more capable. Interestingly, all the ideas used in FlashCUA (except maybe one) already existed in open research, and the key was getting them all to work together.
+ Aren’t LLMs too slow for real-time computer use?
+ At CMU, I have been working on real-time LLMs for games, robotics, and computer use, and the most common reaction I get is that LLMs are simply too slow for real-time computer use.
+ They are not. The reasoning part is slow. And if a task does not require long reasoning, you can push speed quite far. Imagine Claude running at 100 tokens per second 1 : if it can take a quick single-token action, generating that action takes just 10 ms. As for reading images, even frontier API models can prefill at over 20,000 toks/s 2 , so if we can efficiently encode an image into, say, 200 tokens, that adds just 10 ms. 20 milliseconds in total is roughly 10x faster than the human visual reaction time.
+ So if the raw numbers work out to 20 ms, why do we not see computer-use agents operating in real time?
+ Part of it is that, up until recently, the community prioritized accuracy over speed, even though computer use does not scale as strongly with thinking as coding does. Second, the way frontier models represent screenshots and actions was not designed for low latency: a single screenshot is encoded as over 2K tokens, and a single click can take dozens of tokens of structured tool syntax. Third, even once you speed up the model itself, everything around the GPU (screen capture, networking, scheduling, and CPU work) quickly becomes the bottleneck, and we have to optimize those layers as well.
+ Overview
+ Everything in this demo runs on an off-the-shelf Qwen4-35B-A3B checkpoint on a single B300 GPU. End-to-end latency per turn is ~100 ms, and around ~200 ms in web-based reaction games once browser rendering is included (around 2x faster than Skydive). Figure 2 shows where that time goes across a single 1080p turn before we walk through each optimization. We also have a separate audio model connected to the real-time interface, but we omit it for brevity.
+
+ Single turn breakdown 100 / 100 ms 
+ Capture & Upload ~25 ms ViT 16 ms Prefill 20 ms Decode ~19 ms Return & Exec ~20 ms 
+
+ Figure 2. Latency breakdown of a single ~100 ms turn on a 1080p screen (100x slow motion). Efficient Kernels
+ The first place to optimize is the model forward pass itself. LLM decoding is mostly memory-bandwidth bound, i.e., the GPU spends far more time moving weights from GPU memory (HBM) into the compute cores than actually doing the math. We optimize this using three techniques.
+ 1. NVFP4
+ A B300 GPU has 8 TB/s of memory bandwidth. For Qwen4-35B-A3B (~3B active parameters per token), weights in BF16 take roughly 6 GB per step, so even in the theoretical limit, decode speed is capped at around 8,000 / 6 = 1,330 toks/s. To move fewer bytes per token, we use the NVFP4 checkpoint, where routed experts are stored in 4-bit, attention runs in FP8, and sensitive layers like the LM head stay in BF16. That brings weight reads down to ~3.7 GB per token and raises the theoretical decode limit past 2,000 toks/s. Lower precision also speeds up prefilling screenshots, since the B300 provides 13.5 PFLOPS of FP4 compute versus 2.25 PFLOPS in BF16.
+ 2. Megakernels
+ Even with smaller weights, standard serving engines split a single forward pass into hundreds of small CUDA kernels. Between kernels, intermediate activations are written to HBM and read back in, and launch overhead adds up on every layer. Because of this, most of that 8 TB/s bandwidth goes unused, and single-token decode runs at 200-250 toks/s in practice. Megakernels 3 fuse multiple layers into a handful of persistent GPU kernels, so that activations stay in fast on-chip memory rather than moving back and forth to HBM. This gets us much closer to the bandwidth limit.
+ 3. Speculative decoding
+ Since decoding is memory-bandwidth-bound, processing several tokens in parallel incurs far less overhead than generating them sequentially. We only read the shared weights and pay per-step launch and CPU overhead once. Even on an MoE model where different tokens activate different experts, running 6 to 8 tokens together reads under 2x the bytes of a single token. Methods like MTP (built into Qwen4) and DFlash2 4 (a diffusion-based drafter that predicts a block of tokens in parallel) can cheaply propose candidate tokens, which the model then verifies in a single pass. This multiplies decode speed without loss of output quality.
+
+ Decoding 8 tokens 100x slow motion 
+ Replay 
+ One token per pass Standard engine, ~225 toks/s 35.6 ms 
+
+ Six tokens per pass Megakernel + MTP, 1,019 toks/s 7.6 ms 
+
+ 0 10 ms 20 ms 30 ms 
+ Token kept Draft token rejected 
+
+ Figure 3. One pass that checks 6 tokens takes about as long as a pass that produces one. On average 4 of the 6 are kept, so 8 tokens need two passes instead of eight. Overall, we are able to push Qwen4-35B-A3B to over 1,000 toks/s for decoding and roughly 100K toks/s for prefill. But even at 1,000 toks/s, how fast an agent reacts still depends on how many tokens it must generate per action.
+ Efficient Output Representation
+ A computer-use turn consists of two parts: thinking and the action definition. Even if we reduce thinking to 0, specifying a single click still takes ~50 tokens, because existing agents use standardized JSON or XML tool-call formats to keep parsing consistent. Most of those tokens are wrapper tags and field names rather than the action itself. Therefore, even at 1,000 toks/s, just representing the action itself takes 50 ms per step.
+ To remove that overhead, we created RIL , a compact real-time interaction language where each command is reduced to just the action name and its arguments.
+
+ 1,000 toks/s (100x slow motion) Replay 
+ Standard XML tool call 0 / 50 tok 
+
+ Decoding... 0.0 ms 
+
+ RIL 0 / 8 tok 
+
+ Decoding... 0.0 ms 
+
+ Figure 4. Action decode at 1,000 toks/s. Wrapper syntax accounts for most of the ~50 tokens in a standard XML tool call. RIL encodes the same click in under 10 tokens. That shrinks the command from ~50 tokens to under 10, dropping decode time from 50 ms to under 10 ms.
+ Efficient Networking
+ Once the model itself is fast, networking becomes a surprisingly big bottleneck. Network time depends on both the amount of data transmitted and the inherent delay of the connection. We optimize both in three ways.
+ Send as little data as possible. Instead of transmitting full-resolution screenshots at every turn, we only send the parts of the screen that have changed. This is particularly helpful, since at high FPS, most of the desktop barely changes. We do this using a combination of image deltas and compressed video encoding (H.265) to keep the transfer size small.
+ Keep a persistent connection. Typically, API requests open a new connection each time. Instead, we keep a persistent connection open between the client and server over QUIC (built on UDP), a network protocol that performs fastest in our ablations.
+ Put the server close to the client. Physical distance directly adds to round-trip latency. We request a GPU server as close as possible to the client location.
+
+ Click Grid Google Flights 
+
+ Frame t 
+
+ Frame t + 100 ms 
+
+ Changed regions 0.49% 
+
+ Frame t 
+
+ Frame t + 100 ms 
+
+ Changed regions 1.83% 
+
+ Figure 5. Consecutive 100 ms frames from our recordings. Over 98% of pixels stay static between turns at 10 FPS. Pipeline overlapping turns
+ Even with fast kernels and compact actions, the model forward pass is only one part of a turn. To go from seeing the screen to executing a command, the system has to go through a chain of stages: screen capture, network upload, input processing, vision encoding (ViT), KV-cache load, prefill, decode, network return, and action execution. If these stages run one after another, end-to-end latency for a single turn is the sum of every stage, but the rest of the stages have to wait on whichever stage is active.
+
+ Capture & Upload GPU (ViT, Prefill, Decode) Return & Execute 
+
+ Pause 1D Sequential 2D Pipelined 
+
+ Figure 6. Pipelining overlaps stages on separate hardware across consecutive turns. Single-turn latency stays fixed while the interval between actions shrinks to the slowest stage. Because screen capture, network transfer, and model inference run on separate resources (client CPU, network, and server GPU), we do not need to wait for turn 1 to finish executing before starting turn 2. Instead, we run these stages asynchronously so consecutive turns overlap in time, an idea called pipelining. For example, while the GPU decodes the action for frame 1, the client is already capturing and uploading frame 2, and while the client is executing action 1, the server is already running ViT on frame 2.
+ Pipelining cannot reduce the end-to-end latency of any single frame, because frame 2 still has to pass through every stage in order. However, overlapping turns means the time between consecutive actions is bounded by the slowest single stage rather than the sum of all stages. This is especially important because, in some cases, networking alone accounts for roughly 40-50% of latency, and without pipelining, we will have to cut the operating frequency in half.
+ Streaming Actions
+ Typically, agent actions are executed once the full tool call is generated. This is particularly time-consuming for long writing tasks (e.g., writing a long email), since the model must first generate tokens for the entire email before actions can be executed.
+ Instead, we stream the execution of the action itself. For instance, once the model outputs «type!" , we type each character as each token is generated. We do this using a streaming parser for RIL that reads partial commands token by token. An example can be seen in the video, where the model is tasked with writing a long story, and instead of waiting for the full action to complete, each character is typed in real time.
+
+ Figure 7. First 17 seconds of the Google Docs story task. FlashCUA streams characters live as tokens arrive and finishes in 15.2 s. Ahead of Time Compaction
+ At high FPS, the context window can fill up quickly (in ~15 s), since each turn adds a new screenshot. For the model to remain low-latency at all times, it is therefore important that context compaction does not disrupt the model’s normal flow.
+ Instead, we pre-compact the context while the GPU is idle between turns. In our case, we resize older screenshots to a lower resolution (saving >10x tokens), encode them through ViT, and prefill the compacted prefix that we already know. Once the new KV cache is ready, we switch to it on the next turn without stalling the live loop.
+
+ Turn Compaction GPU idle 
+ Replay 
+ Compact when the context is full slowest turn 222 ms 
+
+ 170 ms stall 
+
+ Compact ahead of time slowest turn 52 ms 
+
+ switch to new context 
+
+ 0 200 ms 400 ms 600 ms 800 ms 1000 ms 
+
+ Figure 8. Illustrative GPU timeline at 10 turns per second. Rebuilding the context in one go delays a turn by ~170 ms. Cut into ~21 ms pieces, the same work fits into the idle gaps. Behavior Prompting
+ If the agent is running at 100 ms latency, it is much faster than the operating system itself. For instance, opening Spotlight on a Mac takes about 1 s, i.e., the model would have to wait for 10 turns for the screen to change. And since models have not experienced such speeds, they behave very weirdly. For instance, when nothing changes on the next screenshot, the model will assume the command failed and keep retrying, repeatedly opening and closing the window or trying to type before the window appears.
+ While the ideal solution is to train models in a similar setting, in our case we use behavior prompting. We include the time elapsed since the last action with each screenshot and prompt the model to wait until the screen updates. While prompting works reliably, some corner cases may still remain, also requiring more reasoning and increasing latency.
+ Results
+ We evaluate our real-time stack in four ways. First, we look at end-to-end computer-use accuracy and task time on CUA-Speedrun 5 . Second, we apply the same serving stack to three larger open-source models, Muse-Glimmer-30B, Inkling-Small-2-594B, and DeepSeek-V4.1-Flash-1214. Third, we measure closed-loop visual reaction time on Human Benchmark Aim Trainer. Finally, we show three side-by-side recordings against Skydive across clicking, web navigation, and long-form typing.
+ CUA-Speedrun (OSWorld-50)
+ CUA-Speedrun evaluates computer-use agents on both accuracy and wall-clock time per task across standardized OSWorld-50 environments. Frontier reasoning models like Claude Opus 5.5 and GPT-6.1 Terra achieve 91-96% success, though they take 48-88 seconds per task on average. Skydive drops average task time to 13.0 seconds (median 7.98 seconds) with 88.3% success in its fastest mode and 20.7 seconds on average (median 13.4 seconds, 87.6% success) in default mode.
+ On the same OSWorld-50 harness, our off-the-shelf DeepSeek-V4.1-Flash-1214 (low) stack matches Skydive default at 87.6% average score while finishing faster, at 7.83 seconds median and 18.2 seconds mean (45.3 mean steps). On a single B300, Qwen4-35B-A3B reaches 75.8% average score (37/50 passed) in 6.36 seconds median and 16.1 seconds mean (11 median steps, 22.9 mean), while Muse-Glimmer-30B (low) reaches 71.6% average score (34/50 passed) in 6.50 seconds median and 14.3 seconds mean (16 median steps, 28.9 mean). All three beat Skydive fastest’s 7.98 second median and Skydive default’s 20.7 second mean.
+
+ OSWorld-50 Success rate vs. time per task 
+ Median time Average time 
+
+ Figure 9. Success rate versus time per task on CUA-Speedrun OSWorld-50 (baseline data from cuaspeedrun.com ). DeepSeek-V4.1-Flash-1214 reaches 87.6% in 7.83 s median (18.2 s mean), Qwen4-35B-A3B achieves 75.8% in 6.36 s median (16.1 s mean), and Muse-Glimmer-30B reaches 71.6% in 6.50 s median (14.3 s mean). Scaling to Muse, Inkling, and DeepSeek
+ None of the techniques above are tied to Qwen4 alone. The same serving recipe (NVFP4 weights, custom decode megakernels, speculative decoding, RIL action formatting, pipelining, and QUIC delta networking) transfers directly to other open-source VLM families.
+ To test how well this generalizes across architectures, we extended FlashCUA to three additional open-source models alongside Qwen4-35B-A3B (35B MoE, 3B active). The first is Muse-Glimmer-30B , a 30B dense model paired with NVFP4 layer kernels and a DFlash2 drafter. The second is Inkling-Small-2-594B , a 594B MoE model with 17B active parameters. The third is DeepSeek-V4.1-Flash-1214 , an open-weight MoE tuned for fast agentic workflows. Figure 10 compares decode and prefill speeds, server time to first token (TTFT), and end-to-end turn latency across the four models.
+
+ Model & setup Decode Prefill Server TTFT E2E Turn 
+ Qwen4-35B-A3B Ours 35B MoE (3B active) · NVFP4 + MTP · 1× B300 1,019 tok/s ~100K tok/s 44.7 ms ~100 ms 
+ Muse-Glimmer-30B Ours 30B Dense · NVFP4 + DFlash2 · 1× B300 651 tok/s ~47.4K tok/s 94.8 ms ~200 ms 
+ Inkling-Small-2-594B Ours 594B MoE (17B active) · NVFP4 · 2× B300 450 tok/s ~31.8K tok/s 116.5 ms 169.8 ms 
+ DeepSeek-V4.1-Flash-1214 Ours Open-weight MoE · NVFP4 · 4× B300 550 tok/s ~40.4K tok/s 84.5 ms 134.9 ms 
+
+ Figure 10. Real-time stack comparison across Qwen4-35B-A3B, Muse-Glimmer-30B, Inkling-Small-2-594B, and DeepSeek-V4.1-Flash-1214. Reaction Test
+ On Human Benchmark Aim Trainer, each new target only appears after the previous target is clicked. Pipelining cannot overlap consecutive turns here, because the next frame does not exist until the full loop finishes (browser render, screen capture, upload, ViT, prefill, decode, network return, and mouse click). That makes Aim Trainer a clean end-to-end latency test.
+ Across 30 targets, Skydive averaged 504 ms per target. Qwen4-35B-A3B averaged 219 ms (2.3x faster), Inkling-Small-2-594B averaged 235 ms (2.1x faster), DeepSeek-V4.1-Flash-1214 averaged 352 ms (1.4x faster), and Muse-Glimmer-30B averaged 383 ms (1.3x faster).
+
+ Human Benchmark Aim Trainer Average time per target (lower is better) 
+
+ Qwen4-35B-A3B Ours 
+
+ 219 ms 2.3x faster 
+
+ Inkling-Small-2-594B Ours 
+
+ 235 ms 2.1x faster 
+
+ DeepSeek-V4.1-Flash-1214 Ours 
+
+ 352 ms 1.4x faster 
+
+ Muse-Glimmer-30B Ours 
+
+ 383 ms 1.3x faster 
+
+ Skydive OpenAI 
+
+ 504 ms 
+
+ Figure 11. Average time per target on Human Benchmark Aim Trainer (lower is better). Qualitative Examples
+ Numbers alone miss how a 100 ms control loop feels on real tasks. Below are three side-by-side recordings comparing our off-the-shelf Qwen4-35B-A3B stack against Skydive across visual reaction clicking, multi-step browser navigation on Google Flights, and streaming long-form typing.
+
+ Aim Reaction FlashCUA 219 ms vs. Skydive 504 ms (2.3x faster) 
+ Restart 
+
+ Figure 12. Qualitative example 1. Human Benchmark Aim Trainer side by side (219 ms vs. 504 ms average per target). Google Flights Multi-step web navigation and form filling 
+ Restart 
+
+ Figure 13. Qualitative example 2. Multi-step flight search on Google Flights. 2,000-Word Story Streaming RIL typing (Done in 15.2 s) 
+ 1x Restart 
+
+ Figure 14. Qualitative example 3. Streaming a 2,000-word story in real time (15.2 s on FlashCUA). What’s Next
+ Everything so far used an off-the-shelf open-source model. Engineering alone already gets us to ~100 ms per turn, even though the model has never experienced operating at 10 FPS. Interestingly, to make these models even faster and more capable, most of the research is already publicly known and just requires appropriate application.
+ Native audio with omni models. One thing we left out of this post is audio. Our stack actually supports voice input already by running a separate speech-to-text model alongside the VLM. Ideally, we could have substituted these VLMs with a single omni-modal model that can process both the live screen and audio together, such as the open-source Qwen-Omni models (Qwen3-Omni 6 , Qwen3.5-Omni 7 , Qwen3.8-Omni 8 ). We did not use them here for two reasons. First, our goal is simply to show that real-time computer use is possible. Second, open-source omni models are still not strong enough at computer use yet.
+ More efficient prefilling. Even with fast kernels, reading a full screenshot still takes up a large fraction of time, since each frame has to be converted into thousands of visual tokens. One way around this is to skip unchanged patches across consecutive frames using methods like Run-Length Tokenization (RLT) 9 or codec-aligned vision encoders like OneVision-Encoder 10 , so the model only encodes the parts of the screen that actually changed instead of re-encoding every frame from scratch. Another approach is our own work, Visual Token Routing 11 , where a small router trained with the VLM selects only the visual tokens that matter before they enter the language model.
+ Building RL environments. Prompting an off-the-shelf model got us surprisingly far, though it still runs into corner cases because it has never been trained in this fast desktop loop. To train models directly for this setting, we need realistic interactive environments across everyday software. Automated pipelines like our own Gym-Anything 12 and CUA-Gym 13 already turn real applications into verifiable RL environments without manual setup. Further, several other works show that it is possible to extend computer-use training beyond Linux environments to consumer operating systems such as macOS (MacArena 14 and macOSWorld 15 ), Windows (WindowsAgentArena 16 ), and iOS (iOSWorld 17 ).
+ Length and time rewards. To achieve the lowest possible latency, the model should spend almost no thinking tokens on routine actions and reserve longer reasoning for harder steps. Even without training, methods like s1 18 can cap thinking at test time by cutting off the thought block early. With RL, approaches such as L1 19 and Arora and Zanette’s efficient reasoning method 20 train models to adhere to explicit length budgets and avoid unnecessary thinking. For agents, where OS and tool delays also add up, newer work such as Timely Machine 21 , On the Clock 22 , and Cognition’s SWE-grep 23 extends this idea by rewarding agents directly on wall-clock time.
+ Efficient KV caching and learned compaction. Because every turn adds another screenshot, the KV cache grows quickly and soon becomes a memory and bandwidth bottleneck during decoding. Storing the KV cache in FP8 instead of BF16 immediately cuts KV memory and attention reads in half. Beyond hand-crafted rules like resizing older screenshots, recent work compresses stored KV states directly while preserving attention outputs (Attention Matching 24 , Online KV Cache Compaction for LLM Agents 25 ). Other methods, such as Context-Folding 26 and CompactionRL 27 , go a step further by training agents with RL to summarize and compact their own history.
+ Systems work alone can already bring an off-the-shelf open-source VLM to 100 ms. Bringing these five additional existing lines of research into a single stack provides a straightforward path to open-source agents that are both much stronger and even faster in real time. Further, ideas like these are already being used in domains such as robotics 28 .
+ Limitations
+ Untrained models and drafters. Because we did not train our models or speculative decoding modules, most of the efficiency gains are left on the table, since low reasoning effort often generates tons of thinking.
+ Unoptimized inference stacks for Inkling and DeepSeek. The inference stacks for Inkling and DeepSeek have not yet been fully optimized. For instance, they do not use megakernels yet, and further optimizations should bring their speed up further.
+ Coordinate bug in Inkling and DeepSeek. We found a strange bug where Inkling and DeepSeek often output y coordinates off by 40 pixels. We therefore used Qwen4 throughout the blog, though it is entirely possible to achieve higher performance at similar speeds once those bugs are fixed.
+ Accuracy gap and production readiness. While we are faster than Skydive default, Qwen4-35B-A3B is over 12% lower in performance on OSWorld. As our DeepSeek-V4.1-Flash-1214 result (87.6%) shows, larger open models can close that accuracy gap, though since we only prompted the models, we do not advise deploying them as-is in production without further training.
+ Serving cost. The whole stack is expensive to run, obviously. Some of that cost can be offset by running multiple user requests simultaneously, at the expense of a small loss of speed.
+ Acknowledgements
+ We thank Atharva Naik, Lawrence Jang, and Jing Yu Koh for their helpful feedback, and Base10 for providing Modal credits.
+
+ References
+ Artificial Analysis, Claude Opus 5.6 . Opus 5.6 measures 127 tokens per second as of December 2026. ↵ 
+ Jason Li, Long-context latency scales quadratically for GPT-5.6 but nearly linearly for Claude 5 , Epoch AI (September 2026). Latency measurements imply 30,000 to 80,000 tokens per second prefill. ↵ 
+ Benjamin Spector, Jordan Juravsky, Stuart Sul, Owen Dugan, Dylan Lim, Dan Fu, Simran Arora, and Chris Ré, Look Ma, No Bubbles! Designing a Low-Latency Megakernel for Llama-1B , Stanford Hazy Research (May 2025). ↵ 
+ Inco AI, DFlash 2, Keep Drafting Parallel (August 2026). Builds on Jian Chen, Yesheng Liang, and Zhijian Liu, DFlash, Block Diffusion for Flash Speculative Decoding (2026). ↵ 
+ Pranjal Aggarwal, Lawrence Keunho Jang, Sean Welleck, Daniel Fried, Ruslan Salakhutdinov, and Jing Yu Koh, cua-speedrun, Standardized Benchmarking of the Speed of Computer-Use Agents (2026). Leaderboard at cuaspeedrun.com . ↵ 
+ Qwen Team, Qwen3-Omni Technical Report (2025). ↵ 
+ Qwen Team, Qwen3.5-Omni Technical Report (2026). ↵ 
+ Qwen Team, Qwen3.8-Omni, Towards Native Omni-Modal Agents (2026). ↵ 
+ Rohan Choudhury, Guanglei Zhu, Sihan Liu, Koichiro Niinuma, Kris M. Kitani, and László Jeni, Don’t Look Twice, Faster Video Transformers with Run-Length Tokenization (2024). ↵ 
+ Feilong Tang et al., OneVision-Encoder, Codec-Aligned Sparsity as a Foundational Principle for Multimodal Intelligence (2026). ↵ 
+ Pranjal Aggarwal and Sean Welleck, Visual Token Routing, Learning to Keep Tokens That Matter (2026). ↵ 
+ Pranjal Aggarwal, Graham Neubig, and Sean Welleck, Gym-Anything, Turn Any Software into an Agent Environment (2026). ↵ 
+ CUA-Gym, Scaling Verifiable Training Environments and Tasks for Computer-Use Agents (2026). ↵ 
+ MacPaw Research, MacArena, Benchmarking Computer Use Agents on an Online macOS Environment (2026). ↵ 
+ macOSWorld, A Multilingual Interactive Benchmark for GUI Agents (2025). ↵ 
+ Rogerio Bonatti et al., Windows Agent Arena, Evaluating Multi-Modal OS Agents at Scale (2024). ↵ 
+ iOSWorld, A Benchmark for Personally Intelligent Phone Agents (2026). ↵ 
+ Niklas Muennighoff et al., s1, Simple Test-Time Scaling (2025). ↵ 
+ Pranjal Aggarwal and Sean Welleck, L1, Controlling How Long A Reasoning Model Thinks With Reinforcement Learning (2025). ↵ 
+ Daman Arora and Andrea Zanette, Training Language Models to Reason Efficiently (2025). ↵ 
+ Timely Machine, Awareness of Time Makes Test-Time Scaling Agentic (2026). ↵ 
+ On the Clock, Towards Punctual and Productive Time-Budgeted AI Agents (2026). ↵ 
+ Cognition, Introducing SWE-grep and SWE-grep-mini, RL for Multi-Turn, Fast Context Retrieval . ↵ 
+ Adam Zweiger et al., Fast KV Compaction via Attention Matching (2026). ↵ 
+ Practical Online KV Cache Compaction for LLM Agents, An Empirical Study (2026). ↵ 
+ Scaling Long-Horizon LLM Agent via Context-Folding (2025). ↵ 
+ CompactionRL, Reinforcement Learning with Context Compaction for Long-Horizon Agents (2026). ↵ 
+ Amazon FAR, Ora (Real-Time Omni Action Model) (2026). Open-weight 9B robotics model with NVFP4/FP8 weights and a DFlash2 drafter running bimanual control at 30 Hz. ↵ 
+ Please cite this post as:
+ @article{aggarwal2026flashcua,
+ author = {Aggarwal, Pranjal and Welleck, Sean},
+ title = {FlashCUA: Turning Open-Source VLMs into Real-Time Computer-Use},
+ journal = {CMU L3 Lab Blog},
+ year = {2026},
+ url = {https://cmu-l3.github.io/blog/2026/flashcua/},
+ note = {https://github.com/Pranjal2041/flashcua},
+} Copy
