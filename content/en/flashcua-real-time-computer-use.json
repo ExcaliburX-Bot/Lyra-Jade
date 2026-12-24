@@ -1,0 +1,1257 @@
+{
+  "slug": "flashcua-real-time-computer-use",
+  "date": "2026-12-24",
+  "category": "research",
+  "publisher": "CMU L3 Lab",
+  "title": "FlashCUA turns open-source VLMs into real-time computer-use agents at ~100 ms",
+  "summary": "CMU L3 Lab has open-sourced FlashCUA, a training-free stack that turns off-the-shelf open-source vision-language models into real-time computer-use agents. On a single B300 GPU, Qwen4-35B-A3B runs at about 100 ms end-to-end; it averages 219 ms per target on Aim Trainer, about 2.3x faster than OpenAI's Skydive.",
+  "ai_summary": "CMU L3 Lab has open-sourced FlashCUA, a training-free stack that lets off-the-shelf vision-language models do real-time computer use. On a single B300, Qwen4-35B-A3B runs at about 100 ms end-to-end and averages 219 ms per target on Aim Trainer, 2.3x faster than Skydive's 504 ms. The approach: decoding jumps from about 225 tok/s to 1,019 tok/s, clicks shrink from about 50 tokens to under 10, and turns are pipelined. On OSWorld-50, DeepSeek-V4.1-Flash-1214 scores 87.6% with a median of 7.83 s, faster than Skydive's default 20.7 s. Limits: the model is not trained, the inference stack is not fully optimized, and costs are high.",
+  "brief": [
+    "On a single B300, Qwen4-35B-A3B runs at about 100 ms end-to-end; Aim Trainer averages 219 ms per target, 2.3x faster than Skydive's 504 ms.",
+    "Decoding rises from about 225 tok/s on a standard engine to 1,019 tok/s with Megakernel + MTP; click actions shrink from about 50 tokens to under 10.",
+    "OSWorld-50: DeepSeek-V4.1-Flash-1214 scores 87.6% with a median of 7.83 s; Qwen4 scores 75.8% with a median of 6.36 s, and both finish faster than Skydive.",
+    "The models are not specifically trained, Inkling's and DeepSeek's inference stacks are not fully optimized, and the whole stack is expensive to run; the source does not give a price."
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "What is FlashCUA?",
+      "blocks": [
+        {
+          "p": "FlashCUA is an open-source stack introduced in a CMU L3 Lab blog post by Pranjal Aggarwal and Sean Welleck. It addresses a question many people answer with a default no: can large language models do real-time computer use? The authors' answer is yes — provided you don't let the model slowly \"think\" and instead let it \"act\" quickly."
+        },
+        {
+          "p": "The stack does not train any model. The authors combine seven engineering techniques and apply them directly to off-the-shelf open-source vision-language models (VLMs, models that read both images and text). The core setup is a single B300 GPU running Qwen4-35B-A3B with about 100 ms end-to-end latency; in reaction games that require browser rendering it is about 200 ms, which the authors say is about 2x faster than OpenAI's Skydive. Skydive is OpenAI's recently demonstrated real-time computer-use demo."
+        },
+        {
+          "p": "The authors emphasize that, except for one or two, these techniques almost all already exist in public research; the hard part is assembling them and making them work together. The post links to a GitHub repository."
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "One stack, a few key numbers",
+            "subtitle": "Data from the FlashCUA blog; speed comparisons use Skydive as the baseline",
+            "items": [
+              {
+                "value": 100,
+                "unit": "ms",
+                "label": "End-to-end latency (about)",
+                "note": "Single B300 · Qwen4-35B-A3B · 1080p screen"
+              },
+              {
+                "value": 2.3,
+                "unit": "x",
+                "label": "Faster on Aim Trainer",
+                "note": "219 ms vs. Skydive 504 ms, averaged over 30 targets"
+              },
+              {
+                "value": 1019,
+                "unit": "tok/s",
+                "label": "Decode speed",
+                "note": "Megakernel + MTP · Qwen4-35B-A3B"
+              },
+              {
+                "value": 87.6,
+                "unit": "%",
+                "label": "OSWorld-50 average score",
+                "note": "DeepSeek-V4.1-Flash-1214"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Why LLMs aren't inherently too slow",
+      "blocks": [
+        {
+          "p": "The author starts with a back-of-the-envelope calculation. If Claude generates at 100 tokens per second, a single-token action takes just 10 ms. For reading images, frontier API models can prefill at more than 20,000 tokens per second, so efficiently encoding an image into 200 tokens also takes only 10 ms. Together that is about 20 ms, which the author says is about 10x faster than human visual reaction time."
+        },
+        {
+          "p": "Then why haven't we seen real-time computer-use agents before? The author gives three reasons. First, the community has long prioritized accuracy over speed. Second, the way frontier models represent screenshots and actions was not designed for low latency — a screenshot is encoded into more than 2,000 tokens, and a single click can take dozens of tokens of structured tool syntax. Third, even if the model itself gets faster, everything around the GPU — screen capture, networking, scheduling, and CPU work — immediately becomes the bottleneck."
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "A ~100 ms turn in five stages",
+            "subtitle": "Schematic: one 1080p turn; amber marks the decode segment that kernel tricks focus on accelerating",
+            "glyph": {
+              "kind": "context",
+              "total": 100,
+              "segments": [
+                {
+                  "size": 25,
+                  "tone": "base",
+                  "label": "Capture & upload ~25 ms"
+                },
+                {
+                  "size": 16,
+                  "tone": "base",
+                  "label": "ViT 16 ms"
+                },
+                {
+                  "size": 20,
+                  "tone": "base",
+                  "label": "Prefill 20 ms"
+                },
+                {
+                  "size": 19,
+                  "tone": "hi",
+                  "label": "Decode ~19 ms"
+                },
+                {
+                  "size": 20,
+                  "tone": "base",
+                  "label": "Return & execute ~20 ms"
+                }
+              ]
+            },
+            "note": "The five segments add up to 100 ms; decode is the part that only generates the action"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Three kernel tricks: decoding from ~225 to 1,019 tok/s",
+      "blocks": [
+        {
+          "p": "The first thing to optimize is the model's forward pass itself. LLM decoding is mostly memory-bandwidth constrained: the GPU spends far more time moving weights from video memory (HBM) into compute cores than actually doing math. The B300 has 8 TB/s of memory bandwidth. Qwen4-35B-A3B activates about 3 billion parameters per token, and BF16 weights are about 6 GB per step, so the theoretical decode ceiling from bandwidth alone is about 1,330 tok/s."
+        },
+        {
+          "p": "The authors use three techniques to push it down:"
+        },
+        {
+          "list": [
+            "NVFP4 quantization: routed experts are stored in 4-bit, attention runs in FP8, and sensitive layers such as the LM head stay in BF16. Weight reads drop to about 3.7 GB per token, lifting the theoretical ceiling above 2,000 tok/s. The B300 has 13.5 PFLOPS of FP4 compute versus only 2.25 PFLOPS for BF16, so prefill also gets faster.",
+            "Megakernels: standard inference engines split one forward pass into hundreds of small CUDA kernels, repeatedly writing intermediate activations back to HBM and reading them again, so single-token decoding only reaches 200–250 tok/s in practice. Megakernels fuse many layers into a few persistent kernels, keeping activations in fast on-chip memory.",
+            "Speculative decoding: processing several tokens in parallel is much cheaper than generating them sequentially; 6 to 8 tokens together read less than 2x the bytes of a single token. MTP (built into Qwen4) and DFlash2 (a diffusion-based drafter) propose candidate tokens cheaply, then the model verifies them in one pass. Checking 6 tokens at once takes about as long as checking one; on average 4 are kept, so 8 tokens take two passes instead of eight."
+          ]
+        },
+        {
+          "p": "The result: Qwen4-35B-A3B decodes at more than 1,000 tok/s (specifically 1,019 tok/s), and prefill runs at about 100,000 tok/s."
+        },
+        {
+          "fig": {
+            "type": "columns",
+            "title": "Decoding the same 8 tokens: from 35.6 ms to 7.6 ms",
+            "subtitle": "Units: tok/s; higher is faster; amber marks the optimized configuration",
+            "items": [
+              {
+                "label": "Standard engine",
+                "sub": "One token per pass, about 225 tok/s",
+                "value": 225,
+                "display": "225 tok/s",
+                "tone": "base"
+              },
+              {
+                "label": "Megakernel + MTP",
+                "sub": "Six tokens verified per pass, 1,019 tok/s",
+                "value": 1019,
+                "display": "1,019 tok/s",
+                "tone": "hi"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Leaner actions: RIL shrinks a click from ~50 tokens to under 10",
+      "blocks": [
+        {
+          "p": "Fast decoding alone is not enough. Even with thinking tokens at zero, describing one click in a standard JSON/XML tool-call format takes about 50 tokens, most of which are wrapper tags and field names. At 1,000 tok/s, representing the action itself alone costs 50 ms."
+        },
+        {
+          "p": "The authors built RIL (real-time interaction language), a compact language where each command keeps only the action name and its arguments. It shrinks the same click from about 50 tokens to under 10, cutting decode time from 50 ms to under 10 ms."
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "The same click: from about 50 tokens to fewer than 10",
+            "subtitle": "Amber marks the part of the action that actually carries information",
+            "left": {
+              "label": "Standard XML tool call",
+              "sub": "About 50 tokens",
+              "items": [
+                {
+                  "label": "Wrapper tags",
+                  "state": "dim"
+                },
+                {
+                  "label": "Field names",
+                  "state": "dim"
+                },
+                {
+                  "label": "Action itself",
+                  "state": "hi"
+                }
+              ]
+            },
+            "right": {
+              "label": "RIL",
+              "sub": "Fewer than 10 tokens",
+              "items": [
+                {
+                  "label": "Action name + arguments",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "Decode time drops from 50 ms to under 10 ms"
+          }
+        }
+      ]
+    },
+    {
+      "h": "Five things beyond the GPU: networking, pipelining, streaming, compaction, behavior prompting",
+      "blocks": [
+        {
+          "p": "Once the model itself is fast, the bottleneck moves outside the GPU. The authors do five things:"
+        },
+        {
+          "list": [
+            "Networking, three moves: send only the parts of the screen that changed (image deltas + H.265 video encoding), because at 10 FPS more than 98% of pixels stay still between turns — in Figure 5, the changed regions in two consecutive 100 ms frames are only 0.49% and 1.83%; keep a persistent connection with QUIC (built on UDP); and place the server as close to the client as possible.",
+            "Pipeline overlapping: screen capture, networking, and model inference run on different hardware, so consecutive turns proceed asynchronously in parallel. The interval between actions shrinks to the slowest single stage rather than the sum of all stages. In some cases networking accounts for 40%–50% of latency; without overlapping, the operating frequency would have to be cut in half.",
+            "Streaming actions: for long writing tasks, the system does not wait for every token of an email to be generated. As soon as the model outputs a typing instruction, it types each character one by one. Example: a 2,000-word story finishes in 15.2 seconds.",
+            "Compacting context ahead of time: at high FPS the context window fills up in about 15 seconds. Older screenshots are resized to lower resolution (saving more than 10x tokens) and pre-compacted while the GPU is idle, then switched in on the next turn. Rebuilding the context in one go delays a turn by about 170 ms; cutting the work into chunks of about 21 ms lets it fit into idle gaps.",
+            "Behavior prompting: a 100 ms loop is faster than the operating system itself — opening Spotlight on a Mac takes about 1 second, so the model has to wait 10 turns. Since models have not experienced this pace, they see an unchanged screen, assume the command failed, and retry repeatedly. The fix is to include the time elapsed since the last action with every screenshot and prompt the model to wait for the screen to update."
+          ]
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "Seven techniques that bring open models into the real-time loop",
+            "subtitle": "Amber marks the RIL action language defined in this work; the authors say these ideas almost all already exist in public research",
+            "items": [
+              {
+                "icon": "cpu",
+                "title": "Kernel speedup",
+                "desc": "NVFP4 4-bit + Megakernels: about 3.7 GB/token weight reads, activations stay on-chip",
+                "tags": [
+                  "4-bit",
+                  "FP8",
+                  "Persistent kernels"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "bolt",
+                "title": "Speculative decoding",
+                "desc": "MTP / DFlash2 draft; 6–8 tokens checked per pass",
+                "tags": [
+                  "MTP",
+                  "DFlash2"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "doc",
+                "title": "RIL action language",
+                "desc": "Clicks: ~50 tokens → under 10; decoding 50 ms → <10 ms",
+                "tags": [
+                  "<10 tokens"
+                ],
+                "tone": "hi"
+              },
+              {
+                "icon": "globe",
+                "title": "Lean networking",
+                "desc": "Only changed regions + H.265 + persistent QUIC + nearby server",
+                "tags": [
+                  "QUIC"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "layers",
+                "title": "Pipeline overlapping",
+                "desc": "Consecutive turns run in parallel; interval shrinks to the slowest stage",
+                "tags": [
+                  "pipelining"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "clock",
+                "title": "Ahead-of-time compaction + behavior prompting",
+                "desc": "Compress old screenshots while idle; prompt the model to wait for screen updates",
+                "tags": [
+                  "KV cache"
+                ],
+                "tone": "base"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Benchmarks: OSWorld-50 and Aim Trainer",
+      "blocks": [
+        {
+          "p": "The authors evaluate the stack along four dimensions. Here we focus on two that matter most for users: accuracy and time on OSWorld-50, and closed-loop reaction speed on Aim Trainer."
+        },
+        {
+          "p": "CUA-Speedrun (OSWorld-50) measures both success rate and wall-clock time. Frontier reasoning models like Claude Opus 5.5 and GPT-6.1 Terra succeed 91%–96% of the time but take 48–88 seconds per task on average. Skydive's fastest mode cuts average task time to 13.0 seconds (median 7.98 seconds) with 88.3% success; its default mode averages 20.7 seconds (median 13.4 seconds) with 87.6% success."
+        },
+        {
+          "p": "With off-the-shelf models, FlashCUA's results are: DeepSeek-V4.1-Flash-1214 scores 87.6% on average, matching Skydive default, but finishes faster at a 7.83 s median and 18.2 s mean (45.3 mean steps). Qwen4-35B-A3B scores 75.8% (37/50 passed) with a 6.36 s median and 16.1 s mean (11 median steps, 22.9 mean). Muse-Glimmer-30B scores 71.6% (34/50 passed) with a 6.50 s median and 14.3 s mean (16 median steps, 28.9 mean). The authors say all three beat Skydive fastest's 7.98 s median and Skydive default's 20.7 s mean."
+        },
+        {
+          "p": "On Aim Trainer, each new target appears only after the previous one is clicked, so pipelining cannot overlap turns — that makes it a clean end-to-end latency test. Averaged over 30 targets: Skydive 504 ms, Qwen4 219 ms (2.3x faster), Inkling 235 ms (2.1x), DeepSeek 352 ms (1.4x), and Muse 383 ms (1.3x)."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Four models on one serving stack",
+            "subtitle": "All measurements by the authors; TTFT is server time to first token, E2E is end-to-end per turn",
+            "columns": [
+              "Model & setup",
+              "Decode",
+              "Prefill",
+              "Server TTFT",
+              "End-to-end turn"
+            ],
+            "rows": [
+              [
+                "Qwen4-35B-A3B · 35B MoE(3B active) · NVFP4+MTP · 1× B300",
+                "1,019 tok/s",
+                "~100K tok/s",
+                "44.7 ms",
+                "~100 ms"
+              ],
+              [
+                "Muse-Glimmer-30B · 30B Dense · NVFP4+DFlash2 · 1× B300",
+                "651 tok/s",
+                "~47.4K tok/s",
+                "94.8 ms",
+                "~200 ms"
+              ],
+              [
+                "Inkling-Small-2-594B · 594B MoE(17B active) · NVFP4 · 2× B300",
+                "450 tok/s",
+                "~31.8K tok/s",
+                "116.5 ms",
+                "169.8 ms"
+              ],
+              [
+                "DeepSeek-V4.1-Flash-1214 · open-weight MoE · NVFP4 · 4× B300",
+                "550 tok/s",
+                "~40.4K tok/s",
+                "84.5 ms",
+                "134.9 ms"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            }
+          }
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "Reaction test: Qwen4 averages 219 ms, 2.3x faster than Skydive",
+            "subtitle": "Units: milliseconds; lower is faster; amber is the FlashCUA group, gray is Skydive",
+            "legend": [
+              {
+                "tone": "hi",
+                "label": "FlashCUA (authors' stack)"
+              },
+              {
+                "tone": "ref",
+                "label": "Skydive (OpenAI)"
+              }
+            ],
+            "groups": [
+              {
+                "label": "Human Benchmark Aim Trainer · average over 30 targets",
+                "items": [
+                  {
+                    "label": "Qwen4-35B-A3B",
+                    "sub": "2.3x faster",
+                    "value": 219,
+                    "display": "219 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Inkling-Small-2-594B",
+                    "sub": "2.1x faster",
+                    "value": 235,
+                    "display": "235 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "DeepSeek-V4.1-Flash-1214",
+                    "sub": "1.4x faster",
+                    "value": 352,
+                    "display": "352 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Muse-Glimmer-30B",
+                    "sub": "1.3x faster",
+                    "value": 383,
+                    "display": "383 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Skydive",
+                    "sub": "OpenAI",
+                    "value": 504,
+                    "display": "504 ms",
+                    "tone": "ref"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Pricing: the source only says \"expensive\", with no numbers",
+      "blocks": [
+        {
+          "p": "On cost, the original post says only one sentence: \"The whole stack is expensive to run, obviously.\" It gives no per-turn, per-hour, or per-user pricing. The authors mention that multi-user concurrency can spread the cost, at the cost of a small speed loss, but do not say how much it saves."
+        },
+        {
+          "p": "The hardware requirement is real: the main setup uses 1× B300, and larger-model setups need 2× or 4× B300. The B300 is a data-center GPU, so an ordinary PC cannot run this. The acknowledgments mention that Base10 provided Modal credits, suggesting the authors themselves rely on cloud resources."
+        }
+      ]
+    },
+    {
+      "h": "What the post doesn't say",
+      "blocks": [
+        {
+          "list": [
+            "Concrete cost: only says \"expensive\", with no price; how much multi-user concurrency saves is also unstated.",
+            "When code and weights will be released: the post links to a GitHub repository but doesn't say when weights and deployment scripts will appear.",
+            "Performance after fixing Inkling's and DeepSeek's coordinate bug (y offset by 40 pixels): the authors say it may improve, but give no numbers.",
+            "Fairness of the Skydive comparison: FlashCUA uses different models and GPUs, and the original post doesn't specify Skydive's exact hardware and model configuration.",
+            "A trained version: the authors did not train the models; future reinforcement learning could make them faster and more capable, but no expected latency or accuracy is given.",
+            "How much speed is lost under multi-user concurrency: they only say there will be a small loss."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Who it's for",
+      "blocks": [
+        {
+          "p": "Value: for researchers and engineers working on vision-language model inference, computer-use agents, or robot control, FlashCUA is a reproducible engineering checklist — all seven techniques have known origins, and a single B300 can reproduce a roughly 100 ms loop. For general readers, it shows a direction: real-time computer use does not have to wait for the next generation of models; engineering can bring open models to the 100 ms range today."
+        },
+        {
+          "p": "Costs: the B300 is not cheap, the whole stack is expensive to run; the models are untrained and have corner cases; Qwen4 scores more than 12% below Skydive default on OSWorld (75.8% vs. 87.6%). The authors explicitly advise against using these prompt-engineered models as-is in production."
+        },
+        {
+          "list": [
+            "If you work on VLM inference or agent research, treat it as a baseline and as a checklist of parts to swap out.",
+            "If you want to deploy directly to production, the authors do not recommend using it as-is: untrained, corner cases, high cost.",
+            "If you're a general user, the core takeaway is: open models plus engineering can now run at the 100 ms level."
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "FlashCUA: Turning Open-Source VLMs into Real-Time Computer-Use",
+      "publisher": "CMU L3 Lab",
+      "date": "2026-12-24",
+      "url": "https://cmu-l3.github.io/blog/2026/flashcua/"
+    },
+    "more": [
+      {
+        "label": "FlashCUA code repository (linked in the source)",
+        "url": "https://github.com/Pranjal2041/flashcua"
+      }
+    ],
+    "note": "All figures are redrawn illustrations based on data from the original post; color meanings follow each figure's subtitle. Skydive's OSWorld-50 baseline scores and timings come from cuaspeedrun.com and are secondary data cited by the source. Disclosure: this article involves Anthropic or Claude; this site is compiled with help from Anthropic's Claude. Facts follow the original post."
+  },
+  "claims": [
+    {
+      "text": "FlashCUA runs Qwen4-35B-A3B on a single B300 with about 100 ms end-to-end latency.",
+      "value": "~100 ms",
+      "as_written": "About 100 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Using FlashCUA on a single B300 GPU, Qwen4-35B-A3B runs at ~100 ms end-to-end latency"
+    },
+    {
+      "text": "The authors say reaction speed is about 2x faster than Skydive.",
+      "value": "2x",
+      "as_written": "About 2x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "with reaction times around 2x faster than Skydive."
+    },
+    {
+      "text": "The author gives the example of Claude generating at 100 tokens per second.",
+      "value": "100 tokens per second",
+      "as_written": "100 tokens per second",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Imagine Claude running at 100 tokens per second"
+    },
+    {
+      "text": "Generating a single-token action takes 10 ms.",
+      "value": "10 ms",
+      "as_written": "10 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "generating that action takes just 10 ms."
+    },
+    {
+      "text": "Frontier API models can prefill at more than 20,000 tokens per second.",
+      "value": "20,000 toks/s",
+      "as_written": "20,000 tokens per second",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "even frontier API models can prefill at over 20,000 toks/s"
+    },
+    {
+      "text": "Efficiently encoding an image into 200 tokens takes only about 10 ms.",
+      "value": "200 tokens",
+      "as_written": "200 tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "if we can efficiently encode an image into, say, 200 tokens, that adds just 10 ms."
+    },
+    {
+      "text": "Together about 20 ms, about 10x faster than human visual reaction time.",
+      "value": "10x",
+      "as_written": "About 10x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20 milliseconds in total is roughly 10x faster than the human visual reaction time."
+    },
+    {
+      "text": "A screenshot is encoded into more than 2,000 tokens.",
+      "value": "2K tokens",
+      "as_written": "More than 2,000 tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a single screenshot is encoded as over 2K tokens"
+    },
+    {
+      "text": "A single click can take dozens of tokens of structured tool syntax.",
+      "value": "dozens of tokens",
+      "as_written": "Dozens of tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a single click can take dozens of tokens of structured tool syntax."
+    },
+    {
+      "text": "The B300 has 8 TB/s of memory bandwidth.",
+      "value": "8 TB/s",
+      "as_written": "8 TB/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "A B300 GPU has 8 TB/s of memory bandwidth."
+    },
+    {
+      "text": "Qwen4-35B-A3B activates about 3 billion parameters per token.",
+      "value": "3B",
+      "as_written": "About 3 billion",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "For Qwen4-35B-A3B (~3B active parameters per token)"
+    },
+    {
+      "text": "BF16 weights are about 6 GB per step.",
+      "value": "6 GB",
+      "as_written": "About 6 GB",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "weights in BF16 take roughly 6 GB per step"
+    },
+    {
+      "text": "By bandwidth alone, the theoretical decode ceiling is about 1,330 tok/s.",
+      "value": "1,330 toks/s",
+      "as_written": "About 1,330 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "decode speed is capped at around 8,000 / 6 = 1,330 toks/s."
+    },
+    {
+      "text": "In NVFP4, routed experts are stored in 4-bit.",
+      "value": "4-bit",
+      "as_written": "4-bit",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "routed experts are stored in 4-bit"
+    },
+    {
+      "text": "NVFP4 reduces weight reads to about 3.7 GB per token.",
+      "value": "3.7 GB",
+      "as_written": "About 3.7 GB",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "That brings weight reads down to ~3.7 GB per token"
+    },
+    {
+      "text": "With NVFP4, the theoretical decode ceiling exceeds 2,000 tok/s.",
+      "value": "2,000 toks/s",
+      "as_written": "Above 2,000 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "raises the theoretical decode limit past 2,000 toks/s."
+    },
+    {
+      "text": "B300 FP4 compute is 13.5 PFLOPS.",
+      "value": "13.5 PFLOPS",
+      "as_written": "13.5 PFLOPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the B300 provides 13.5 PFLOPS of FP4 compute"
+    },
+    {
+      "text": "B300 BF16 compute is 2.25 PFLOPS.",
+      "value": "2.25 PFLOPS",
+      "as_written": "2.25 PFLOPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "versus 2.25 PFLOPS in BF16."
+    },
+    {
+      "text": "Standard engines only reach 200–250 tok/s in practice for single-token decoding.",
+      "value": "200-250 toks/s",
+      "as_written": "200–250 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "single-token decode runs at 200-250 toks/s in practice."
+    },
+    {
+      "text": "Speculative decoding processes 6 to 8 tokens in parallel.",
+      "value": "6 to 8",
+      "as_written": "6 to 8",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "running 6 to 8 tokens together"
+    },
+    {
+      "text": "6–8 tokens together read less than 2x the bytes of a single token.",
+      "value": "2x",
+      "as_written": "Less than 2x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "reads under 2x the bytes of a single token."
+    },
+    {
+      "text": "In Figure 3, the standard engine reaches about 225 tok/s.",
+      "value": "225 toks/s",
+      "as_written": "About 225 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Standard engine, ~225 toks/s"
+    },
+    {
+      "text": "At one token per pass, the standard engine takes 35.6 ms for 8 tokens.",
+      "value": "35.6 ms",
+      "as_written": "35.6 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "One token per pass Standard engine, ~225 toks/s 35.6 ms"
+    },
+    {
+      "text": "Megakernel + MTP decodes at 1,019 tok/s.",
+      "value": "1,019 toks/s",
+      "as_written": "1,019 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Megakernel + MTP, 1,019 toks/s"
+    },
+    {
+      "text": "Verifying 6 tokens in one pass takes 7.6 ms.",
+      "value": "7.6 ms",
+      "as_written": "7.6 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Six tokens per pass Megakernel + MTP, 1,019 toks/s 7.6 ms"
+    },
+    {
+      "text": "On average, 4 of 6 draft tokens are kept.",
+      "value": "4 of the 6",
+      "as_written": "4 out of 6",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "On average 4 of the 6 are kept"
+    },
+    {
+      "text": "8 tokens need two passes instead of eight.",
+      "value": "8 tokens",
+      "as_written": "8 tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "so 8 tokens need two passes instead of eight."
+    },
+    {
+      "text": "Qwen4-35B-A3B decodes at more than 1,000 tok/s.",
+      "value": "1,000 toks/s",
+      "as_written": "Above 1,000 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "push Qwen4-35B-A3B to over 1,000 toks/s for decoding"
+    },
+    {
+      "text": "Qwen4-35B-A3B prefills at about 100,000 tok/s.",
+      "value": "100K toks/s",
+      "as_written": "About 100,000 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "roughly 100K toks/s for prefill."
+    },
+    {
+      "text": "A single click takes about 50 tokens in a standard format.",
+      "value": "50 tokens",
+      "as_written": "About 50 tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "specifying a single click still takes ~50 tokens"
+    },
+    {
+      "text": "RIL encodes the same click in under 10 tokens.",
+      "value": "10 tokens",
+      "as_written": "Under 10 tokens",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "RIL encodes the same click in under 10 tokens."
+    },
+    {
+      "text": "Action decode drops from 50 ms to under 10 ms.",
+      "value": "50 ms",
+      "as_written": "50 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "dropping decode time from 50 ms to under 10 ms."
+    },
+    {
+      "text": "In Figure 5, one pair of consecutive frames has changed regions of 0.49%.",
+      "value": "0.49%",
+      "as_written": "0.49%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Changed regions 0.49%"
+    },
+    {
+      "text": "In Figure 5, another pair of consecutive frames has changed regions of 1.83%.",
+      "value": "1.83%",
+      "as_written": "1.83%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Changed regions 1.83%"
+    },
+    {
+      "text": "At 10 FPS, more than 98% of pixels stay still between turns.",
+      "value": "98%",
+      "as_written": "More than 98%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Over 98% of pixels stay static between turns at 10 FPS."
+    },
+    {
+      "text": "10 FPS",
+      "value": "10 FPS",
+      "as_written": "10 FPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Over 98% of pixels stay static between turns at 10 FPS."
+    },
+    {
+      "text": "In some cases, networking accounts for 40%–50% of latency.",
+      "value": "40-50%",
+      "as_written": "40%–50%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "networking alone accounts for roughly 40-50% of latency"
+    },
+    {
+      "text": "A 2,000-word story finishes in 15.2 seconds.",
+      "value": "15.2 s",
+      "as_written": "15.2 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "finishes in 15.2 s."
+    },
+    {
+      "text": "2,000-word story",
+      "value": "2,000-word",
+      "as_written": "2,000 words",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Streaming a 2,000-word story in real time (15.2 s on FlashCUA)."
+    },
+    {
+      "text": "At high FPS, the context window fills up in about 15 seconds.",
+      "value": "15 s",
+      "as_written": "About 15 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the context window can fill up quickly (in ~15 s)"
+    },
+    {
+      "text": "Resizing older screenshots to a lower resolution saves more than 10x tokens.",
+      "value": "10x",
+      "as_written": "More than 10x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "resize older screenshots to a lower resolution (saving >10x tokens)"
+    },
+    {
+      "text": "Rebuilding the context in one go delays a turn by about 170 ms.",
+      "value": "170 ms",
+      "as_written": "About 170 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Rebuilding the context in one go delays a turn by ~170 ms."
+    },
+    {
+      "text": "Cut into chunks of about 21 ms, the work fits into idle gaps.",
+      "value": "21 ms",
+      "as_written": "About 21 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Cut into ~21 ms pieces"
+    },
+    {
+      "text": "Opening Spotlight on a Mac takes about 1 second.",
+      "value": "1 s",
+      "as_written": "About 1 second",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "opening Spotlight on a Mac takes about 1 s"
+    },
+    {
+      "text": "The model has to wait 10 turns for the screen to change.",
+      "value": "10 turns",
+      "as_written": "10 turns",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the model would have to wait for 10 turns for the screen to change."
+    },
+    {
+      "text": "Claude Opus 5.5 and GPT-6.1 Terra succeed 91%–96% of the time.",
+      "value": "91-96%",
+      "as_written": "91%–96%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Frontier reasoning models like Claude Opus 5.5 and GPT-6.1 Terra achieve 91-96% success"
+    },
+    {
+      "text": "Frontier reasoning models take 48–88 seconds per task on average.",
+      "value": "48-88 seconds",
+      "as_written": "48–88 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "they take 48-88 seconds per task on average."
+    },
+    {
+      "text": "Skydive's fastest mode averages 13.0 seconds per task.",
+      "value": "13.0 seconds",
+      "as_written": "13.0 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Skydive drops average task time to 13.0 seconds"
+    },
+    {
+      "text": "Skydive's fastest mode has a median of 7.98 seconds.",
+      "value": "7.98 seconds",
+      "as_written": "7.98 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(median 7.98 seconds) with 88.3% success in its fastest mode"
+    },
+    {
+      "text": "Skydive's fastest mode has an 88.3% success rate.",
+      "value": "88.3%",
+      "as_written": "88.3%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "with 88.3% success in its fastest mode"
+    },
+    {
+      "text": "Skydive's default mode averages 20.7 seconds per task.",
+      "value": "20.7 seconds",
+      "as_written": "20.7 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20.7 seconds on average (median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "Skydive's default mode has a median of 13.4 seconds.",
+      "value": "13.4 seconds",
+      "as_written": "13.4 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "Skydive's default mode has an 87.6% success rate.",
+      "value": "87.6%",
+      "as_written": "87.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 scores 87.6% on average, matching Skydive default.",
+      "value": "87.6%",
+      "as_written": "87.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "matches Skydive default at 87.6% average score"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 has a median of 7.83 seconds.",
+      "value": "7.83 seconds",
+      "as_written": "7.83 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "at 7.83 seconds median and 18.2 seconds mean"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 has a mean of 18.2 seconds.",
+      "value": "18.2 seconds",
+      "as_written": "18.2 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "7.83 seconds median and 18.2 seconds mean (45.3 mean steps)."
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 averages 45.3 steps.",
+      "value": "45.3",
+      "as_written": "45.3 steps",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(45.3 mean steps)."
+    },
+    {
+      "text": "Qwen4-35B-A3B scores 75.8% on average.",
+      "value": "75.8%",
+      "as_written": "75.8%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B reaches 75.8% average score (37/50 passed)"
+    },
+    {
+      "text": "Qwen4-35B-A3B passes 37/50.",
+      "value": "37/50",
+      "as_written": "37/50",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(37/50 passed)"
+    },
+    {
+      "text": "Qwen4-35B-A3B has a median of 6.36 seconds.",
+      "value": "6.36 seconds",
+      "as_written": "6.36 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "in 6.36 seconds median and 16.1 seconds mean"
+    },
+    {
+      "text": "Qwen4-35B-A3B has a mean of 16.1 seconds.",
+      "value": "16.1 seconds",
+      "as_written": "16.1 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "6.36 seconds median and 16.1 seconds mean (11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Qwen4-35B-A3B has a median of 11 steps.",
+      "value": "11",
+      "as_written": "11 steps",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Qwen4-35B-A3B has a mean of 22.9 steps.",
+      "value": "22.9",
+      "as_written": "22.9 steps",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Muse-Glimmer-30B scores 71.6% on average.",
+      "value": "71.6%",
+      "as_written": "71.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Muse-Glimmer-30B (low) reaches 71.6% average score (34/50 passed)"
+    },
+    {
+      "text": "Muse-Glimmer-30B passes 34/50.",
+      "value": "34/50",
+      "as_written": "34/50",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(34/50 passed)"
+    },
+    {
+      "text": "Muse-Glimmer-30B has a median of 6.50 seconds.",
+      "value": "6.50 seconds",
+      "as_written": "6.50 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "in 6.50 seconds median and 14.3 seconds mean"
+    },
+    {
+      "text": "Muse-Glimmer-30B has a mean of 14.3 seconds.",
+      "value": "14.3 seconds",
+      "as_written": "14.3 seconds",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "6.50 seconds median and 14.3 seconds mean (16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "Muse-Glimmer-30B has a median of 16 steps.",
+      "value": "16",
+      "as_written": "16 steps",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "Muse-Glimmer-30B has a mean of 28.9 steps.",
+      "value": "28.9",
+      "as_written": "28.9 steps",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "The Aim Trainer test uses 30 targets.",
+      "value": "30",
+      "as_written": "30",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Across 30 targets, Skydive averaged 504 ms per target."
+    },
+    {
+      "text": "Skydive averages 504 ms per target.",
+      "value": "504 ms",
+      "as_written": "504 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Skydive averaged 504 ms per target."
+    },
+    {
+      "text": "Qwen4-35B-A3B averages 219 ms per target.",
+      "value": "219 ms",
+      "as_written": "219 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B averaged 219 ms (2.3x faster)"
+    },
+    {
+      "text": "Qwen4-35B-A3B is 2.3x faster than Skydive.",
+      "value": "2.3x",
+      "as_written": "2.3x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "219 ms (2.3x faster)"
+    },
+    {
+      "text": "Inkling-Small-2-594B averages 235 ms per target.",
+      "value": "235 ms",
+      "as_written": "235 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Inkling-Small-2-594B averaged 235 ms (2.1x faster)"
+    },
+    {
+      "text": "Inkling-Small-2-594B is 2.1x faster than Skydive.",
+      "value": "2.1x",
+      "as_written": "2.1x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "235 ms (2.1x faster)"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 averages 352 ms per target.",
+      "value": "352 ms",
+      "as_written": "352 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "DeepSeek-V4.1-Flash-1214 averaged 352 ms (1.4x faster)"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 is 1.4x faster than Skydive.",
+      "value": "1.4x",
+      "as_written": "1.4x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "352 ms (1.4x faster)"
+    },
+    {
+      "text": "Muse-Glimmer-30B averages 383 ms per target.",
+      "value": "383 ms",
+      "as_written": "383 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Muse-Glimmer-30B averaged 383 ms (1.3x faster)."
+    },
+    {
+      "text": "Muse-Glimmer-30B is 1.3x faster than Skydive.",
+      "value": "1.3x",
+      "as_written": "1.3x",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "383 ms (1.3x faster)."
+    },
+    {
+      "text": "Inkling and DeepSeek often have a y-coordinate offset of 40 pixels.",
+      "value": "40 pixels",
+      "as_written": "40 pixels",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Inkling and DeepSeek often output y coordinates off by 40 pixels."
+    },
+    {
+      "text": "Qwen4 scores more than 12% below Skydive default on OSWorld.",
+      "value": "12%",
+      "as_written": "More than 12%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B is over 12% lower in performance on OSWorld."
+    },
+    {
+      "text": "Muse-Glimmer-30B decodes at 651 tok/s.",
+      "value": "651 tok/s",
+      "as_written": "651 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "651 tok/s"
+    },
+    {
+      "text": "Muse-Glimmer-30B prefills at about 47.4K tok/s.",
+      "value": "~47.4K tok/s",
+      "as_written": "About 47.4K tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~47.4K tok/s"
+    },
+    {
+      "text": "Muse-Glimmer-30B server TTFT: 94.8 ms.",
+      "value": "94.8 ms",
+      "as_written": "94.8 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "94.8 ms"
+    },
+    {
+      "text": "Muse-Glimmer-30B end-to-end turn: about 200 ms.",
+      "value": "~200 ms",
+      "as_written": "About 200 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~200 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B decodes at 450 tok/s.",
+      "value": "450 tok/s",
+      "as_written": "450 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "450 tok/s"
+    },
+    {
+      "text": "Inkling-Small-2-594B prefills at about 31.8K tok/s.",
+      "value": "~31.8K tok/s",
+      "as_written": "About 31.8K tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~31.8K tok/s"
+    },
+    {
+      "text": "Inkling-Small-2-594B server TTFT: 116.5 ms.",
+      "value": "116.5 ms",
+      "as_written": "116.5 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "116.5 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B end-to-end turn: 169.8 ms.",
+      "value": "169.8 ms",
+      "as_written": "169.8 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "169.8 ms"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 decodes at 550 tok/s.",
+      "value": "550 tok/s",
+      "as_written": "550 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "550 tok/s"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 prefills at about 40.4K tok/s.",
+      "value": "~40.4K tok/s",
+      "as_written": "About 40.4K tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~40.4K tok/s"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 server TTFT: 84.5 ms.",
+      "value": "84.5 ms",
+      "as_written": "84.5 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "84.5 ms"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 end-to-end turn: 134.9 ms.",
+      "value": "134.9 ms",
+      "as_written": "134.9 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "134.9 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B is a 594B-parameter MoE.",
+      "value": "594B",
+      "as_written": "594B",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 594B MoE model with 17B active parameters."
+    },
+    {
+      "text": "Inkling-Small-2-594B activates 17 billion parameters per token.",
+      "value": "17B",
+      "as_written": "17B",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 594B MoE model with 17B active parameters."
+    },
+    {
+      "text": "Muse-Glimmer-30B is a 30B dense model.",
+      "value": "30B",
+      "as_written": "30B",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 30B dense model"
+    },
+    {
+      "text": "Qwen4-35B-A3B is a 35B MoE.",
+      "value": "35B",
+      "as_written": "35B",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "alongside Qwen4-35B-A3B (35B MoE, 3B active)."
+    },
+    {
+      "text": "Qwen4 and Muse each use 1× B300.",
+      "value": "1× B300",
+      "as_written": "1× B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "1× B300"
+    },
+    {
+      "text": "Inkling uses 2× B300.",
+      "value": "2× B300",
+      "as_written": "2× B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "2× B300"
+    },
+    {
+      "text": "DeepSeek uses 4× B300.",
+      "value": "4× B300",
+      "as_written": "4× B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "4× B300"
+    },
+    {
+      "text": "Per-turn latency measured on a 1080p screen.",
+      "value": "1080p",
+      "as_written": "1080p",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Latency breakdown of a single ~100 ms turn on a 1080p screen"
+    },
+    {
+      "text": "Capture & upload per turn: about 25 ms.",
+      "value": "25 ms",
+      "as_written": "About 25 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Capture & Upload ~25 ms"
+    },
+    {
+      "text": "ViT per turn: 16 ms.",
+      "value": "16 ms",
+      "as_written": "16 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "ViT 16 ms"
+    },
+    {
+      "text": "Prefill per turn: 20 ms.",
+      "value": "20 ms",
+      "as_written": "20 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Prefill 20 ms"
+    },
+    {
+      "text": "Decode per turn: about 19 ms.",
+      "value": "19 ms",
+      "as_written": "About 19 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Decode ~19 ms"
+    },
+    {
+      "text": "Return & execute per turn: about 20 ms.",
+      "value": "20 ms",
+      "as_written": "About 20 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Return & Exec ~20 ms"
+    },
+    {
+      "text": "With browser rendering, reaction games take about 200 ms.",
+      "value": "~200 ms",
+      "as_written": "About 200 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "around ~200 ms in web-based reaction games once browser rendering is included"
+    },
+    {
+      "text": "Together about 20 ms.",
+      "value": "20 ms",
+      "as_written": "About 20 ms",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20 milliseconds in total is roughly 10x faster than the human visual reaction time."
+    },
+    {
+      "text": "The article introduces seven engineering techniques.",
+      "value": "seven",
+      "as_written": "Seven",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the seven engineering techniques behind FlashCUA"
+    },
+    {
+      "text": "Extended to three additional open-source models.",
+      "value": "three",
+      "as_written": "Three",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "we extended FlashCUA to three additional open-source models"
+    }
+  ],
+  "cover": {
+    "headline": "FlashCUA: open-source real-time computer use",
+    "highlight": "A single B300, about 100 ms",
+    "big": {
+      "value": "100",
+      "unit": "ms",
+      "label": "End-to-end latency (about)"
+    }
+  },
+  "cover_object": "bolt",
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "9fc23ec1c217f03d"
+}
