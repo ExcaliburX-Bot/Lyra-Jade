@@ -1,15 +1,18 @@
-# 候选清单（2026-12-24 17:51 UTC）
+# 候选清单（2026-12-24 22:22 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 5.8 | [OpenAI 在 ChatGPT 和 Codex 上线音效生成：一句话叠出立体声音效、配乐和对白，搭配 GPT-6.3 Astra 自动卡点](https://deploymentsafety.openai.com/sound) | OpenAI | official | 1 |
 | 4.6 | [Claude Code 负责人：代码 100% 由 Claude 来写，一个工程师顶过去 10 到 100 个](https://lexfridman.com/boris-cherny-katelyn-lesse) | lexfridman.com | official | 0 |
-| 4.6 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
+| 4.1 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
 | 4.1 | [Tools for building a golden library for all of mathematics](https://www.anthropic.com/research/tools-for-a-golden-library) | Anthropic | official | 0 |
 | 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
 | 3.9 | [Jensen Huang says Nvidia will now be a frontier AI model company](https://vectorwire.ai/article/jensen-huang-says-nvidia-will-now-be-a-frontier-ai-model-company-9abdda) | Hacker News | discovery | 0 |
 | 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
-| 3.4 | [Anthropic's "shadow company" of AI agents](https://the-decoder.com/anthropics-shadow-company-of-ai-agents-shows-just-how-weird-the-future-of-work-could-get/) | Hacker News | discovery | 0 |
+| 3.1 | [Ask HN: Is leasing Apple Studio M5 Ultra 256GB RAM the best AI subscription?](https://news.ycombinator.com/item?id=51039208) | Hacker News | discovery | 0 |
+| 2.9 | [The Death of Human Code Review? — Greptile CEO Daksh Gupta](https://latent.space/p/greptile) | Latent Space | discovery | 0 |
+| 2.9 | [Anthropic's "shadow company" of AI agents](https://the-decoder.com/anthropics-shadow-company-of-ai-agents-shows-just-how-weird-the-future-of-work-could-get/) | Hacker News | discovery | 0 |
+| 2.9 | [Open-source AI backers are organizing for a Washington fight](https://www.semafor.com/article/12/23/2026/open-source-ai-backers-are-organizing-for-a-washington-fight) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.2 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
@@ -39,6 +42,3 @@
 | 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
-| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
-| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
-| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
