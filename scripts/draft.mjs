@@ -14,6 +14,7 @@ import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
 import { repairPrompt } from "./lib/repair.mjs";
 import { toCandidates, draftableMain } from "./lib/score.mjs";
+import { recentStories, findSameStory } from "./lib/same-story.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -117,6 +118,15 @@ async function main() {
     try {
       /* 主材料必须是一手来源；相关报道里的官方 / 原始材料也一起给模型 */
       const texts = { [c.url]: await sourceText(c.url, c.text) };
+      /* 同一件事已经写过（同一网址，或原文大半相同）：跳过。--id 指定时是有意重写，不拦 */
+      const same = only || mock ? null : findSameStory(c.url, texts[c.url], recentStories(CONTENT));
+      if (same) {
+        thin++;
+        const msg = `和已有文章 ${same.slug} 是同一件事（原文重合 ${Math.round(same.share * 100)}%），自动跳过`;
+        console.log(`  · 跳过：${msg}。确实要写就用 --id ${c.id}`);
+        skipList.push({ id: c.id, reason: msg, title: c.title, at: new Date().toISOString() });
+        continue;
+      }
       for (const r of c.related.filter(r => ["official", "primary"].includes(r.tier)).slice(0, 2)) {
         try { texts[r.url] = await sourceText(r.url, r.text); } catch (e) { console.log(`  相关材料跳过：${e.message}`); }
       }
