@@ -1,24 +1,28 @@
-# 候选清单（2026-12-23 23:24 UTC）
+# 候选清单（2026-12-24 03:32 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.4 | [Google Research 推出 Model Specializer：不懂代码也能微调模型，聊 5 轮就行，一次选参追平人类专家](https://research.google/blog/beyond-the-bottleneck-rapid-ai-prototyping-with-model-specializer/) | research.google | official | 0 |
-| 5.2 | [Animating worlds](https://openai.com/index/animating-worlds) | OpenAI | official | 0 |
+| 5.9 | [Code review agent](https://developers.openai.com/api/docs/guides/agents-api/prebuilt-agents/code-review) | OpenAI | official | 0 |
+| 5.1 | [Google 公开 2026 年度 70 条最实用 AI 技巧：从 Meet 63 语同传、浏览器自动跑腿，到离线跑 Gemma 4](https://blog.google/innovation-and-ai/technology/ai/google-ai-tips-2026/) | Google | official | 0 |
+| 5.1 | [Access other repositories](https://docs.grok.com/build/agents-window/cloud-agent/repo-access) | Grok Build | official | 0 |
+| 5.1 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
+| 5.1 | [New in Claude widgets on iPhone and Android:](https://x.com/claudeai/status/2135828725987987575) | @claudeai | official | 0 |
+| 5 | [I created Claude Code in 2024. Since then, the team has shipped so many new features, and the model has become way more capable.](https://x.com/bcherny/status/2135821781680509089) | @bcherny | discovery | 1 |
+| 4.7 | [A Sonnet for Another Machine](https://openai.com/index/surprising-agent-behavior-in-eim1) | OpenAI | official | 0 |
+| 4.1 | [GLM-5.4](https://huggingface.co/zai-org/GLM-5.4) | Z.ai | primary | 0 |
+| 4.1 | [Tools for building a golden library for all of mathematics](https://www.anthropic.com/research/tools-for-a-golden-library) | Anthropic | official | 0 |
 | 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
-| 4.1 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
-| 4.1 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
-| 4 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
-| 3.9 | [Show HN: Tracking HN sentiment on AI labs and their models](https://www.adriankrebs.ch/hn-lab-sentiment/) | Hacker News | discovery | 0 |
-| 3.1 | [The Great AI Freakout Is Coming](https://www.fortressofdoors.com/the-great-ai-freakout-is-coming/) | Hacker News | discovery | 0 |
-| 3.1 | [Up to 4.5x faster LFM3 on laptops and phones with DFlash2 drafters](https://huggingface.co/blog/LiquidAI/lfm3-dflash2) | Hugging Face | primary | 0 |
-| 2.6 | [Ask HN: Will "AI Safety and Guardrails" ultimately lead us to a dystopia?](https://news.ycombinator.com/item?id=51020354) | Hacker News | discovery | 0 |
+| 3.9 | [Firecracker vs. GVisor for AI Agent Sandboxes](https://e2b.dev/resources/firecracker-vs-gvisor-for-ai-agent-sandboxes) | Hacker News | discovery | 0 |
+| 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 2.1 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
 | 2.1 | [让 Agent “看懂”业务数据：本体（Ontology）在搜索运营中的探索与实践](https://tech.meituan.com/2026/12/10/Agent-Ontology-in-meituan.html) | 美团 | official | 0 |
-| 1.9 | [How Y Combinator Reinvented Itself for AI — Jared Friedman / Forward Deployed](https://latent.space/p/yc-ai) | Latent Space | discovery | 0 |
+| 2 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 1 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
+| 1.6 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
+| 1.6 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 1.6 | [Run Any Inference Engine in Its Own Container with a More Modular Dynamo](https://developer.nvidia.com/blog/run-any-inference-engine-in-its-own-container-with-a-more-modular-dynamo/) | NVIDIA | official | 0 |
 | 1.6 | [Offer zero data retention with Enterprise Frontier Safeguards to your eligible customers](https://claude.com/resources/articles/offer-zero-data-retention-with-enterprise-frontier-safeguards) | Anthropic | official | 0 |
 | 1.6 | [Talk instead of type with Claude in more apps and languages](https://claude.com/resources/articles/talk-instead-of-type) | Anthropic | official | 0 |
@@ -38,7 +42,3 @@
 | 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
 | 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
-| 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
-| 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
-| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
-| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
