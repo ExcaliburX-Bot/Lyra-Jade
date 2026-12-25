@@ -1,25 +1,18 @@
-# 候选清单（2026-12-24 22:22 UTC）
+# 候选清单（2026-12-25 02:41 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.8 | [OpenAI 在 ChatGPT 和 Codex 上线音效生成：一句话叠出立体声音效、配乐和对白，搭配 GPT-6.3 Astra 自动卡点](https://deploymentsafety.openai.com/sound) | OpenAI | official | 1 |
-| 4.6 | [Claude Code 负责人：代码 100% 由 Claude 来写，一个工程师顶过去 10 到 100 个](https://lexfridman.com/boris-cherny-katelyn-lesse) | lexfridman.com | official | 0 |
-| 4.1 | [Perplexity Teammates can now audit your stack for post-quantum readiness.](https://x.com/perplexity_ai/status/2135842641875284434) | @perplexity_ai | official | 0 |
-| 4.1 | [Tools for building a golden library for all of mathematics](https://www.anthropic.com/research/tools-for-a-golden-library) | Anthropic | official | 0 |
-| 4.1 | [You can now add on-demand GPUs inside Perplexity Computer.](https://x.com/perplexity_ai/status/2135463296618938651) | @perplexity_ai | official | 0 |
-| 3.9 | [Jensen Huang says Nvidia will now be a frontier AI model company](https://vectorwire.ai/article/jensen-huang-says-nvidia-will-now-be-a-frontier-ai-model-company-9abdda) | Hacker News | discovery | 0 |
+| 5.9 | [You can code with Amazon Ergo on Perplexity Mac App / CLI. It is America's best open-weight model, and pretty good for cyber workflows. Give it a shot! https://t.co/SUYHvxhalY](https://x.com/AravSrinivas/status/2136238602246045734) | @AravSrinivas | official | 0 |
+| 5.9 | [Spare a thought for the coding agents who won't get the holidays off.](https://x.com/MistralAI/status/2136113685974421903) | @MistralAI | official | 0 |
+| 4.9 | [Anthropic 免费帮 594 个开源项目扫出 8.5 万个漏洞：AI 写的补丁，引入新 Bug 的概率只有人类维护者的四分之一](https://www.anthropic.com/research/oss-scanner-dec-2026) | Anthropic | official | 0 |
+| 4.4 | [Behind the prompts: What agentic attackers’ own conversations reveal](https://www.microsoft.com/en-us/security/blog/2026/12/23/behind-the-prompts-what-agentic-attackers-own-conversations-reveal/) | Microsoft | primary | 0 |
 | 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
-| 3.1 | [Ask HN: Is leasing Apple Studio M5 Ultra 256GB RAM the best AI subscription?](https://news.ycombinator.com/item?id=51039208) | Hacker News | discovery | 0 |
-| 2.9 | [The Death of Human Code Review? — Greptile CEO Daksh Gupta](https://latent.space/p/greptile) | Latent Space | discovery | 0 |
-| 2.9 | [Anthropic's "shadow company" of AI agents](https://the-decoder.com/anthropics-shadow-company-of-ai-agents-shows-just-how-weird-the-future-of-work-could-get/) | Hacker News | discovery | 0 |
-| 2.9 | [Open-source AI backers are organizing for a Washington fight](https://www.semafor.com/article/12/23/2026/open-source-ai-backers-are-organizing-for-a-washington-fight) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
-| 2.2 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
-| 2.1 | [A Former Student Tricked Me for a NYT Story About AI. He Missed the Point](https://www.wired.com/story/former-student-tricked-me-for-new-york-times-story-about-ai/) | Hacker News | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
+| 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
 | 1.6 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 1.6 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 1.6 | [Run Any Inference Engine in Its Own Container with a More Modular Dynamo](https://developer.nvidia.com/blog/run-any-inference-engine-in-its-own-container-with-a-more-modular-dynamo/) | NVIDIA | official | 0 |
@@ -42,3 +35,10 @@
 | 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
 | 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
 | 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
+| 1.6 | [OpenAI 公开 GPT-6.3 Astra 使用指南：先删旧提示词，再补 5 段 Codex 原句，难题放手让它跑 24 小时](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-6.3-astra) | OpenAI | official | 0 |
+| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
+| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
+| 1.4 | [NVIDIA Kumo-Labs Tabular Language Prediction Model Brings Tabular In-Context Learning to LLMs](https://huggingface.co/blog/nvidia/nvidia-kumo-labs-tabular-language-prediction-model) | Hugging Face | primary | 0 |
+| 1.4 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
+| 1.4 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
+| 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
