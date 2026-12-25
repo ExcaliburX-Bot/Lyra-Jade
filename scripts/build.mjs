@@ -20,6 +20,7 @@ import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
 import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
+import { deepDiveNames, linkDeepDives } from "./lib/deep-dive-links.mjs";
 import { setLearnLang, startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -124,6 +125,11 @@ const LEARN_EN = resolveLearn(LEARN_RAW_EN.goals, { articles: enLearnArticles, m
 groupGoals(LEARN_EN, LEARN_RAW_EN.groups);
 setLearnLang("zh");
 const GLOSS_LINK_EN = glossLinker(GLOSS_EN);
+/* 「见《CLIP》精读」自动链到那一篇（scripts/lib/deep-dive-links.mjs）。英文页对照中文版同一处找名字；那一篇还没有英文版时链到中文页 */
+const DIVES = deepDiveNames(articles), ZH_BY_SLUG = new Map(articles.map(a => [a.slug, a]));
+const ddMiss = [];
+const withDives = (a, en) => linkDeepDives(a, { names: DIVES, lang: en ? "en" : "zh", zh: en ? ZH_BY_SLUG.get(a.slug) : null,
+  href: en ? k => hasEn.has(k) ? `${k}.html` : `../../a/${k}.html` : k => `${k}.html`, onMiss: m => { if (!en) ddMiss.push(`${a.slug} → 《${m.said}》`); } });
 { const dir = path.join(SITE, "assets/plain"), fl = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   setPlainZh(fl.filter(f => f.endsWith(".svg") && !f.endsWith(".en.svg") && /[\u4e00-\u9fff]/.test(fs.readFileSync(path.join(dir, f), "utf8"))).map(f => f.slice(0, -4)), fl.filter(f => f.endsWith(".en.svg")).map(f => f.slice(0, -7))); }
 for (const m of glossaryProblems(GLOSS_EN, { articles })) console.warn(`概念小词典（英文）：${m}`);
@@ -311,7 +317,7 @@ function buildLang(L) {
     ${a.category === "tutorial" && (!en || LEARN_EN_ON) ? `<link rel="stylesheet" href="../${en ? "../" : ""}assets/learn.css">${en ? questBarHtml(a.slug, SERIES_EN, { goals: LEARN_EN, lang: "en" }) : questBarHtml(a.slug, SERIES, { goals: LEARN })}` : ""}
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
-    ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/", gloss: a.category === "tutorial" || a.category === "paper" ? (en ? (LEARN_EN_ON && GLOSS_EN.terms.length ? GLOSS_LINK_EN : null) : GLOSS_LINK) : null })}
+    ${renderArticleBody(withDives(a, en), { lang: L.lang, assets: en ? "../../assets/" : "../assets/", gloss: a.category === "tutorial" || a.category === "paper" ? (en ? (LEARN_EN_ON && GLOSS_EN.terms.length ? GLOSS_LINK_EN : null) : GLOSS_LINK) : null })}
     ${pathNav(a)}${en ? (LEARN_EN_ON ? (setLearnLang("en"), seriesNavHtml(a.slug, SERIES_EN, { goals: LEARN_EN, lang: "en" }) + learnNavHtml(`a:${a.slug}`, LEARN_EN) + (setLearnLang("zh"), "")) : "") : seriesNavHtml(a.slug, SERIES, { goals: LEARN }) + learnNavHtml(`a:${a.slug}`, LEARN)}
     ${a.category === "tutorial" && (!en || LEARN_EN_ON) ? `<script defer src="../${en ? "../" : ""}assets/quest.js"></script>` : ""}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
@@ -500,4 +506,5 @@ fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, gene
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
   endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, ideas: `${SITE_URL}/api/v1/ideas.json`, rss: `${SITE_URL}/rss.xml` } }));
 
+if (ddMiss.length) console.warn(`文中提到的精读没有对应的文章，没加链接：${[...new Set(ddMiss)].join("；")}`);
 console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）、灵感引擎 ${IDEAS.length} 件→ ${path.relative(process.cwd(), DIST) || DIST}`);

@@ -335,7 +335,7 @@ FIGS.heatmap = f => {
 
 export function figure(f) {
   const body = (FIGS[f.type] || (() => ""))(f);
-  return `<figure class="fig" data-type="${esc(f.type)}">${f.title ? `<div class="fig-h">${math(esc(f.title))}</div>` : ""}${f.subtitle ? `<div class="fig-s">${math(esc(f.subtitle))}</div>` : ""}${body}${f.note ? `<figcaption>${math(esc(f.note))}</figcaption>` : ""}</figure>`;
+  return `<figure class="fig" data-type="${esc(f.type)}">${f.title ? `<div class="fig-h">${math(esc(f.title))}</div>` : ""}${f.subtitle ? `<div class="fig-s">${ddl(math(esc(f.subtitle)))}</div>` : ""}${body}${f.note ? `<figcaption>${ddl(math(esc(f.note)))}</figcaption>` : ""}</figure>`;
 }
 
 const num = i => String(i + 1).padStart(2, "0");
@@ -346,7 +346,9 @@ const copyBtn = () => `<button class="cp-btn" type="button" data-copy>${L().copy
 /* 上下标可以嵌套（E_{(x, y_{w}) ∼ D}）：由内向外替换，最多三层 */
 const subsup = h => { for (let i = 0; i < 3; i++) { const n = h.replace(/_\{([^{}]*)\}/g, "<sub>$1</sub>").replace(/\^\{([^{}]*)\}/g, "<sup>$1</sup>"); if (n === h) break; h = n; } return h; };
 const math = h => subsup(h).replace(/\b([A-Za-z])\^([A-Za-z0-9])(?![A-Za-z0-9{])/g, "$1<sup>$2</sup>");
-const rich = s => math(esc(s)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+/* 「见《CLIP》精读」的链接：构建时由 scripts/lib/deep-dive-links.mjs 用私用区字符做好记号，这里换成 <a>；地址只认站内文章页 */
+const ddl = h => h.includes("\uE000") ? h.replace(/\uE000((?:\.\.\/\.\.\/a\/)?[a-z0-9-]+\.html)\uE001([^\uE000-\uE002]*)\uE002/g, '<a class="dd-link" href="$1">$2</a>').replace(/[\uE000-\uE002]/g, "") : h;
+const rich = s => ddl(math(esc(s)).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>"));
 
 /* 小白版：任何块都可以带一个 plain（标题、比喻、可选的插图 site/assets/plain/<pic>.svg）。
    窄屏：放在对应块的下面。宽屏：放进正文左侧空白，用连接线指回对应的块；同一小节里挨得很近的几条（中间最多隔一块）合成一张卡 */
