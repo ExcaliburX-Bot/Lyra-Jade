@@ -1,6 +1,7 @@
 /* 互动小工坊（图型 lab）：静态渲染、校验、Markdown 导出 */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { figure } from "../site/assets/components.js";
 import { validateArticle } from "../scripts/lib/validate.mjs";
 import { articleMarkdown } from "../scripts/lib/markdown.mjs";
@@ -36,4 +37,13 @@ test("校验：对比图两边的条目必须是 {label} 对象（写成字符�
   const cmp = items => ({ ...base, sections: [{ h: "一", blocks: [{ fig: { type: "compare", title: "t", subtitle: "示意", left: { label: "a", items }, right: { label: "b", items } } }] }] });
   assert.ok(validateArticle(cmp(["字符串"])).errors.some(e => e.includes("对比图两边")));
   assert.ok(!validateArticle(cmp([{ label: "对象" }])).errors.some(e => e.includes("对比图两边")));
+});
+
+test("样式：小工坊的两栏排版不落到图表标签上（两处都叫 .lab）", () => {
+  const css = readFileSync(new URL("../site/assets/site.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const hits = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => sel.split(",").some(x => x.trim() === ".lab") && /display:\s*(inline-)?(grid|flex)/.test(body));
+  assert.deepEqual(hits.map(h => h[1].trim()), []);
+  assert.match(css, /\.lab:where\(\[data-lab\]\)\{display:grid/);
+  const bars = figure({ type: "bars", title: "t", groups: [{ label: "g", items: [{ label: "甲", sub: "说明", v: 1 }] }] });
+  assert.ok(bars.includes('class="lab"') && !bars.includes("data-lab"));
 });
