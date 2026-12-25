@@ -251,7 +251,7 @@ export const FIGS = {
     return `<div class="tl">${lanes}<div class="row2"><span></span><div class="ticks">${tks.map(t => `<span style="left:${pct(t.at, span)}">${Number.isFinite(T(t.x)) ? show(t.x) : esc(t.x)}</span>`).join("")}</div></div>${legend ? `<div class="tl-legend">${legend}</div>` : ""}</div>`;
   },
 
-  capacity: f => `<div class="cap"><div class="cap-lines">${(f.thresholds || []).map(th => `<div class="cap-line" style="left:${pct(th.value, f.max)}"><span>${esc(th.label)}</span></div>`).join("")}</div>
+  capacity: f => `<div class="cap"><div class="cap-lines">${(f.thresholds || []).map(th => `<div class="cap-line" style="left:${pct(th.value, f.max)};--p:${+Math.min(1, Math.max(0, th.value / f.max)).toFixed(4)}"><span>${esc(th.label)}</span></div>`).join("")}</div>
     ${f.items.map((it, i) => `<div class="row2"><div class="lab"><b>${esc(it.label)}</b><span>${esc(it.sub || "")}</span></div><div class="ftrack"><div class="fill t-${esc(it.tone || "main")}" style="--w:${pct(it.value, f.max)};--i:${i}">${esc(it.display ?? `${it.value} ${f.unit}`)}</div></div></div>${it.calc ? `<div class="row2 calc-row"><span></span><div class="calc">${esc(it.calc)}</div></div>` : ""}`).join("")}</div>`,
 
   route: f => {
