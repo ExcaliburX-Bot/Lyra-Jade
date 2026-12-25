@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { draftDue, inPeak } from "../scripts/ci/draft-due.mjs";
 
 const run = (created_at, conclusion = "success", status = "completed") => ({ created_at, conclusion, status });
@@ -21,4 +22,18 @@ test("DeepSeek 高峰：只在工作日，写稿前留半小时", () => {
   assert.equal(inPeak(at("2026-12-23T05:40:00Z")), true);
   assert.equal(inPeak(at("2026-12-23T04:05:00Z")), false);
   assert.equal(inPeak(at("2026-12-26T07:00:00Z")), false, "周末没有高峰");
+});
+
+test("补跑写稿：差几分钟时，日志写到分钟，不写成「5.0 小时」", () => {
+  const r = draftDue([run("2026-12-24T06:08:52Z")], at("2026-12-24T11:06:42Z"));
+  assert.equal(r.due, false);
+  assert.match(r.why, /4 小时 57 分，不到 5 小时/);
+});
+
+test("补跑写稿：盯着的工作流都真的存在（改名会让触发静悄悄地失效）", () => {
+  const dir = new URL("../.github/workflows/", import.meta.url);
+  const names = fs.readdirSync(dir).map(f => fs.readFileSync(new URL(f, dir), "utf8").match(/^name:\s*(.+)$/m)?.[1].trim());
+  const watched = fs.readFileSync(new URL("draft-catchup.yml", dir), "utf8").match(/workflows:\s*\[([^\]]+)\]/)[1].split(",").map(s => s.trim());
+  assert.deepEqual(watched, ["抓取", "发布"]);
+  for (const w of watched) assert.ok(names.includes(w), `没有叫「${w}」的工作流`);
 });
