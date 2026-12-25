@@ -18,7 +18,7 @@ This is **adaptation, not word-for-word translation**. A reader should never be 
 - Clear, confident, plain English in the register of a good tech publication. Active voice. Short words over long ones. Second person ("you") is fine where the Chinese addresses the reader.
 - **Headline**: sentence case, concise (aim for 70–90 characters), lead with who did what. A Chinese "X 发布：A，B" becomes something like "Google launches Gemini 4 Neon with a 1M-token context and $3 input pricing". Keep every number the Chinese headline carries.
 - **Section headings**: natural, specific, sentence case. Questions are fine if the Chinese uses them. Common patterns: 「官方还没说的」→ "What Google hasn't said" (name the company); 「适合谁」→ "Who it's for"; 「一句话」→ drop the label and just say it.
-- **Figure titles, labels and units**: short and scannable. Labels 1–4 words. Units in English convention (%, M tokens, $, ms). Subtitles that explain colors keep that meaning: 琥珀色 → "amber", 蓝色 → "blue", 示意 → "Illustrative" / "Schematic".
+- **Figure titles, labels and units**: short and scannable. Labels 1–4 words. Units in English convention (%, M tokens, $, ms). A unit segment is only the words after a number the figure already shows: never repeat the number or add million/billion there. Subtitles that explain colors keep that meaning: 琥珀色 → "amber", 蓝色 → "blue", 示意 → "Illustrative" / "Schematic".
 - Attribute claims to the company by name rather than to "the official": 「官方称」→ "Google says"; 「原文没给」→ "Google doesn't say" / "the announcement doesn't specify".
 
 # Avoid these translation tells
