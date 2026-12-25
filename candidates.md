@@ -1,12 +1,7 @@
-# 候选清单（2026-12-25 02:41 UTC）
+# 候选清单（2026-12-25 09:43 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [You can code with Amazon Ergo on Perplexity Mac App / CLI. It is America's best open-weight model, and pretty good for cyber workflows. Give it a shot! https://t.co/SUYHvxhalY](https://x.com/AravSrinivas/status/2136238602246045734) | @AravSrinivas | official | 0 |
-| 5.9 | [Spare a thought for the coding agents who won't get the holidays off.](https://x.com/MistralAI/status/2136113685974421903) | @MistralAI | official | 0 |
-| 4.9 | [Anthropic 免费帮 594 个开源项目扫出 8.5 万个漏洞：AI 写的补丁，引入新 Bug 的概率只有人类维护者的四分之一](https://www.anthropic.com/research/oss-scanner-dec-2026) | Anthropic | official | 0 |
-| 4.4 | [Behind the prompts: What agentic attackers’ own conversations reveal](https://www.microsoft.com/en-us/security/blog/2026/12/23/behind-the-prompts-what-agentic-attackers-own-conversations-reveal/) | Microsoft | primary | 0 |
-| 3.6 | [Voice Isolator](https://huggingface.co/inworld/voice-isolator-v1.5) | Inworld | primary | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
@@ -42,3 +37,8 @@
 | 1.4 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
 | 1.4 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
 | 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
+| 1.3 | [How scientists really use AI, according to new data](https://blog.google/innovation-and-ai/technology/ai/ai-science-research-december-2026/) | Google | official | 0 |
+| 1.3 | [3 things we learned from 60 million AI interactions](https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/) | Google | official | 0 |
+| 1.3 | [《奔跑吧》特别季开播，商汤Seko强势助阵与跑男团共创“脑洞”作品 12月12日播出的《奔跑吧·大湾区篇》，把AI视频创作搬进了综艺现场。](https://www.sensetime.com/cn/news/sensetime-seko-keep-running-20261215-1053) | SenseTime | official | 0 |
+| 1.1 | [书生接力陶哲轩，上海AI实验室解决矩阵补全问题](https://www.shlab.org.cn/news/5444329) | 上海人工智能实验室 | primary | 0 |
+| 1.1 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
