@@ -1,12 +1,14 @@
 /* 英文版：把一篇中文解读翻成英文（DeepSeek）
    做法：把文章里所有要翻的中文字段拆成带编号的片段，整篇一次交给模型（模型看得到全文上下文，前后用词一致），
    拿回「编号 → 英文」，再填回原来的结构。数字字段（value、max 等）、链接、日期、栏目不经过模型，结构和数值不会被改坏。
+   图和封面里「数字 + 亿 / 万」的单位先由程序换算成 billion / million（见 en-units.mjs），模型只翻后面的词。
    两遍：第一遍翻译改写（开思考），第二遍由「母语编辑」只改不地道的说法。每遍之后都核对数字，对不上就让模型改一次。 */
 import fs from "node:fs";
 import path from "node:path";
 import { PROMPTS } from "./paths.mjs";
 import { sha } from "./text.mjs";
 import { parseChatStream, repairJson } from "./llm.mjs";
+import { forEnglish, unitRepeatsNumber } from "./en-units.mjs";
 
 export const TRANSLATE_MODEL = process.env.WG_TRANSLATE_MODEL || "deepseek-v4-pro";
 
@@ -58,6 +60,9 @@ function codeLineParts(ln, lang) {
   return parts;
 }
 
+/* 换算过的单位：「billion 参数」只把「参数」交给模型，billion 原样拼回去 */
+const SCALED_UNIT = /^((?:trillion|billion|million)\+?\s+)(.+)$/;
+
 /* 拆片段：所有含中文的字符串（跳过 SKIP 里的字段；代码按行拆出要翻的部分）。只读，不改文章 */
 export function collectSegments(a) {
   const out = [];
@@ -71,7 +76,9 @@ export function collectSegments(a) {
         });
         return;
       }
-      if (!SKIP.has(p.at(-1))) out.push({ id: `s${out.length + 1}`, path: p, where: where(p), text: o });
+      const u = p.at(-1) === "unit" && o.match(SCALED_UNIT);
+      if (u) out.push({ id: `s${out.length + 1}`, path: p, where: `${where(p)} (shown right after “${parent.value} ${u[1].trim()}”: translate only these words, no digits and no million/billion)`, text: u[2], pre: u[1] });
+      else if (!SKIP.has(p.at(-1))) out.push({ id: `s${out.length + 1}`, path: p, where: where(p), text: o });
       return;
     }
     if (Array.isArray(o)) return o.forEach((x, i) => walk(x, [...p, String(i)], o));
@@ -89,7 +96,7 @@ export function sourceHash(a) {
 }
 
 /* 填回去：深拷贝中文稿，按路径换成英文；引语卡片的中文译文去掉（英文版直接看原文） */
-export function applySegments(a, segs, map) {
+export function applySegments(a, segs, map, hash = sourceHash(a)) {
   const b = structuredClone(a);
   for (const s of segs) {
     let o = b;
@@ -102,11 +109,11 @@ export function applySegments(a, segs, map) {
         lines[s.line] = lines[s.line].replace(s.span, q(s.open) + en.replace(/^["“]|["”]$/g, "") + q(s.close));
       } else lines[s.line] = s.pre + en + (s.post || "");
       o[s.path.at(-1)] = lines.join("\n");
-    } else o[s.path.at(-1)] = map[s.id];
+    } else o[s.path.at(-1)] = (s.pre || "") + map[s.id];
   }
   for (const sec of b.sections || []) for (const bl of sec.blocks || []) if (bl.fig?.type === "quote") delete bl.fig.zh;
   b.lang = "en";
-  b.translated_from = sourceHash(a);
+  b.translated_from = hash;
   delete b.pipeline;
   return b;
 }
@@ -192,6 +199,16 @@ export function checkTranslation(segs, map) {
     if (CJK.test(en)) problems.push({ id: s.id, msg: `still contains Chinese characters or full-width punctuation: ${en.match(new RegExp(CJK.source, "g")).slice(0, 6).join("")}` });
     /* 3,000,000,000,000 这种长串读者没法读：大数用 3 trillion、1.2 billion、1M */
     if (/\d{1,3}(?:,\d{3}){3,}/.test(en) && !/\d{1,3}(?:,\d{3}){3,}/.test(s.text)) problems.push({ id: s.id, msg: "write large numbers the way English readers do (3 trillion, $119.5 billion, 1M), not as long digit strings" });
+    if (s.path?.at(-1) === "unit") {   /* 单位前面已经有数字了：不能再写一遍，也不能自己加数量级 */
+      if (unitRepeatsNumber(s.text, en)) problems.push({ id: s.id, msg: "this is only the unit; the figure already shows the number in front of it, so do not put a number here" });
+      else if (!/[百千万亿]/.test(s.text) && /\b(?:trillion|billion|million|thousand)s?\b|(?:^|[\s$€£¥])[MBT](?![A-Za-z])/.test(en) && !/\b(?:trillion|billion|million|thousand)s?\b|(?:^|[\s$€£¥])[MBT](?![A-Za-z])/.test(s.text)) problems.push({ id: s.id, msg: "this is only the unit; do not add million, billion, M or B, the figure already shows the magnitude" });
+    }
+    /* 副标题里换算好的单位（「单位：billion 美元」）：数量级要照写 */
+    const scale = s.text.match(/单位\s*[：:]\s*(trillion|billion|million)\b/)?.[1];
+    if (scale && !new RegExp(`\\b${scale}s?\\b`, "i").test(en)) problems.push({ id: s.id, msg: `the figure's numbers are in ${scale}s: say “${scale}” here` });
+    /* 没法换算的「（亿）」「单位：万」：数字在别的格子里，英文要写明是 100 million / 10,000 */
+    const bare = s.text.match(/(?:单位\s*[：:]\s*|[（(])(亿|万)(?=\s*(?:[）)；;，,]|$|[A-Za-z]|美元|欧元|元|参数|人|个|次|条|行|步|小时|对))/)?.[1];
+    if (bare && !(bare === "亿" ? /100\s*(?:M\b|million)|hundred million/i : /10,000|10\s*K\b|ten thousand/i).test(en)) problems.push({ id: s.id, msg: `「${bare}」 on its own is a unit of ${bare === "亿" ? "100 million" : "10,000"}: the numbers next to it are not converted, so say “${bare === "亿" ? "100 million" : "10,000"}” here, not ${bare === "亿" ? "billion" : "million"}` });
     const have = numbersEn(en);
     const miss = [...new Set(numbersZh(s.text))].filter(n => !have.has(n));
     for (const d of discountsZh(s.text)) if (!discountOk(d, en)) problems.push({ id: s.id, msg: `discount missing or wrong: 「${d.text}」 means ${d.off}% off (you pay ${d.pay}% of the price)` });
@@ -265,7 +282,7 @@ async function chat({ system, user, thinking }, tries = 2) {
 
 /* 整篇翻译。mock：测试用，传入 (阶段, 片段) => 编号到英文的对象 */
 export async function translateArticle(a, { sourceText = "", polish = process.env.WG_TRANSLATE_POLISH !== "0", mock = null } = {}) {
-  const segs = collectSegments(a);
+  const z = forEnglish(a), segs = collectSegments(z);   /* 先换算大数字，再拆片段；指纹仍按原来的中文稿算 */
   const call = mock ? async (stage, user) => mock(stage, segs, user) : async (stage, user) => {
     const sys = translatorPrompt();
     if (stage === "translate") return chat({ system: sys, user, thinking: true });
@@ -295,5 +312,5 @@ export async function translateArticle(a, { sourceText = "", polish = process.en
     const p2 = await fixUp(polished, "润色");
     if (!p2.length) map = polished; else console.log(`  润色版有 ${p2.length} 处数字对不上，保留第一遍译文`);
   }
-  return { article: problems.length ? null : applySegments(a, segs, map), problems, segments: segs.length };
+  return { article: problems.length ? null : applySegments(z, segs, map, sourceHash(a)), problems, segments: segs.length };
 }
