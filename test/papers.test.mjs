@@ -54,6 +54,12 @@ test("构建：论文精读页有书单，精读过的论文链到文章；论�
   assert.match(page, /<a href="#p-word2vec"><i>1<\/i>/);
   assert.match(page, /已精读 1 \/ 13/);
   assert.ok(fs.existsSync(path.join(dist, "en/papers.html")));
+  /* 每条主线都有中文编号；英文页书单里的机构名不能留中文 */
+  const nTracks = JSON.parse(fs.readFileSync("content/papers/library.json", "utf8")).tracks.length;
+  assert.equal((page.match(/<div class="lpath"[^>]*><div class="tr-h"><span class="tr-n">主线[一二三四五六七八九十]+</g) || []).length, nTracks);
+  const metas = [...fs.readFileSync(path.join(dist, "en/papers.html"), "utf8").matchAll(/class="lib-m">([^<]*)</g)].map(m => m[1]);
+  assert.ok(metas.length > 100);
+  assert.deepEqual(metas.filter(m => /[\u4e00-\u9fff]/.test(m)), []);
   const art = fs.readFileSync(path.join(dist, "a/p.html"), "utf8");
   assert.match(art, /论文 NIPS 2017/);
   /* 论文精读只属于论文精读页：返回链接回论文精读，不回 AI 解读首页 */

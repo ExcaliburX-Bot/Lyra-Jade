@@ -41,6 +41,9 @@ const CAT_NAME = { product: "产品发布", research: "研究解读", deep: "深
 const CAT_NAME_EN = { product: "Launches", research: "Research", deep: "Deep dives", biz: "Business", howto: "How-to", visual: "Visual work", insight: "Insights", paper: "Paper deep dives", tutorial: "Tutorials", pick: "Editor's picks", other: "Other" };
 /* 论文书单（content/papers/library.json）：论文精读页下面的待读清单，精读过的链到文章 */
 const LIBRARY = readJson(path.join(ROOT, "content/papers/library.json")) || { areas: [], papers: [] };
+/* 英文页书单上的机构名：书单里写中文的换成英文，“某某 等”换成 et al. */
+const ORG_EN = { "斯坦福大学": "Stanford", "普林斯顿大学": "Princeton", "华盛顿大学": "University of Washington", "芝加哥大学": "University of Chicago", "东京大学": "University of Tokyo", "厄勒布鲁大学": "Örebro University", "浙江大学": "Zhejiang University", "香港大学": "University of Hong Kong", "字节跳动": "ByteDance", "微软": "Microsoft" };
+const orgEn = s => String(s || "").split(" · ").map(x => ORG_EN[x] || x.replace(/ 等$/, " et al.")).join(" · ");
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const enDate = iso => { const [y, m, d] = String(iso).split("-").map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
 
@@ -243,13 +246,13 @@ function buildLang(L) {
       items.sort((x, y) => (!!y.art - !!x.art) || (x.year || 0) - (y.year || 0));
       return `<div class="lib-area"><h3>${esc(en ? ar.en : ar.zh)}<small>${items.length}</small></h3><ul>${items.map(p => {
         const name = en ? (p.name_en || p.name) : p.name, sub = p.title && p.title !== name ? p.title : "";
-        const meta = [p.org || p.author, p.year].filter(Boolean).join(" · ");
+        const meta = [en ? orgEn(p.org || p.author) : p.org || p.author, p.year].filter(Boolean).join(" · ");
         const extra = p.extra ? `<i class="lib-x" title="${en ? "Added to round out the curriculum" : "为体系化学习补充的论文"}">${en ? "added" : "补充"}</i>` : "";
         return `<li id="p-${esc(p.id)}" class="${p.art ? "done" : ""}">${p.art ? `<a href="a/${p.art.slug}.html">` : p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : "<div>"}<b>${esc(name)}${extra}</b>${sub ? `<span class="lib-t">${esc(sub)}</span>` : ""}<span class="lib-m">${esc(meta)}</span><em>${p.art ? (en ? "Read the deep dive →" : "已精读 →") : p.url ? (en ? "Coming up · original paper ↗" : "待精读 · 看原文 ↗") : (en ? "Coming up" : "待精读")}</em>${p.art || p.url ? "</a>" : "</div>"}</li>`; }).join("")}</ul></div>`; }).join("")}
   </section>`;
   /* 学习路线：几条按顺序读的主线，每条显示精读进度；书单是全集，路线是推荐的精读顺序 */
   const byId = new Map(libItems.map(p => [p.id, p]));
-  const NUM = "一二三四五六七八九十";
+  const NUM = "一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五".split(" ");
   const trackIds = new Set((LIBRARY.tracks || []).flatMap(t => t.ids));
   const tracksHtml = (LIBRARY.tracks || []).length ? `<section class="wrap lpaths" id="paths">
     <div class="lib-h"><h2>${en ? "Learning paths" : "学习路线"}</h2><p>${en ? `${LIBRARY.tracks.length} paths through the field, each read in order · <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> of ${trackIds.size} papers explained so far. Deep dives follow these paths; the full reading list is below.` : `${LIBRARY.tracks.length} 条主线，每条按顺序读 · ${trackIds.size} 篇里已精读 <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> 篇。精读按主线的顺序写，完整书单在下面。`}</p></div>
