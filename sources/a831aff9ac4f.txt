@@ -1,0 +1,595 @@
+URL: https://futureagi.com/blog/introducing-trajectdb/
+FETCHED: 2026-12-26T11:24:02.518Z
+PUBLISHED: 2026-12-22（页面元数据里的发布日期）
+
+Introducing TrajectDB: Open-Source Rust Agent Database | Future AGI 
+
+ Skip to content 
+ Site search Find your way around Future AGI
+
+ × 
+ ESC 
+
+ No matching pages. Try a broader search.
+
+ ↑ ↓ Navigate ↵ Open 
+
+ On this page 
+ Every wave of software gets the database its workload demands. Web applications got relational tables. Analytics got columnar engines. AI agents do not look like either one.
+
+ When a coding, support, or voice agent works on a task, it produces a trajectory : an ordered, branching tree of prompts, tool calls, retrieved context, memory updates, audio or video frames, and verifier verdicts. Unlike HTTP access logs that teams expire after a week, trajectories are the memory, audit trail, and post-training corpus that decide whether an agent gets better next month.
+
+ Today, closing out Future Week, we are open-sourcing TrajectDB ( v1.12.0 , Apache-2.0) on GitHub . TrajectDB is a single-binary Rust database purpose-built for AI agent trajectories. It deduplicates repeated multi-turn prompts on the local path, runs sequence queries alongside full-text and vector search in one SQL engine, forks runs at any step for replay, and exports verified traces straight into post-training pipelines. One Rust core scales from a trimmed browser WebAssembly runtime under 215 KiB gzipped to cloud object storage on S3 or GCS.
+
+ Key takeaways 
+
+ One Apache-2.0 Rust binary brings trajectory storage, hybrid text and vector search, Omega Memory, step-level replay, Postgres mirroring, and post-training export under one roof.
+
+ Shared multi-turn prompts are content-addressed in a BLAKE3 Merkle-DAG on the local path, cutting uncompressed coding-agent prompt text by over 12× in the Merkle text store and letting engineers fork runs without copying payloads.
+
+ Existing tools connect on day one over PostgreSQL wire, ClickHouse HTTP and TCP, OTLP, Arrow Flight SQL, native Postgres CDC, and external Parquet or Iceberg v2 reads.
+
+ Open source today on GitHub and Docker, running everywhere from a zero-dependency browser WASM playground to S3 and GCS object storage.
+
+ A Tuesday afternoon incident that explains why we built it
+
+ Picture a coding agent on turn 27 of a billing refactor. Everything runs cleanly through turn 17, hitting the model provider’s prompt cache on every step after the first. Then on turn 18, a dynamic timestamp slips into the system prompt and sql_query times out. The agent retries blindly, pays uncached input tokens for nine more turns, and merges a stale patch.
+
+ Now try to answer four simple questions in a conventional stack: Which other runs hit this exact retry loop? Where did the prompt prefix diverge? What happens if we patch turn 18 without re-running turns 1 through 17? And once the fix passes, how do we turn that trajectory into training data?
+
+ 01 
+Why a 27-turn run breaks flat stacks
+ 02 
+One trajectory loop in TrajectDB
+
+ Illustrative incident · Coding agent refactoring billing retries
+ Every turn resends every prior turn, and turn 18 silently breaks the cache and tool loop
+
+ Per-turn prompt size (uncompressed flat storage grows O(T²)) Initial turn KV cache hit T18 bust + retries Uncached tail 
+
+ T1 
+
+ T4 
+
+ T7 
+
+ T10 
+
+ T13 
+
+ T16 
+
+ T18 
+
+ T21 
+
+ T24 
+
+ T27 
+
+ Storage trap Quadratic prompt copies Flat span rows store turns 1 to 27 as 27 separate blobs instead of one shared prefix.
+
+ Debugging trap Fragmented debugging ClickHouse, Elasticsearch, Postgres, vector DB, S3, and Spark scripts each hold one piece of turn 18.
+
+ Iteration trap Re-run turns 1 to 17 Testing a prompt or tool fix at turn 18 means re-running the whole conversation against live models.
+
+ Illustrative incident · Same run stored as one Merkle-DAG trajectory
+ Find turn 18, see what broke the cache, fork from step 18, and export the fix
+
+ Trace tr_8f3a Merkle-DAG 
+
+ Turns 1 to 17 Stored once 
+ Shared Merkle-DAG prefix System prompt, repo files, and 17 tool turns stored once via BLAKE3 content hashing
+
+ Turn 18 Origin 
+ sql_query timeout + cache bust Dynamic timestamp shifts the prompt prefix; tool times out and triggers blind retries
+
+ Turns 19 to 27 Failed branch 
+ Retries and uncached tail → stale patch Agent retries sql_query, pays uncached input tokens, and exits with broken logic
+
+ Fork @ Step 18 Verified branch 
+ Branch replay → verified fix Reuses turns 1 to 17 from the Merkle-DAG and replays from step 18 to pass all checks
+
+ One SQL engine, four steps Select a step 
+ 1. Find the retry loop TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query)' Match the failing tool retry sequence in one SQL query without self-joins. 2. Pinpoint the cache bust ANALYZE CACHE 'tr_8f3a' Walk the Merkle-DAG to flag turn 18 as the exact turn where the prompt prefix changed. 3. Fork without re-running turns 1 to 17 REPLAY 'tr_8f3a' FROM STEP 18 Reuse the prior message history from the DAG and run the patched agent from step 18 forward. 4. Ship straight to post-training PROMOTE TO DATASET 'billing_fixes' FROM TRACES ... Snapshot the verified trajectory and stream zero-copy DLPack tensors to PyTorch or JAX. 
+
+ Illustrative walkthrough of one agent failure loop. Switch between tabs 01 and 02 to compare the stitched stack against TrajectDB; real benchmark figures appear in the scorecard below. 
+
+ Illustrative walkthrough: first how a 27-turn agent run fractures across stitched tools, then how TrajectDB connects sequence search, cache forensics, step-18 replay, and dataset promotion inside one engine. 
+
+ We ran headfirst into that exact gap while building our own Future Week releases. Omega runs long-lived agents with persistent Omega Memory (structured, recallable agent state across sessions). Error Feed inspects multi-million-token histories and voice calls for silent failures. Environments and Epoch turn confirmed failures into reproducible worlds and verified pull requests.
+
+ Every time teams wire those workloads onto conventional infrastructure, the same multi-system sprawl appears: an analytics store for spans, a CDC pipeline to mirror PostgreSQL, a text search engine for tool outputs, a vector index for memory recall, raw object buckets for prompts and audio, and nightly ETL jobs to rebuild JSONL training sets. Some of these layers are converging: ClickHouse now ships native full-text and vector indexes alongside PeerDB-based Postgres CDC. Even then, multi-turn prefix deduplication, step-level replay, and post-training tensor export still sit outside general-purpose OLAP.
+
+ Architecture shift · Keep Postgres OLTP and S3/GCS, collapse the middle
+ One storage engine keeps PostgreSQL as OLTP truth and object storage as durable backing
+
+ Before: Six stitched systems After: One TrajectDB engine 
+
+ Typical production agent data stack Problem: 6 separate systems 
+ Agent traces and spans
+ Separate analytics cluster 
+ Independent span rows, duplicated multi-turn prompts before compression, and verbose sequence SQL
+
+ Postgres OLTP mirror
+ External CDC pipeline 
+ Separate replication service to deploy, monitor, and keep aligned with application schema changes
+
+ Full-text error search
+ Dedicated text search cluster 
+ Second copy of every payload, sync lag, and separate index tuning and cluster management
+
+ Semantic recall and memory
+ Dedicated vector database 
+ Cross-store joins for metadata filtering, coarse tenant boundaries, and another sync pipeline
+
+ Prompts, audio, and video
+ Raw S3 or GCS JSONL buckets 
+ No indexed lookup, manual slicing for voice or robotics frames, and duplicated prompt chunks
+
+ RLVR and SFT data prep
+ Nightly JSONL + Spark ETL 
+ Batch export scripts and Python JSON re-tokenization bottlenecks before training jobs start
+
+ TrajectDB v1.12.0 (Apache-2.0) Consolidated: 1 Rust binary · S3/GCS backed 
+ Agent traces and spans
+ .tseg + BLAKE3 Merkle-DAG 
+ Shared prefixes stored once on the local path with native TRAJECTORY sequence queries built into SQL
+
+ Postgres OLTP mirror
+ trajectdb pg-mirror 
+ Built-in pgoutput logical replication into TrajectDB tables with optional deep parity verification
+
+ Full-text error search
+ .tidx Unicode FST + BM25 
+ Row-ID-aligned trigram and token sidecar that skips non-matching segments before reading payloads
+
+ Semantic recall and memory
+ .tivf RaBitQ++ + SQL RRF 
+ Hybrid BM25 and vector Reciprocal Rank Fusion inside one query planner with row-level security
+
+ Prompts, audio, and video
+ Content-addressed media + packs 
+ Deduplicated text packs alongside lossless audio slicing, multi-camera video frames, and 3D LiDAR
+
+ RLVR and SFT data prep
+ DLPack + Iceberg v2 
+ Zero-copy host-memory DLPack tensor export plus direct SQL joins against Parquet and Iceberg tables
+
+ Summary TrajectDB consumes existing Kafka/NATS brokers, mirrors Postgres natively, and runs on your S3 or GCS bucket. 
+
+ Toggle between a conventional stitched agent data stack and TrajectDB. TrajectDB keeps PostgreSQL as your OLTP source of truth, consumes existing Kafka and NATS brokers, and stores durable segments on your own S3, GCS, or MinIO bucket. 
+
+ Four recurring problems with agent telemetry
+
+ Conventional databases were engineered for independent rows such as ad impressions or page views. Agent trajectories create four recurring problems those tools were never designed to handle together.
+
+ First, conversations repeat themselves . On turn 30 of an agent loop, the LLM request resends the system prompt, tool definitions, and all 29 earlier turns. Before compression, storing every span as an independent JSON blob turns linear conversation length into quadratic storage growth.
+
+ Second, agent failures are sequences, not isolated rows . Spotting a tool that errored and retried three times pushes standard SQL into verbose self-joins or engine-specific window syntax, while hunting a rare error string inside millions of JSON tool payloads triggers slow scans without a text index.
+
+ Third, debugging and post-training want the exact same history . Testing a fix at step 18 usually means re-running steps 1 through 17 from scratch. Turning verified runs into reinforcement-learning batches usually means dumping gigabytes of JSON to Python and re-tokenizing before training workers see a single sample.
+
+ Fourth, local tools, edge agents, and cloud storage drift apart . A query written on a laptop or in a browser debugger rarely runs unchanged against production object storage.
+
+ What changes when trajectories are first-class
+
+ TrajectDB combines columnar trajectory segments, a BLAKE3 Merkle-DAG for shared prompt history, aligned full-text and vector sidecar indexes, and ClickHouse-style custom tables inside one Rust engine.
+
+ Ask sequence, needle, and semantic questions in one SQL engine
+
+ Agent Trajectory Query Language (ATQL) lives directly inside the SQL planner. Instead of stitching search hits and vector IDs together in application code, you can match structural call sequences, scan full text through a Unicode trigram index that skips non-matching segments, and fuse BM25 lexical scores with vector similarity for Omega Memory in one SQL engine:
+
+ -- Find trajectories where sql_query errored and retried three or more times 
+ SELECT trace_id, agent_name, span_count, cost_usd 
+ FROM traces 
+ WHERE project_id = 'prod_agent' 
+ AND TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query){>=3}' 
+ ORDER BY cost_usd DESC 
+ LIMIT 15 ; 
+ You can also inspect a full call tree with SHOW TREE , align voice or GUI steps with SYNC MULTIMODAL , and compare a passing run against a failing regression step by step with DIFF TRAJECTORIES .
+
+ Store prefixes once, debug cache misses, and fork at step t
+
+ On the local storage path, TrajectDB hashes conversation prefixes into a BLAKE3 Merkle-DAG so shared system prompts, tool schemas, and prior turns are stored once rather than repeated on every turn (in --stateless-s3 mode, remote segments store ordered input messages inline instead). On SWE-bench and SWE-smith coding trajectories, prefix deduplication and compression cut uncompressed logical prompt text by over 12× in the Merkle text store (excluding columnar segments and search indexes; see lossless compression docs ).
+
+ Because the database understands prefix boundaries, ANALYZE CACHE identifies where the prompt prefix diverged and the likely cause of a cache miss. When you are ready to test a fix, copy-on-write branching on the local path forks a run without copying trace payloads, and REPLAY '<trace_id>' FROM STEP 18 reconstructs the exact prompt history and tool cassettes so you iterate from turn 18 forward.
+
+ Drop into your existing Postgres, ClickHouse, and lakehouse stack
+
+ Adopting a new database is harder when it forces a rewrite of every dashboard, collector, and pipeline. TrajectDB speaks the protocols engineering teams already run: OTLP gRPC and HTTP for OpenTelemetry collectors, PostgreSQL wire protocol for psql and BI tools, ClickHouse HTTP and Native TCP for existing analytics clients (see the PostgreSQL and ClickHouse parity matrix for current SQL coverage), Arrow Flight SQL, Kafka and NATS consumers, and sessionless MCP JSON-RPC.
+
+ Keep PostgreSQL as your transactional OLTP database. Built-in trajectdb pg-mirror streams PostgreSQL changes over pgoutput directly into TrajectDB ReplacingMergeTree tables with optional parity verification, without a separate CDC cluster. Online ALTER TABLE evolves schemas without rewriting historical segments, and opt-in lakehouse federation joins hot traces directly against external Parquet and Apache Iceberg v2 tables without first loading the data.
+
+ Built for voice, robotics, post-training pipelines, and offline audits
+
+ Agents are moving quickly beyond text chat. TrajectDB natively ingests voice pipelines (auto-enriching LiveKit, Pipecat, Deepgram, and ElevenLabs OTLP spans with lossless audio compression and on-demand WAV slicing) alongside multi-camera robotics video and lossless 3D LiDAR streams. When verified runs are ready for reinforcement learning or supervised fine-tuning, zero-copy host-memory DLPack shared-memory export feeds tensors directly to PyTorch, JAX Grain, and Ray Data without a Python JSON bottleneck.
+
+ For regulated teams, auditors can verify signed trace provenance ( PROVE TRACE and VERIFY TRACE ) and instance-level erasure proofs ( PROVE ERASURE ) offline against a trusted public key with zero server secrets. Separately, TrajectDB protects live traffic and storage with post-quantum TLS 1.3 key exchange, Cloud KMS and HSM encryption, tenant row-level security, and regional geo-residency policies.
+
+ 1. Merkle-DAG 2. ATQL & Search 3. Wire & CDC 4. RLVR & Edge 
+ Prefix deduplication · Cache forensics · Copy-on-write branching
+ Store repeated multi-turn prompt prefixes once and fork any run at step t without copying bytes
+
+ What breaks in flat span stores O(T²) storage 
+ Gap: Multi-turn loops Resends system prompt, tool schemas, and prior messages on every turn 
+ Gap: Cache miss debugging Hidden dynamic timestamps shift prefixes and break provider KV caches silently 
+ Gap: Counterfactual replay Patching step 18 usually means re-running steps 1 through 17 from scratch 
+ Gap: Audit integrity Mutable log rows offer no offline cryptographic provenance proof 
+
+ TrajectDB Merkle-DAG path CoW branch + replay 
+ Included: BLAKE3 prefix nodes Local path content-addresses shared prompts once, cutting uncompressed coding-agent prompt text by over 12× in the Merkle text store 
+ Included: ANALYZE CACHE Identifies the exact turn where the prompt prefix diverged and the likely cause of a cache miss 
+ Included: Branch + REPLAY Copy-on-write branching forks without copying trace payloads; REPLAY rebuilds prompt history and tool cassettes from step 18 
+ Included: PROVE / VERIFY TRACE Issues signed provenance and instance erasure proofs that auditors verify offline with a trusted public key 
+
+ Sequence queries · Trigram FST · Hybrid BM25 + Vector RRF
+ Query agent call sequences, exact error needles, and semantic neighbors in one SQL engine
+
+ Painful SQL across split stores Self-joins + full scans 
+ Gap: Retry-loop detection Needs self-joins, window functions, or engine-specific sequence functions over flat rows 
+ Gap: Rare error string Without a text index, searching nested JSON tool output triggers slow full scans 
+ Gap: Hybrid recall App code merges Elasticsearch BM25 hits with vector DB IDs outside SQL 
+ Gap: Trace diffing Manual scripts compare passing and failing runs step by step 
+
+ Native ATQL + .tidx + .tivf One query planner 
+ Included: TRAJECTORY predicate WHERE TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query){>=3}' matches sequences directly 
+ Included: SEARCH_TEXT (.tidx) Unicode case-folded FST skips zero-hit segments before reading span payloads 
+ Included: SQL RRF fusion ORDER BY RRF(BM25_SCORE(...), COSINE_DISTANCE(embedding, [...]), 60) DESC with RLS 
+ Included: DIFF TRAJECTORIES Longest Common Subsequence step diff plus SHOW TREE and SYNC MULTIMODAL 
+
+ Drop-in drivers · Native PG CDC · Zero-rewrite schema evolution
+ Connect existing ClickHouse, Postgres, OTel, and BI clients on day one without an ETL fleet
+
+ What teams maintain today Connector sprawl 
+ Gap: Driver rewrites Closed telemetry backends may not expose standard SQL wire protocols to existing clients 
+ Gap: Postgres mirroring Separate CDC pipeline to deploy, monitor, and keep aligned with schema changes 
+ Gap: Schema evolution Type changes can trigger large rewrites, and schema changes must be coordinated across systems 
+ Gap: Lakehouse joins Often adds a separate query engine or ETL job between hot spans and lakehouse evals 
+
+ Built-in protocols and .ctseg Zero-rewrite ALTER 
+ Included: Drop-in listeners OTLP gRPC/HTTP, ClickHouse HTTP & Native TCP, PGwire, Arrow Flight SQL, Kafka/NATS, and MCP JSON-RPC 
+ Included: trajectdb pg-mirror Native pgoutput CDC, parallel snapshots, encrypted spill-to-disk, and optional deep parity checks 
+ Included: Online schema DDL Zero-rewrite ALTER TABLE via stable column IDs on custom tables and built-in span extensions 
+ Included: Live lake federation Direct SQL joins against external Parquet and Apache Iceberg v2 tables with predicate pruning 
+
+ Voice & robotics · Training tensor export · Under 215 KiB WASM edge
+ Feed post-training pipelines from storage and run the same core on browsers and robots
+
+ Training and edge bottlenecks JSON serialization tax 
+ Gap: Post-training loader Exporting traces to JSONL and re-tokenizing in Python starves training workers 
+ Gap: Voice and robotics Audio turns, camera video, and joint kinematics live in disconnected buckets 
+ Gap: Device telemetry Local apps use brute-force vector blobs and custom upload scripts to sync back to cloud 
+ Gap: Browser debugging Inspecting local traces requires spinning up a backend server first 
+
+ DLPack tensors + Pure-Rust Edge Host DLPack · <215 KiB 
+ Included: Host-memory DLPack Zero-copy host-memory DLPack shared-memory export for PyTorch, JAX Grain, and Ray Data 
+ Included: Multimodal codecs Lossless audio compression with WAV slicing, multi-camera fMP4 slicing, and lossless 3D LiDAR 
+ Included: Zero-dep Edge build Under 215 KiB gzipped WASM budget plus Swift 6, Android Kotlin JNI, C++20, and ROS 2 bindings 
+ Included: Edge storage and sync Compact on-device storage with BLAKE3 Prolly-Tree delta sync instead of shipping full manifests 
+
+ DAG algebra runs PII scans, BM25 search, and failure analysis over unique prefix nodes rather than repeated raw turns.
+ Note: --stateless-s3 stores remote span messages inline; replay checkpoints stay local to the writer. 
+
+ Mechanism breakdown across Merkle-DAG replay, ATQL hybrid search, wire parity with Postgres CDC, and multimodal RLVR and edge runtimes. 
+
+ How TrajectDB compares to other AI and observability databases
+
+ Other teams have built strong engines for adjacent problems. Datadog runs its proprietary Husky event store for SaaS Logs, APM, and LLM Observability alongside a separate Quickwit-derived BYOC Logs engine for customer-cloud log residency. Braintrust built Brainstore in Rust on object storage and Tantivy for its observability and evaluation platform. Databricks combines open-source foundations inside a managed platform: serverless Lakebase (PostgreSQL built on Neon with pgvector and database branching), MLflow 3 OpenTelemetry tracing, and Unity Catalog Delta tables. ClickHouse (also Apache-2.0 for self-hosting, now with native full-text and vector indexes, PeerDB acquired in 2024, and Langfuse acquired in January 2026) anchors high-throughput OLAP and Langfuse deployments, while turbopuffer built an object-storage-first serverless engine for dense vector and BM25 retrieval.
+
+ Each excels at its core job, yet they split along clear architectural lines: vendor-managed control planes (Brainstore, Datadog, turbopuffer), multi-service managed lakehouses (Databricks), or general-purpose columnar OLAP engines that leave trajectory-level prefix deduplication, step-level replay, and tensor export to the application layer (ClickHouse). TrajectDB puts trajectory storage, search, replay, Postgres mirroring, and post-training export into one Apache-2.0 Rust binary with no required vendor control plane, alongside a trimmed <215 KiB gzipped WASM/edge build for browser and device telemetry.
+
+ Database landscape · Architecture, licensing, and control plane
+ How TrajectDB compares to observability, lakehouse, and object-storage engines
+
+Architecture matrix
+
+When to pick which
+
+ Architectural comparison of TrajectDB, Braintrust Brainstore, Datadog Husky and BYOC Logs, Databricks Lakebase and Delta, ClickHouse, and turbopuffer Database License & Control Plane Storage & Query Core Agent Trajectories & Scope Where It Shines 
+ TrajectDB v1.12.0 · Future AGI Apache‑2.0 Rust binary, no required vendor control plane (Cloud on waitlist); runs on S3/GCS, embedded .tdb, or <215 KiB WASM edge Columnar segments, full-text FST and BM25, RaBitQ++ vector RRF; PGwire, ClickHouse TCP, OTLP, Flight SQL, and built-in Postgres CDC Local-path Merkle-DAG prefix dedup, TRAJECTORY SQL, ANALYZE CACHE, step‑t replay, multimodal codecs, and DLPack export (varies by mode) One open-source engine for traces, search, memory, replay, and post-training across cloud and edge 
+ Braintrust Brainstore AI observability DB Proprietary Rust engine (open SDKs); managed SaaS or enterprise BYOC on customer storage with Braintrust’s control plane Object-storage WAL and segments, Tantivy full-text and columnstore, Postgres metadata, Redis locks; BTQL, SQL API, and vector search Built for LLM traces, evals, and prompt search inside Braintrust; no standalone open binary or database-level step replay Teams adopting Braintrust’s hosted observability and evaluation suite across SaaS or BYOC 
+ Datadog Husky / BYOC Logs Managed SaaS on proprietary Husky; separate Quickwit-derived BYOC Logs runs in customer cloud under Datadog’s control plane Husky: columnar fragments on object storage, FoundationDB metadata, writers, compactors, and readers. BYOC Logs: Quickwit indexers and searchers Built for massive logs, APM, and Datadog LLM Observability; closed control plane with replay and post-training outside the store Enterprises standardized on Datadog for unified infrastructure logs, APM, and LLM monitoring 
+ Databricks Lakebase + Delta / MLflow Managed platform built on open-source foundations: serverless Postgres (Lakebase, based on Neon), MLflow 3 tracing, and Unity Catalog Serverless Postgres (pgvector and database branching) alongside Delta Lake tables, managed Vector Search, and Spark SQL Strong operational branching and lakehouse governance across platform services; not a single binary or browser/edge WASM engine Organizations whose analytics, Unity Catalog governance, and ML pipelines already run on Databricks 
+ ClickHouse Apache‑2.0 · Langfuse MIT core Apache‑2.0 self-hostable binary (plus chDB); ClickHouse Cloud adds proprietary SharedMergeTree; owns Langfuse (MIT core) and PeerDB General-purpose columnar SQL with native full-text and HNSW vector indexes, sequenceMatch and windowFunnel, and PeerDB or ClickPipes CDC Columnar OLAP paired with Langfuse for observability; prefix dedup, step‑t replay, and tensor export stay in the application layer High-throughput general-purpose OLAP analytics and teams already running ClickHouse or Langfuse 
+ turbopuffer Object-storage search Proprietary managed SaaS and enterprise BYOC across AWS, GCP, and Azure; object-storage-first serverless search engine Object storage as source of truth with NVMe and RAM caching; dense vectors, BM25 full-text, metadata filters, and CoW namespace branching First-stage retrieval and vector memory over search APIs; OTLP trace ingest, SQL analytics, Postgres mirroring, and replay sit outside it Cost-efficient large-scale semantic search and agent memory namespaces on object storage 
+
+ Pick TrajectDB Apache‑2.0 · 1 Rust binary 
+ You want one open-source database under Apache‑2.0 for multi-turn agent trajectories, hybrid search, Omega Memory, step‑t replay, Postgres mirroring, and post-training export with no required vendor control plane.
+
+ Pick Braintrust Brainstore Managed / Hybrid BYOC 
+ Your team wants Braintrust’s hosted observability and evaluation suite out of the box, either fully managed or running the data plane in your own cloud under Braintrust’s control plane.
+
+ Pick Datadog (Husky / BYOC) Enterprise Observability 
+ Your company already runs infrastructure logs, APM, and LLM Observability on Datadog and wants everything inside the same Datadog control plane.
+
+ Pick Databricks (Lakebase + Delta) Lakehouse Platform 
+ Your operational data, Unity Catalog governance, and Spark/MLflow pipelines already live inside Databricks and you want serverless Postgres branching alongside Delta tables.
+
+ Pick ClickHouse (+ Langfuse) Apache‑2.0 · MIT core 
+ You want general-purpose columnar OLAP across broader company workloads or already operate ClickHouse and Langfuse at scale.
+
+ Pick turbopuffer Object-Storage Search 
+ You primarily need large-scale, low-cost serverless vector and BM25 retrieval over object storage and handle tracing, SQL analytics, and replay elsewhere.
+
+ Architectural summary based on published documentation for each system as of December 2026. The benchmark scorecard below separates same-VM runs (ClickHouse, DuckDB, SQLite) from the published-scorecard comparison against Datadog BYOC SearchBench (different hardware). 
+
+ Compare architecture, licensing, control plane, trajectory scope, and best-fit trade-offs across TrajectDB, Braintrust Brainstore, Datadog (Husky and BYOC Logs), Databricks (Lakebase and Delta), ClickHouse, and turbopuffer. 
+
+ Benchmarks, including where other engines win
+
+ Database benchmarks only earn trust when they show where other engines win and link directly to raw reports. The summary below highlights the main takeaways across ClickHouse, DuckDB, billion-span object storage, and embedded edge, with direct links to every raw scorecard on GitHub .
+
+ vs ClickHouse vs DuckDB (TPC-H) ClickBench & JSON Scale & Edge 
+ Multi-agent telemetry (10.3M spans, 346 GB raw JSON)
+ Cold-cache query latency and storage footprint on a 24-query multi-agent suite
+
+ 24/24 parity 
+ Local SSD cold-cache P95, 22 queries excl. A5/A6 (lower is better) 1.84× faster 
+ TrajectDB v1.4.0 74.7 ms 
+
+ ClickHouse 137.2 ms 
+
+ Local SSD storage footprint (lower is better) 30% smaller 
+ TrajectDB v1.4.0 32.15 GB 
+
+ ClickHouse 46.04 GB 
+
+ Multi-agent telemetry (10.3M spans, 346 GB raw JSON) Workload TrajectDB v1.4.0 ClickHouse Summary 
+ Local SSD cold-cache P50 (24 queries) 22.5 ms 32.5 ms 1.45× faster P50 · 2.01× per-query median 
+ Cold GCS stateless P50 173.6 ms 457.0 ms 2.63× faster from empty NVMe cache ring 
+ Cold GCS storage footprint 27.31 GB 46.0 GB active / 114.06 GB prefix ~1.7× vs active parts · 4.18× vs whole prefix 
+
+ Trade-off: ClickHouse led 2 of 24 Local SSD queries (A2 and C4), and used far less disk on a separate compact 1M-span run (0.117 vs 3.315 GB).
+ Reports on GitHub: 200× merged JSON · 1M compact-payloads JSON 
+
+ Analytical SQL: TPC-H SF10 (86.6M rows, 22 queries)
+ Same-machine comparison against DuckDB with query cache disabled
+
+ 22/22 parity · cache OFF 
+ Hot total time across 22 queries, documented protocol (lower is better) 21/22 wins 
+ TrajectDB 0.80 s 
+
+ DuckDB 2.0.1 1.48 s 
+
+ Cold total time after cache drop, documented protocol (lower is better) 21/22 wins 
+ TrajectDB 15.65 s 
+
+ DuckDB 2.0.1 22.34 s 
+
+ Analytical SQL: TPC-H SF10 (86.6M rows, 22 queries) Workload TrajectDB DuckDB 2.0.1 Summary 
+ Documented protocol (Hot / Cold) 21/22 · 21/22 wins Leads Q15 Hot, Q22 Cold All 22 query results match across 3 repeats 
+ Fair protocol (faster of 2 DuckDB layouts) 16/22 Hot · 7 to 8/22 Cold 5/22 Hot · 14/22 Cold Date-sorted DuckDB skips date-range row groups 
+ On-disk footprint 2.01 GiB 2.61 GiB 23% smaller on disk 
+
+ Trade-off: Under the stricter fair protocol (comparing against date-sorted DuckDB), DuckDB wins 14/22 Cold queries while TrajectDB still leads 16/22 Hot.
+ Reports on GitHub: TPC-H SF10 run notes · Earlier TPC-H scorecard 
+
+ Wide analytics & nested JSON (100M rows vs DuckDB)
+ 43-query ClickBench and 5-query Bluesky JSONBench (same VM per suite, different VMs across suites)
+
+ 100M rows · cache OFF 
+ JSONBench 100M Hot total time (lower is better) 4.1× faster 
+ TrajectDB 0.72 s 
+
+ DuckDB 2.0.1 (Shredded) 2.94 s 
+
+ ClickBench 100M Hot total time (lower is better) 36/43 wins 
+ TrajectDB 6.06 s 
+
+ DuckDB 2.0.1 11.58 s 
+
+ Wide analytics & nested JSON (100M rows vs DuckDB) Workload TrajectDB DuckDB 2.0.1 Summary 
+ ClickBench 100M Cold / Hot (43/43 parity) 55.29 s / 6.06 s 84.40 s / 11.58 s 10.77 GB vs 19.43 GB disk 
+ JSONBench 100M Cold / Hot (5/5 wins) 5.25 s / 0.72 s 43.23 s / 2.94 s 2.04× smaller disk · 6.9× lower peak RAM 
+ ClickBench ARM peak query RAM 16.68 GiB 9.22 GiB DuckDB uses less query RAM and leads 9 small hot queries 
+
+ Trade-off: DuckDB used less peak memory on ARM ClickBench (9.22 vs 16.68 GiB) and led 9 small hot queries under 40 ms.
+ Reports on GitHub: ClickBench n2d JSON · ClickBench scorecard · JSONBench scorecard 
+
+ Billion-span object storage and zero-dependency Edge
+ Cold GCS density at 1B spans and on-device footprint vs SQLite WAL
+
+ 1B spans · Edge .tedge 
+ Compacted edge store vs SQLite WAL (lower is better) 7.0× smaller 
+ TrajectDB Edge 458 KiB 
+
+ SQLite 3.45.1 WAL 3,204 KiB 
+
+ Edge delta sync manifest vs full manifest (lower is better) 96.6% smaller 
+ Prolly-Tree delta 3.4% 
+
+ Full O(N) manifest 100% 
+
+ Billion-span object storage and zero-dependency Edge Workload TrajectDB Context / Baseline Summary 
+ 1B spans Cold GCS footprint 58.81 GB (~$1.18/mo) 58.8 B/span at $0.02/GB-mo Stateless cold boot in ~10 s (built offline) 
+ Embedded 1M × 768d vector ANN 9,738 QPS @ 0.958 R@10 Cohere 1M (in-process index) Direct Rust index, separate from SQL HTTP 
+ Browser WASM edge budget <215 KiB gzipped Zero external crates Same edge build powers native iOS, Android, and ROS 2 bindings 
+
+ Trade-off: 1B-span segments were built offline straight to GCS; on edge, SQLite led plain GROUP BY queries (125.6 vs 190.4 µs).
+ Reports on GitHub: 1B Cold GCS JSON · SearchBench 1B scorecard · Cohere 1M scorecard · Edge v1.8.0 raw log 
+
+ Benchmark takeaways across multi-agent telemetry, analytical SQL, billion-span object storage, and embedded edge, with direct links to the raw GitHub reports. 
+
+ The trade-offs matter as much as the wins. ClickHouse was faster on two of the 24 multi-agent queries on Local SSD, and on a separate compact 1M-span run it stored much less on disk while TrajectDB took more space than the raw input. DuckDB wins most cold TPC-H queries when one of its copies is sorted like TrajectDB’s data, and it used less query memory on the ARM ClickBench run.
+
+ One Rust core, from a browser tab to object storage
+
+ Most teams accept a hard split between what runs on a laptop or edge device and what runs in cloud production. TrajectDB compiles one Rust core across that entire span.
+
+ Compiling with --no-default-features --features edge removes every external crate, leaving a zero-dependency pure-Rust build under a 215 KiB gzipped WebAssembly budget. That trimmed edge runtime powers the zero-backend Browser WASM Playground , mobile Swift 6 and Android Kotlin bindings, C++20, and a ROS 2 flight recorder, storing compact on-device traces far smaller than SQLite WAL in our edge benchmark and syncing incrementally via BLAKE3 Prolly-Trees.
+
+ On servers, teams choose between persistent local NVMe nodes, object-store-backed primary nodes paired with stateless trajectdb reader replicas, opt-in Multi-Raft replicated shards, and stateless --stateless-s3 writers.
+
+ One Rust core · Four deployment modes
+ Start as a single file or binary, scale to object storage without changing schemas
+
+ 01 Edge & Browser 
+ cargo build --no-default-features --features edge 
+ Footprint Zero-dependency pure-Rust build under a 215 KiB gzipped WebAssembly budget 
+ Durability Browser OPFS / IndexedDB or local WAL with BLAKE3 Prolly-Tree delta sync 
+ Fit Browser Playground, Swift 6 iOS/macOS, Kotlin Android, C++20, and ROS 2 robots 
+
+ 02 Embedded or Single Node 
+ trajectdb.open("./agent.tdb") trajectdb serve --data ./data 
+ Footprint Single Rust binary or embedded library on local NVMe storage 
+ Durability Persistent local WAL (per-commit fsync in serve; batched fsync in embedded open) 
+ Fit Local agent dev, TrajectDB Studio, single-host production, and offline backups 
+
+ 03 Object-Store Primary + Readers 
+ trajectdb serve --object-store-primary trajectdb reader --object-store s3://... 
+ Footprint Durable local writer paired with stateless S3 or GCS read replicas 
+ Durability Persistent local volume retains memories, voice, frames, and plans; spans and scores publish to S3 or GCS 
+ Fit Independent read scaling and long-term history on your own object storage 
+
+ 04 Multi-Raft Quorum or Stateless S3 
+ trajectdb coordinator --multi-raft-shards trajectdb serve --stateless-s3 
+ Footprint Replicated shard quorums + geo-WAN, or stateless span writers with ephemeral scratch 
+ Durability Multi-Raft quorum commit; in --stateless-s3 sync mode, spans, scores, and custom tables persist while memories, voice, frames, and plans are lost on restart 
+ Fit High-availability clusters, or batched span ingest with one writer per prefix 
+
+Durability rule: if memories, voice turns, sensor frames, or plans must survive a restart, run persistent
+ serve , --object-store-primary with a persistent local volume, or opt-in Multi-Raft rather
+ than --stateless-s3 . Keep media blob originals because span acknowledgements do not guarantee blob
+ persistence.
+
+ Four deployment topologies from one Rust codebase, with explicit restart durability boundaries. 
+
+ Where TrajectDB fits, and where it does not
+
+ TrajectDB fits best when your agents generate multi-turn trajectories, wide span attributes, evaluations, embeddings, or multimodal streams that you want to search, replay, and export without maintaining separate systems for each step.
+
+ Keep PostgreSQL as your OLTP database for relational foreign keys and transactional application writes, and mirror analytics tables via trajectdb pg-mirror . Keep Kafka or NATS for message brokering and S3, GCS, or MinIO for durable object storage; TrajectDB integrates directly with both.
+
+ Be deliberate about three operational limits documented in the repository today. First, do not use --stateless-s3 if memories, voice turns, sensor frames, or plans must survive a restart: in stateless mode those keyed records live in process-local scratch storage and are lost on restart, and span acknowledgements do not guarantee media blob persistence (keep blob originals, and use persistent serve , --object-store-primary with a persistent local volume, or Multi-Raft when those records must survive). Second, some ClickHouse compatibility features remain partial: custom-table PROJECTION declarations are catalog metadata only, and system.mutations , system.replicas , and system.clusters are single-node compatibility views. Third, POST /mcp currently serves sessionless JSON-RPC advertising revision 2024-11-05 ; newer MCP revisions are tracked openly on GitHub issue #13 .
+
+ Completing the Future Week loop
+
+ Across Future Week, every release has connected to one continuous agent reliability loop: Omega runs long-lived agents with persistent memory, Error Feed catches silent failures in traces and voice calls, and Environments with Epoch turn confirmed failures into reproducible tests and verified pull requests. TrajectDB is the open-source storage foundation underneath that cycle, keeping every trajectory searchable, replayable, and ready for post-training in your own cloud.
+
+ Quickstart
+
+ TrajectDB v1.12.0 is Apache-2.0 on GitHub . Pull the multi-arch container image ghcr.io/future-agi/trajectdb:v1.12.0 , or build from source with Rust 1.88+ (make sure local ports 4317 , 4318 , 5432 , 8081 , and 9000 are free, or override the flags).
+
+ Option A: multi-arch container image (loopback only, no TLS or API keys; never publish this setup on a public interface):
+
+ docker run --rm -p 127.0.0.1:4317:4317 -p 127.0.0.1:4318:4318 \ 
+ -p 127.0.0.1:5432:5432 -p 127.0.0.1:9000:9000 -p 127.0.0.1:8081:8081 \ 
+ -v trajectdb_data:/data ghcr.io/future-agi/trajectdb:v1.12.0 serve \ 
+ --data /data --bind 0.0.0.0:4318 --grpc-bind 0.0.0.0:4317 \ 
+ --pg-bind 0.0.0.0:5432 --clickhouse-tcp-port 9000 \ 
+ --health-bind 0.0.0.0:8081 --allow-insecure-bind --wal-fsync-every 1 
+ Option B: build v1.12.0 from source (requires Rust 1.88+; local demo bound to 127.0.0.1 on a trusted host):
+
+ git clone --branch v1.12.0 https://github.com/future-agi/trajectdb.git 
+ cd trajectdb 
+ cargo build --locked --release --bin trajectdb 
+
+ ./target/release/trajectdb serve \ 
+ --data ./trajectdb_data \ 
+ --bind 127.0.0.1:4318 \ 
+ --grpc-bind 127.0.0.1:4317 \ 
+ --pg-bind 127.0.0.1:5432 \ 
+ --clickhouse-tcp-port 9000 \ 
+ --wal-fsync-every 1 
+ In a second terminal, from the Option B repository checkout, create a streaming rollup view first (rollups aggregate incoming spans rather than backfilling past rows), ingest a sample failing retry trace, and open TrajectDB Studio (Python 3.9+ stdlib only, zero npm build; or run ./studio/install.sh --launch ). If you started the container in Option A, run the same SQL through psql -h 127.0.0.1 -p 5432 or your ClickHouse client on :9000 :
+
+ ./target/release/trajectdb query --url http://127.0.0.1:4318 \ 
+ "CREATE ROLLUP VIEW hourly_model_stats BUCKET 1h GROUP BY model METRICS COUNT(*), SUM(cost_usd), DDSKETCH(duration_ms), HLL(trace_id)" 
+
+ curl -fsS http://127.0.0.1:4318/api/v1/spans/batch -H 'Content-Type: application/json' -d '{ 
+ "spans": [ 
+ {"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"1111111111111111","project_id":"prod_agent","name":"sql_query","tool_name":"sql_query","kind":"TOOL","status":"ERROR","step_index":1,"duration_ms":310,"output_text":"gateway timeout"}, 
+ {"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"2222222222222222","project_id":"prod_agent","name":"sql_query","tool_name":"sql_query","kind":"TOOL","status":"ERROR","step_index":2,"duration_ms":340,"output_text":"gateway timeout"}, 
+ {"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"3333333333333333","project_id":"prod_agent","name":"plan_recovery","model":"claude-sonnet-4","kind":"LLM","status":"OK","step_index":3,"duration_ms":420,"cost_usd":0.012,"output_text":"retrying with backoff"} 
+ ] 
+ }' 
+
+ python3 studio/server.py --target http://127.0.0.1:4318 --open 
+ Then run trajectory pattern matching, incremental rollup reads, and (on spans ingested with stored embeddings) hybrid lexical and vector ranking against the same binary:
+
+ -- Find traces where sql_query errored and then ran again 
+ SELECT trace_id, agent_name, span_count, cost_usd 
+ FROM traces 
+ WHERE project_id = 'prod_agent' 
+ AND TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query)' 
+ ORDER BY cost_usd DESC 
+ LIMIT 15 ; 
+
+ -- Read the live incremental rollup view populated by incoming spans 
+ SELECT * FROM rollup ( 'hourly_model_stats' ); 
+
+ -- Hybrid Reciprocal Rank Fusion over BM25 full-text and vector cosine distance 
+ -- Requires spans with stored embeddings matching the same model and dimension 
+ SELECT trace_id, name , 
+ RRF(BM25_SCORE( 'gateway timeout' ), COSINE_DISTANCE(embedding, [0.12, 0.88, 0.05]), 60 ) AS score 
+ FROM spans 
+ WHERE project_id = 'prod_agent' 
+ ORDER BY score DESC 
+ LIMIT 10 ; 
+ Explore the TrajectDB GitHub repository , try queries right in your browser with the zero-backend WASM Playground , read the TrajectDB Reference Manual , or visit the TrajectDB platform overview and join the TrajectDB Cloud waitlist .
+
+ Newsletter 
+
+New posts by email
+
+Engineering notes on agent observability, evals, hallucinations and how agents fail.
+
+ You're subscribed. 
+
+Unsubscribe anytime. How we use your details: privacy policy .
+
+ Frequently Asked Questions
+ What is TrajectDB and how is it licensed?
+ TrajectDB is an open-source Rust database built for AI agent trajectories, evaluations, full-text and vector search, Omega Memory, multimodal telemetry, and post-training export. Release v1.12.0 is available today under Apache-2.0 on GitHub (source, release archives, and Docker image). Python and TypeScript SDKs install from a repository checkout and Go installs via go get; managed TrajectDB Cloud is currently on a waitlist.
+ Which protocols and databases does TrajectDB work with out of the box?
+ TrajectDB accepts OTLP gRPC and HTTP, ClickHouse HTTP and Native TCP, PostgreSQL wire protocol, Arrow Flight SQL, Kafka and NATS streams, and sessionless MCP JSON-RPC. It keeps PostgreSQL as your transactional database, mirrors Postgres tables natively via trajectdb pg-mirror, and queries external Parquet and Apache Iceberg v2 tables without first loading them.
+ How does TrajectDB compare with ClickHouse and DuckDB in benchmarks?
+ On TrajectDB's committed multi-agent benchmark suite (measured on v1.4.0), it ran faster on cold-cache queries and used less disk than ClickHouse, while ClickHouse led on two Local SSD queries and stored less on a separate compact 1M-span run. Against DuckDB on the same machine, TrajectDB led on most hot TPC-H SF10, ClickBench, and JSONBench queries, while DuckDB won most cold TPC-H queries when its data was sorted to match and used less query memory on ARM ClickBench. Full hardware configs, versions, and raw reports are linked inside the benchmark section and on GitHub.
+ Does TrajectDB persist memories, voice turns, and robotics frames in --stateless-s3 mode?
+ No. In --stateless-s3 mode (default sync durability), spans, score snapshots, and custom-table bundles persist to object storage, whereas memories, voice turns, sensor frames, and plans stay in local scratch storage and are lost on restart. Keep media blob originals as well, and use persistent serve, --object-store-primary with a persistent local volume, or opt-in Multi-Raft when those records must survive restarts.
+ Can TrajectDB run embedded or inside a browser?
+ Yes. Compiling with --no-default-features --features edge produces a zero-dependency pure-Rust build under a 215 KiB gzipped WebAssembly budget for browsers, plus C-ABI, Swift 6, Android Kotlin, C++20, and ROS 2 bindings. Embedded .tdb files in local Python and TypeScript apps use the native library built from source.
+
+ Tags trajectdb rust agent-observability trajectory-database rlvr open-source 
+ Written by NVJK Kartik
+ Data Scientist
+
+ Share Copied! 
+
+ Improve agents Observe 
+ Traces, Error Feed, dashboards, alerts
+ Create account Book a demo 
+
+ Theme Dark Light Warm 
+
+ Share Copied! 
+
+ Newsletter RSS feed 
+ New posts by email
+ Evals, observability and agent reliability.
+ You're in. 
+ Unsubscribe anytime. How we use your details: privacy policy .
+
+ Related articles
+ View all 
+ Product Introducing Omega: Long-Running Agents, Studio, TUI, and Memory in One Open-Source Framework 
+ Omega is an Apache-2.0 TypeScript runtime unifying durable multi-agent teams, workspace agents, local visual Studio, a TrueColor terminal agent, and long-horizon memory with no vector database required. 
+ Nikhil Pareek &middot; Dec 14, 2026 &middot; 7 min 
+
+ Product Error Feed: the evidence layer between production telemetry and agent improvement. 
+ Error Feed reads agent traces and voice calls and finds failures that status codes miss. 
+ Atharva Bhange &middot; Dec 18, 2026 &middot; 8 min 
+
+ Product Introducing Epoch: Self-Improving Agents That Prove Their Own Fixes 
+ Epoch brings recursive self-improvement to production AI agents: it finds where your agent fails, fixes its code, tools, or prompts, and proves every gain on unseen scenarios before opening a pull request. 
+ NVJK Kartik &middot; Dec 17, 2026 &middot; 14 min 
+
+ On this page 
+
+ Future AGI assistant 
+ Ask about Future AGI
+
+Answers come from the Future AGI docs, with links to each page.
+
+ What is Future AGI? How do I run my first evaluation? How do I set up tracing? How do I detect hallucinations?
