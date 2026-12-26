@@ -1,0 +1,845 @@
+{
+  "slug": "introducing-trajectdb",
+  "date": "2026-12-26",
+  "category": "product",
+  "publisher": "Future AGI",
+  "title": "TrajectDB goes open source: one Rust binary for agent trajectories, with prompt-text dedup compression over 12×",
+  "summary": "Teams building coding, support, or voice agents often piece together several systems to store trajectories, investigate failures, replay runs, and feed training. On the final day of Future Week, Future AGI open-sourced TrajectDB v1.12.0 (Apache-2.0), a single-binary Rust database that folds those capabilities into one SQL engine; its own tests show prompt-text deduplication compression of more than 12×.",
+  "ai_summary": "Future AGI closed out Future Week by open-sourcing TrajectDB v1.12.0 (Apache-2.0): a single-binary Rust database built for AI agent \"trajectories\"—prompts, tool calls, retrieved context, memory updates, and verifier verdicts. It collapses what usually takes six systems (storage, full-text + vector search, replay, Postgres mirroring, training export) into one SQL engine. A BLAKE3 Merkle-DAG stores repeated multi-turn prompts only once, and Future AGI's own tests on SWE-bench and SWE-smith coding trajectories shrink uncompressed prompt text by more than 12× (excluding columnar segments and indexes). The same core also compiles to a browser WASM build under 215 KiB gzipped. It's for teams building coding, support, and voice agents.",
+  "brief": [
+    "A single Apache-2.0 Rust binary providing trajectory storage, hybrid search, replay, Postgres mirroring, and training export.",
+    "Prefix dedup uses a BLAKE3 Merkle-DAG: the same system prompt and earlier turns are stored only once, and forked replay doesn't copy bytes.",
+    "Speaks PostgreSQL wire protocol, ClickHouse HTTP/TCP, OTLP, Arrow Flight SQL, and more, so existing tools connect on day one.",
+    "Benchmarks are vendor-run (baseline v1.4.0): most queries are faster and storage is smaller, but ClickHouse and DuckDB each win some rounds."
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "What it is: an open-source Rust database purpose-built for trajectories",
+      "blocks": [
+        {
+          "p": "TrajectDB is a Rust database that Future AGI open-sourced on the final day of Future Week. It's v1.12.0 under the Apache-2.0 license, with source code, release packages, and Docker images all on GitHub. It isn't a general-purpose database built for independent rows; it treats an entire agent task as one \"trajectory\": an ordered, branching tree whose nodes are prompts, tool calls, retrieved context, memory updates, audio/video frames, and verifier verdicts."
+        },
+        {
+          "p": "Future AGI's argument: every wave of software gets the database its workload demands. The web got relational tables, analytics got columnar engines, and AI agents look like neither. Trajectories are memory, audit records, and next month's training dataset, and they can't be treated like access logs that expire after a week."
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "What fits in one binary",
+            "subtitle": "Six core capabilities at a glance",
+            "items": [
+              {
+                "icon": "layers",
+                "title": "Trajectory storage and deduplication",
+                "desc": "A BLAKE3 Merkle-DAG stores shared prefixes only once, so repeated multi-turn prompts aren't stored again on every turn.",
+                "tags": [
+                  "BLAKE3",
+                  "Prefix dedup"
+                ]
+              },
+              {
+                "icon": "search",
+                "title": "Three search types in one SQL engine",
+                "desc": "ATQL sequence matching, BM25 full-text search, and vector similarity, fused with RRF ranking.",
+                "tags": [
+                  "ATQL",
+                  "BM25",
+                  "Vector"
+                ]
+              },
+              {
+                "icon": "bolt",
+                "title": "Step-level replay",
+                "desc": "REPLAY FROM STEP t reuses earlier turns and resumes from the step that failed.",
+                "tags": [
+                  "REPLAY"
+                ]
+              },
+              {
+                "icon": "doc",
+                "title": "Native Postgres mirroring",
+                "desc": "pgoutput logical replication into tables, with no separate CDC cluster.",
+                "tags": [
+                  "pg-mirror"
+                ]
+              },
+              {
+                "icon": "cpu",
+                "title": "Training data export",
+                "desc": "Zero-copy DLPack tensors feed PyTorch, JAX, and Ray directly.",
+                "tags": [
+                  "DLPack"
+                ]
+              },
+              {
+                "icon": "globe",
+                "title": "Browser to object storage",
+                "desc": "The same Rust core, from a sub-215 KiB WASM build to S3/GCS.",
+                "tags": [
+                  "WASM",
+                  "S3"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Why ordinary databases fall short: a 27-turn billing refactor incident",
+      "blocks": [
+        {
+          "p": "Future AGI uses one example to explain why it built TrajectDB: a coding agent working on billing logic reached turn 27. The first 17 turns ran cleanly, with every step hitting the model provider's prompt cache. On turn 18, a dynamic timestamp slipped into the system prompt, sql_query timed out, the agent retried blindly, and over the next nine turns it paid for uncached input tokens before merging a stale patch."
+        },
+        {
+          "p": "Afterward, four questions need answers: which other runs hit the same retry loop? At which step did the prompt prefix start to diverge? Can you rerun only turn 18 onward without rerunning turns 1 through 17? And once the fix works, how do you turn that trajectory into training data? In a traditional stitched stack, the answers live in four different systems."
+        },
+        {
+          "list": [
+            "Conversations repeat: every turn resends the system prompt, tool definitions, and all earlier turns. Store each span as an independent JSON blob and linear conversation length becomes quadratic storage growth (O(T²)).",
+            "Failures are sequences, not isolated rows: finding \"tool errored then retried\" means writing self-joins or window functions; hunting for a rare error string inside millions of JSON tool outputs means a full scan without a text index.",
+            "Debugging and training want the same history: testing a fix at step 18 usually means rerunning the first 17 steps from scratch. Turning verified runs into reinforcement-learning batches usually means dumping gigabytes of JSON to Python and re-tokenizing.",
+            "Local, edge, and cloud drift apart: a query written on a laptop or in a browser debugger rarely runs unchanged against production object storage."
+          ]
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "From six stitched systems to one Rust engine",
+            "subtitle": "Amber marks the three key capabilities now folded into one engine",
+            "left": {
+              "label": "Before: six stitched systems",
+              "sub": "Each handles one piece; data has to move across systems",
+              "items": [
+                {
+                  "label": "Trajectories and spans",
+                  "tag": "Separate analytics cluster",
+                  "state": "base"
+                },
+                {
+                  "label": "Postgres mirror",
+                  "tag": "External CDC pipeline",
+                  "state": "base"
+                },
+                {
+                  "label": "Full-text error search",
+                  "tag": "Dedicated text search cluster",
+                  "state": "base"
+                },
+                {
+                  "label": "Semantic recall / memory",
+                  "tag": "Dedicated vector database",
+                  "state": "base"
+                },
+                {
+                  "label": "Prompts / audio / video",
+                  "tag": "Raw S3/GCS JSONL buckets",
+                  "state": "base"
+                },
+                {
+                  "label": "Training data prep",
+                  "tag": "Nightly JSONL + Spark ETL",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "After: one TrajectDB engine",
+              "sub": "One Rust binary, backed by S3/GCS",
+              "items": [
+                {
+                  "label": "Trajectories and spans",
+                  "tag": ".tseg + BLAKE3 Merkle-DAG",
+                  "state": "hi"
+                },
+                {
+                  "label": "Postgres mirror",
+                  "tag": "trajectdb pg-mirror",
+                  "state": "hi"
+                },
+                {
+                  "label": "Full-text error search",
+                  "tag": ".tidx FST + BM25",
+                  "state": "base"
+                },
+                {
+                  "label": "Semantic recall / memory",
+                  "tag": ".tivf RaBitQ++ + RRF",
+                  "state": "base"
+                },
+                {
+                  "label": "Prompts / audio / video",
+                  "tag": "Content-addressed media + packs",
+                  "state": "base"
+                },
+                {
+                  "label": "Training data export",
+                  "tag": "DLPack + Iceberg v2",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "PostgreSQL remains the transactional primary and S3/GCS remains the durable backing store."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Four steps in one SQL engine: find, pinpoint, replay, export",
+      "blocks": [
+        {
+          "p": "TrajectDB's approach is to make the trajectory a first-class citizen: columnar trajectory segments, a BLAKE3 Merkle-DAG, aligned full-text and vector sidecar indexes, and ClickHouse-style custom tables, all in one Rust engine. Its Agent Trajectory Query Language (ATQL) lives inside the SQL planner, so you don't stitch search results together in application code."
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "Four steps in one engine, without moving data across systems",
+            "subtitle": "Illustrative: the flow from finding a failure to exporting a training set",
+            "steps": [
+              {
+                "name": "Find the retry loop",
+                "tool": "ATQL",
+                "desc": "TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query)' matches a failed tool sequence in one pass, without self-joins."
+              },
+              {
+                "name": "Pinpoint the cache miss",
+                "tool": "ANALYZE CACHE",
+                "desc": "Walk the Merkle-DAG to find the step where the prompt prefix diverged and roughly why."
+              },
+              {
+                "name": "Fork replay",
+                "tool": "REPLAY FROM STEP",
+                "desc": "Reuse the first 17 turns and resume the patched agent from step 18."
+              },
+              {
+                "name": "Export a training set",
+                "tool": "PROMOTE TO DATASET",
+                "desc": "Snapshot the verified trajectory and feed zero-copy DLPack tensors to PyTorch/JAX."
+              }
+            ]
+          }
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "ATQL: one query to find tool sequences that error and then retry",
+            "subtitle": "Illustrative: SQL from the original example",
+            "lang": "sql",
+            "code": "SELECT trace_id, agent_name, span_count, cost_usd\nFROM traces\nWHERE project_id = 'prod_agent'\nAND TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query){>=3}'\nORDER BY cost_usd DESC\nLIMIT 15;",
+            "highlight": [
+              4
+            ]
+          }
+        },
+        {
+          "p": "In the same SQL you can use SHOW TREE to view the whole call tree, SYNC MULTIMODAL to align voice or GUI steps, and DIFF TRAJECTORIES to compare passing and failing runs step by step. Omega Memory, which appears throughout the post, is Future AGI's structured cross-session memory; hybrid recall fuses BM25 text scores with vector similarity via RRF."
+        }
+      ]
+    },
+    {
+      "h": "Store prefixes once: BLAKE3 Merkle-DAG and 12×",
+      "blocks": [
+        {
+          "p": "The key move is content addressing. On the local path, TrajectDB hashes conversation prefixes into a BLAKE3 Merkle-DAG, so system prompts, tool schemas, and earlier turns are stored once rather than repeated on every turn. The result: in Future AGI's own tests on SWE-bench and SWE-smith coding trajectories, dedup plus compression shrinks uncompressed logical prompt text by more than 12×—counting only Merkle text storage, not columnar segments and search indexes."
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "A shared prefix stored once, with each fork storing only its differences",
+            "subtitle": "Illustrative: sizes are relative; amber is the failed branch, gray is the verified branch",
+            "glyph": {
+              "kind": "context",
+              "total": 100,
+              "segments": [
+                {
+                  "size": 55,
+                  "tone": "base",
+                  "label": "Shared prefix"
+                },
+                {
+                  "size": 25,
+                  "tone": "hi",
+                  "label": "Failed branch"
+                },
+                {
+                  "size": 20,
+                  "tone": "ref",
+                  "label": "Verified branch"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "p": "Because the database knows prefix boundaries, ANALYZE CACHE can point to the exact step where the prompt prefix diverged and the likely cause of the cache miss. When you test a fix, copy-on-write branching on the local path forks a run without copying any trace bytes, and REPLAY rebuilds the prompt history and tool cassettes from a specified step."
+        }
+      ]
+    },
+    {
+      "h": "Drop into your existing stack on day one—and run from browser to object storage",
+      "blocks": [
+        {
+          "p": "The worst part of switching databases is rewriting every dashboard, collector, and pipeline. TrajectDB speaks the protocols your existing tools already use: OTLP gRPC and HTTP (for OpenTelemetry), PostgreSQL wire protocol (psql and BI tools), ClickHouse HTTP and Native TCP (existing analytics clients), Arrow Flight SQL, Kafka and NATS consumers, and sessionless MCP JSON-RPC."
+        },
+        {
+          "p": "PostgreSQL stays as the transactional primary. trajectdb pg-mirror streams changes over pgoutput directly into TrajectDB's ReplacingMergeTree tables, with optional deep parity checks and no separate CDC cluster. Online ALTER TABLE changes schemas without rewriting historical segments; you can also join external Parquet and Apache Iceberg v2 tables directly, without importing them first."
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "One Rust core, four deployment modes",
+            "subtitle": "From a browser tab to object storage",
+            "items": [
+              {
+                "icon": "globe",
+                "title": "Edge and browser",
+                "desc": "Dependency-free pure Rust build, under 215 KiB gzipped WASM; stores to OPFS/IndexedDB or a local WAL, with Prolly-Tree incremental sync.",
+                "tags": [
+                  "WASM",
+                  "Swift 6",
+                  "Kotlin",
+                  "ROS 2"
+                ]
+              },
+              {
+                "icon": "code",
+                "title": "Embedded / single node",
+                "desc": "trajectdb.open or serve, local NVMe + persistent WAL.",
+                "tags": [
+                  "NVMe",
+                  "WAL"
+                ]
+              },
+              {
+                "icon": "layers",
+                "title": "Object-store primary + read replicas",
+                "desc": "A persistent local writer with stateless S3/GCS read replicas scales reads independently.",
+                "tags": [
+                  "S3",
+                  "GCS"
+                ]
+              },
+              {
+                "icon": "shield",
+                "title": "Multi-Raft / stateless S3",
+                "desc": "High-availability sharded quorums, or one writer per prefix for bulk writes.",
+                "tags": [
+                  "Multi-Raft",
+                  "High availability"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "Durability boundaries",
+            "text": "If memory, voice, sensor frames, or plans need to survive a restart, avoid --stateless-s3. Use persistent serve, --object-store-primary with a persistent local volume, or Multi-Raft instead. Keep original media blobs yourself too—span confirmation doesn't guarantee blob durability."
+          }
+        },
+        {
+          "p": "The docs also spell out several limits: some ClickHouse compatibility features are still single-node views (PROJECTION declarations are only catalog metadata; system.mutations, system.replicas, and system.clusters are compatibility views); POST /mcp is currently sessionless JSON-RPC and advertises revision 2024-11-05, with newer MCP versions tracked in GitHub issue #13. In edge benchmarks, compressed .tedge storage is 458 KiB versus 3,204 KiB for SQLite 3.45.1's WAL—7× smaller—and Prolly-Tree incremental sync sends only 3.4% of the manifest, 96.6% less than the full manifest. SQLite is faster on simple GROUP BY queries, though. Cold storage for 1 billion spans on GCS takes 58.81 GB; at $0.02 per GB-month, that works out to about $1.18 per month—this is the object storage cost, not TrajectDB pricing."
+        }
+      ]
+    },
+    {
+      "h": "How to read the benchmarks: mostly faster and smaller, but not a clean sweep",
+      "blocks": [
+        {
+          "p": "The benchmarks below are Future AGI's own. Full reports are on GitHub. The suite uses v1.4.0 (not the just-released v1.12.0), and comparisons with ClickHouse and DuckDB were run on the same machine. Read the wins alongside the losses."
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "Self-reported benchmarks: most queries faster, less disk",
+            "subtitle": "Vendor-run; lower is better. TrajectDB is the highlighted engine; gray shows the comparison engines (first two groups ClickHouse, last two DuckDB 2.0.1).",
+            "note": "Only four items are shown here; the losses are covered in the text, and the full report is on GitHub.",
+            "legend": [
+              {
+                "tone": "main",
+                "label": "TrajectDB v1.4.0"
+              },
+              {
+                "tone": "ref",
+                "label": "Comparison engine"
+              }
+            ],
+            "groups": [
+              {
+                "label": "Cold-cache P95 (ms, lower is faster)",
+                "items": [
+                  {
+                    "label": "TrajectDB v1.4.0",
+                    "sub": "22 queries (excluding A5/A6)",
+                    "value": 74.7,
+                    "display": "74.7 ms",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "ClickHouse",
+                    "sub": "",
+                    "value": 137.2,
+                    "display": "137.2 ms",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "Local SSD storage (GB, lower is better)",
+                "items": [
+                  {
+                    "label": "TrajectDB v1.4.0",
+                    "sub": "",
+                    "value": 32.15,
+                    "display": "32.15 GB",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "ClickHouse",
+                    "sub": "",
+                    "value": 46.04,
+                    "display": "46.04 GB",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "TPC-H hot query total time (seconds)",
+                "items": [
+                  {
+                    "label": "TrajectDB",
+                    "sub": "",
+                    "value": 0.8,
+                    "display": "0.80 s",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "DuckDB 2.0.1",
+                    "sub": "",
+                    "value": 1.48,
+                    "display": "1.48 s",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "TPC-H cold query total time (seconds)",
+                "items": [
+                  {
+                    "label": "TrajectDB",
+                    "sub": "",
+                    "value": 15.65,
+                    "display": "15.65 s",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "DuckDB 2.0.1",
+                    "sub": "",
+                    "value": 22.34,
+                    "display": "22.34 s",
+                    "tone": "ref"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "On multi-agent telemetry data (10.3 million spans, 346 GB of raw JSON, 24 queries), local SSD cold-cache P95 is 74.7 ms for TrajectDB and 137.2 ms for ClickHouse—1.84× faster, comparing the 22 queries excluding A5/A6. Local SSD storage is 32.15 GB versus 46.04 GB, 30% less."
+        },
+        {
+          "p": "Against DuckDB 2.0.1 on TPC-H SF10 (86.6 million rows, 22 queries, cache disabled), hot query total time is 0.80 vs 1.48 seconds and cold query total time 15.65 vs 22.34 seconds; TrajectDB wins 21 of 22 in both."
+        },
+        {
+          "p": "On 100-million-row ClickBench and JSONBench, hot query total time also favors TrajectDB: 6.06 vs 11.58 seconds and 0.72 vs 2.94 seconds."
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The vendor also lists where it loses",
+            "list": [
+              "ClickHouse wins 2 of the 24 local SSD queries (A2, C4). On another small dataset of 1 million spans, its disk usage is 0.117 GB versus 3.315 GB, much less than TrajectDB.",
+              "In a stricter comparison where data is also sorted by date, DuckDB wins 14 of 22 cold queries; on ARM ClickBench, its peak memory is 9.22 GiB versus 16.68 GiB, using less."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "What Future AGI hasn't said",
+      "blocks": [
+        {
+          "list": [
+            "TrajectDB Cloud pricing and launch date: it's currently waitlist-only, and the announcement doesn't specify prices.",
+            "How the 12× compression holds on other trajectory types (voice, multimodal): the announcement only gives numbers for SWE-bench and SWE-smith coding trajectories.",
+            "Independent third-party evaluation: all benchmarks are Future AGI's own (baseline v1.4.0), and the public Datadog BYOC SearchBench comparison is on different hardware.",
+            "Whether --stateless-s3 will ever persist memory, voice, or frames: the announcement only says they are currently lost, with no roadmap.",
+            "When ClickHouse compatibility will be completed: PROJECTION is currently just catalog metadata, and system.mutations, system.replicas, and system.clusters are single-node compatibility views."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "Who it's for",
+      "blocks": [
+        {
+          "p": "If your agents produce multi-turn trajectories, wide span attributes, evals, embeddings, or multimodal streams, and you want search, replay, and training-data export without maintaining a separate system for each stage, TrajectDB is an open-source option that collapses those into one Apache-2.0 engine without a mandatory vendor control plane."
+        },
+        {
+          "p": "The trade-off is that v1.12.0 has just launched, so the ecosystem and maturity are still early; benchmarks are self-reported; ClickHouse compatibility covers only part of the surface; and if you use --stateless-s3 to simplify operations, you accept that memory-like data is lost after a restart."
+        },
+        {
+          "p": "If you already run ClickHouse, Langfuse, or Datadog and your pipelines are mature, start with TrajectDB as a supplementary evaluation—there's no rush to replace them. If you're a new team building agent observability from scratch and want an open-source pipeline that replays and exports training data directly, try the GitHub repo and the zero-backend browser playground."
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Introducing TrajectDB: Open-Source Rust Agent Database",
+      "publisher": "Future AGI",
+      "date": "2026-12-26",
+      "url": "https://futureagi.com/blog/introducing-trajectdb/"
+    },
+    "note": "Figures are illustrative or redrawn; all benchmark numbers come from Future AGI's own testing (baseline v1.4.0), not third-party evaluation. Same-machine comparisons are against ClickHouse and DuckDB; the public Datadog BYOC SearchBench comparison runs on different hardware. The 12× compression covers only Merkle text storage, not columnar segments or search indexes."
+  },
+  "claims": [
+    {
+      "text": "Future AGI's own tests on SWE-bench and SWE-smith coding trajectories shrink uncompressed logical prompt text by more than 12× (counting only Merkle text storage, not columnar segments and search indexes).",
+      "value": "over 12×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Over 12×",
+      "quote": "cutting uncompressed coding-agent prompt text by over 12× in the Merkle text store"
+    },
+    {
+      "text": "The same Rust core compiles to a dependency-free browser WASM build under 215 KiB gzipped.",
+      "value": "215 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Under 215 KiB",
+      "quote": "under a 215 KiB gzipped WebAssembly budget"
+    },
+    {
+      "text": "The multi-agent telemetry benchmark has 10.3 million spans.",
+      "value": "10.3M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "10.3 million",
+      "quote": "Multi-agent telemetry (10.3M spans, 346 GB raw JSON)"
+    },
+    {
+      "text": "The raw JSON for that telemetry benchmark is 346 GB.",
+      "value": "346 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "346 GB",
+      "quote": "Multi-agent telemetry (10.3M spans, 346 GB raw JSON)"
+    },
+    {
+      "text": "The multi-agent suite has 24 queries in total.",
+      "value": "24",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "24 queries",
+      "quote": "24-query multi-agent suite"
+    },
+    {
+      "text": "The cold-cache P95 comparison covers the 22 queries excluding A5/A6.",
+      "value": "22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 queries",
+      "quote": "22 queries excl. A5/A6"
+    },
+    {
+      "text": "TrajectDB v1.4.0's local-SSD cold-cache P95 is 74.7 ms.",
+      "value": "74.7 ms",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "74.7 ms",
+      "quote": "TrajectDB v1.4.0 74.7 ms"
+    },
+    {
+      "text": "ClickHouse's cold-cache P95 on the same test is 137.2 ms.",
+      "value": "137.2 ms",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "137.2 ms",
+      "quote": "ClickHouse 137.2 ms"
+    },
+    {
+      "text": "TrajectDB is 1.84× faster on cold-cache P95.",
+      "value": "1.84×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1.84×",
+      "quote": "1.84× faster"
+    },
+    {
+      "text": "TrajectDB uses 32.15 GB of local SSD storage.",
+      "value": "32.15 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "32.15 GB",
+      "quote": "TrajectDB v1.4.0 32.15 GB"
+    },
+    {
+      "text": "ClickHouse uses 46.04 GB of local SSD storage on the same test.",
+      "value": "46.04 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "46.04 GB",
+      "quote": "ClickHouse 46.04 GB"
+    },
+    {
+      "text": "TrajectDB uses 30% less local SSD storage.",
+      "value": "30%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "30%",
+      "quote": "30% smaller"
+    },
+    {
+      "text": "TPC-H SF10 has 86.6 million rows.",
+      "value": "86.6M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "86.6 million rows",
+      "quote": "TPC-H SF10 (86.6M rows, 22 queries)"
+    },
+    {
+      "text": "The TPC-H suite has 22 queries in total.",
+      "value": "22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 queries",
+      "quote": "TPC-H SF10 (86.6M rows, 22 queries)"
+    },
+    {
+      "text": "TrajectDB's TPC-H hot query total time is 0.80 seconds.",
+      "value": "0.80 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.80 s",
+      "quote": "TrajectDB 0.80 s"
+    },
+    {
+      "text": "DuckDB 2.0.1's hot query total time on the same test is 1.48 seconds.",
+      "value": "1.48 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1.48 s",
+      "quote": "DuckDB 2.0.1 1.48 s"
+    },
+    {
+      "text": "In TPC-H hot queries, TrajectDB wins 21 of 22.",
+      "value": "21/22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Wins 21 of 22",
+      "quote": "21/22 wins"
+    },
+    {
+      "text": "TrajectDB's TPC-H cold query total time is 15.65 seconds.",
+      "value": "15.65 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "15.65 s",
+      "quote": "TrajectDB 15.65 s"
+    },
+    {
+      "text": "DuckDB 2.0.1's cold query total time on the same test is 22.34 seconds.",
+      "value": "22.34 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22.34 s",
+      "quote": "DuckDB 2.0.1 22.34 s"
+    },
+    {
+      "text": "In the stricter comparison, DuckDB wins 14 of the 22 cold queries.",
+      "value": "14/22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "14 of 22",
+      "quote": "DuckDB wins 14/22 Cold queries"
+    },
+    {
+      "text": "ClickHouse uses 0.117 GB of disk on the 1-million-span small dataset.",
+      "value": "0.117",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.117 GB",
+      "quote": "used far less disk on a separate compact 1M-span run (0.117 vs 3.315 GB)"
+    },
+    {
+      "text": "TrajectDB uses 3.315 GB of disk on the same 1-million-span dataset.",
+      "value": "3.315 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3.315 GB",
+      "quote": "used far less disk on a separate compact 1M-span run (0.117 vs 3.315 GB)"
+    },
+    {
+      "text": "TrajectDB's peak query memory on ARM ClickBench is 16.68 GiB.",
+      "value": "16.68 GiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "16.68 GiB",
+      "quote": "ClickBench ARM peak query RAM 16.68 GiB"
+    },
+    {
+      "text": "DuckDB's peak memory on the same test is 9.22 GiB (less).",
+      "value": "9.22 GiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "9.22 GiB",
+      "quote": "ClickBench ARM peak query RAM 16.68 GiB 9.22 GiB"
+    },
+    {
+      "text": "TrajectDB's ClickBench 100M hot query total time is 6.06 seconds.",
+      "value": "6.06 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "6.06 s",
+      "quote": "TrajectDB 6.06 s"
+    },
+    {
+      "text": "DuckDB 2.0.1's hot query total time on the same test is 11.58 seconds.",
+      "value": "11.58 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "11.58 s",
+      "quote": "DuckDB 2.0.1 11.58 s"
+    },
+    {
+      "text": "TrajectDB's JSONBench 100M hot query total time is 0.72 seconds.",
+      "value": "0.72 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.72 s",
+      "quote": "TrajectDB 0.72 s"
+    },
+    {
+      "text": "DuckDB 2.0.1's hot query total time on the same test is 2.94 seconds.",
+      "value": "2.94 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "2.94 s",
+      "quote": "DuckDB 2.0.1 (Shredded) 2.94 s"
+    },
+    {
+      "text": "ClickBench and JSONBench both run on 100 million rows.",
+      "value": "100M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "100 million rows",
+      "quote": "Wide analytics & nested JSON (100M rows vs DuckDB)"
+    },
+    {
+      "text": "Edge compressed `.tedge` storage is 458 KiB.",
+      "value": "458 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "458 KiB",
+      "quote": "TrajectDB Edge 458 KiB"
+    },
+    {
+      "text": "SQLite 3.45.1's WAL is 3,204 KiB.",
+      "value": "3,204 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3,204 KiB",
+      "quote": "SQLite 3.45.1 WAL 3,204 KiB"
+    },
+    {
+      "text": "Edge storage is 7× smaller than SQLite's WAL.",
+      "value": "7.0×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "7×",
+      "quote": "7.0× smaller"
+    },
+    {
+      "text": "Prolly-Tree incremental sync sends only 3.4% of the manifest.",
+      "value": "3.4%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3.4%",
+      "quote": "Prolly-Tree delta 3.4%"
+    },
+    {
+      "text": "The incremental manifest is 96.6% smaller than the full manifest.",
+      "value": "96.6%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "96.6%",
+      "quote": "96.6% smaller"
+    },
+    {
+      "text": "Cold storage for 1 billion spans on GCS takes 58.81 GB.",
+      "value": "58.81 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "58.81 GB",
+      "quote": "1B spans Cold GCS footprint 58.81 GB (~$1.18/mo)"
+    },
+    {
+      "text": "At $0.02 per GB-month, that cold storage works out to about $1.18 per month (object storage cost).",
+      "value": "$1.18/mo",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "About $1.18 per month",
+      "quote": "58.81 GB (~$1.18/mo)"
+    },
+    {
+      "text": "The object storage unit price used in that estimate is $0.02 per GB-month.",
+      "value": "$0.02/GB-mo",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "$0.02 per GB-month",
+      "quote": "58.8 B/span at $0.02/GB-mo"
+    },
+    {
+      "text": "The object storage benchmark has 1 billion spans.",
+      "value": "1B",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1 billion",
+      "quote": "Billion-span object storage and zero-dependency Edge"
+    },
+    {
+      "text": "In the example incident, the coding agent reaches turn 27.",
+      "value": "27",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Turn 27",
+      "quote": "a coding agent on turn 27 of a billing refactor"
+    },
+    {
+      "text": "In the example incident, the first 17 turns run cleanly.",
+      "value": "17",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Turn 17",
+      "quote": "Everything runs cleanly through turn 17"
+    },
+    {
+      "text": "In the example incident, a dynamic timestamp slips into the system prompt at turn 18.",
+      "value": "18",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Turn 18",
+      "quote": "Then on turn 18, a dynamic timestamp slips into the system prompt"
+    },
+    {
+      "text": "In the example incident, the next nine turns pay for uncached input tokens.",
+      "value": "nine",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Nine turns",
+      "quote": "pays uncached input tokens for nine more turns"
+    },
+    {
+      "text": "A typical production stack stitches together six systems.",
+      "value": "Six",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "Six",
+      "quote": "Six stitched systems"
+    }
+  ],
+  "cover": {
+    "headline": "TrajectDB open-sources its trajectory database",
+    "highlight": "Over 12× prompt-text dedup compression",
+    "big": {
+      "value": "12",
+      "unit": "×",
+      "label": "Prompt-text dedup compression (vendor-run)"
+    },
+    "glyph": {
+      "kind": "context",
+      "total": 100,
+      "segments": [
+        {
+          "size": 55,
+          "tone": "base",
+          "label": "Shared prefix"
+        },
+        {
+          "size": 25,
+          "tone": "hi",
+          "label": "Failed branch"
+        },
+        {
+          "size": 20,
+          "tone": "ref",
+          "label": "Verified branch"
+        }
+      ]
+    }
+  },
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "fc7626f7f3d06231"
+}
