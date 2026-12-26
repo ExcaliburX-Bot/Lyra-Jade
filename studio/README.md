@@ -18,13 +18,35 @@
 
 小互灵感库不再自动读取：它的列表和条目数据都走 `/m/` 接口，`xiaohu.ai/robots.txt` 禁止程序抓取，静态条目页里也没有原帖链接。旧配置里的 `xiaohu` 会被跳过并提示。
 
+## 它还按时触发抓取和写稿
+
+GitHub 自带的定时任务经常被推迟或干脆不跑：「抓取」本该每 30 分钟一次，实际一天只跑两三次；「写稿」本该一天四次，实际一天一次。重要发布因此可能晚大半天才写。
+所以 Mac Studio 每 30 分钟运行一次 `studio/tick.sh`，用 GitHub 接口按时触发：
+
+- 有官方或一手候选达到 `TICK_URGENT_SCORE`（默认 6.5 分）、48 小时内发布、还没写过：立刻单独写这一篇。
+- 到了写稿时间点（默认北京时间 8:17、12:17、18:17、20:17）：触发一次写稿。
+- 其余时候：距上次抓取满 30 分钟就触发一次抓取。
+- 抓取或写稿还在排队、运行时，这一轮什么都不做（它们共用一个并发组，新排队的会把旧的顶掉）。
+
+GitHub 上原来的定时任务保留，作为这台机器关机时的兜底；重复触发不会重复写同一篇。日志在 `~/LyraJadeStudio/logs/tick-日期.log`。
+
+**已经装好的，升级一次：**
+
+1. 给令牌加权限：GitHub → Settings → Developer settings → Fine-grained tokens → 点开原来那个令牌 → Edit → Repository permissions 里把 **Actions** 改成 **Read and write** → Update。令牌值不变，钥匙串不用动。
+2. 在终端运行：
+   ```bash
+   cd ~/LyraJadeStudio/repo && git fetch -q origin main && git reset -q --hard origin/main && bash studio/install.sh
+   bash studio/tick.sh --dry-run; tail -3 ~/LyraJadeStudio/logs/tick-$(date +%F).log
+   ```
+   最后一行是「fetch：定时抓取」「draft：…」或「none：…」就对了；是 HTTP 403 说明第 1 步的权限还没加上。
+
 ## 一、准备（在浏览器里做，大约 15 分钟）
 
 ### 1. GitHub 令牌
 
 1. 打开 GitHub → 右上角头像 → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。
 2. Resource owner 选 **ExcaliburX-Bot**；Repository access 选 **Only select repositories** → `Lyra-Jade`。
-3. Repository permissions 里打开：**Contents：Read and write**、**Pull requests：Read and write**（Metadata 会自动变成只读）。
+3. Repository permissions 里打开：**Contents：Read and write**、**Pull requests：Read and write**、**Actions：Read and write**（Metadata 会自动变成只读）。
 4. 有效期选一年，生成后先别关页面，第三步要存进钥匙串。
 
 ### 2. 写稿模型的密钥
@@ -101,6 +123,7 @@ launchctl kickstart "gui/$(id -u)/ai.lyrajade.ideas"
 - 日志在 `~/LyraJadeStudio/logs/`，一天一个文件。
 - 改运行时间：改 `config.env` 里的 `RUN_HOUR`、`RUN_MINUTE`，再运行一次 `bash ~/LyraJadeStudio/repo/studio/install.sh`。
 - 暂停：`launchctl bootout "gui/$(id -u)/ai.lyrajade.ideas"`；恢复：再运行一次 install.sh。
+- 只暂停定时触发：`launchctl bootout "gui/$(id -u)/ai.lyrajade.tick"`，或在 config.env 里写 `TICK_ON=off`。
 - `~/LyraJadeStudio/repo` 是流水线专用的，每次运行都会强制同步成 GitHub 上的最新版本，不要在里面手工改文件。
 
 ## 常见问题
