@@ -1,0 +1,852 @@
+{
+  "slug": "introducing-trajectdb",
+  "date": "2026-12-26",
+  "category": "product",
+  "publisher": "Future AGI",
+  "title": "TrajectDB 开源：一个 Rust 二进制存智能体轨迹，提示文本去重压缩超 12 倍",
+  "summary": "做编码、客服或语音智能体的团队，常要拼起好几个系统来存轨迹、查故障、回放和喂训练。Future AGI 在 Future Week 收官日开源 TrajectDB v1.12.0（Apache-2.0），一个 Rust 单二进制数据库，把这些能力放进一个 SQL 引擎，厂商自测提示文本去重压缩超 12 倍。",
+  "ai_summary": "Future AGI 在 Future Week 收官日开源 TrajectDB v1.12.0（Apache-2.0）：一个 Rust 单二进制数据库，专存 AI 智能体的「轨迹」——提示、工具调用、检索到的上下文、记忆更新和校验结论。它把原本要拼六套系统的事（存储、全文+向量搜索、回放、Postgres 镜像、训练导出）收进一个 SQL 引擎；用 BLAKE3 Merkle-DAG 把重复的多轮提示只存一次，厂商自测在 SWE-bench 和 SWE-smith 编码轨迹上把未压缩提示文本缩小超 12 倍（不含列式段和索引）；同一核心还能编成不到 215 KiB gzip 的浏览器 WASM。适合编码、客服、语音智能体团队。",
+  "brief": [
+    "一个 Apache-2.0 的 Rust 二进制，同时提供轨迹存储、混合搜索、回放、Postgres 镜像和训练导出。",
+    "前缀去重用 BLAKE3 Merkle-DAG：同一段系统提示和前面轮次只存一次，分叉回放不复制字节。",
+    "说 PostgreSQL 线协议、ClickHouse HTTP/TCP、OTLP、Arrow Flight SQL 等，现有工具第一天就能接。",
+    "跑分是厂商自测（基准 v1.4.0）：多数查询更快、磁盘更小，但 ClickHouse 和 DuckDB 各有赢项。"
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "这是什么：为「轨迹」而生的开源 Rust 数据库",
+      "blocks": [
+        {
+          "p": "TrajectDB 是 Future AGI 在 Future Week 收官日开源的一个 Rust 数据库，版本 v1.12.0、Apache-2.0 许可，源码、发布包和 Docker 镜像都放在 GitHub。它不是为「一行行独立记录」设计的通用数据库，而是把一次智能体任务当成一整棵「轨迹」：一棵有序、会分叉的树，节点是提示、工具调用、检索到的上下文、记忆更新、音视频帧和校验结论。"
+        },
+        {
+          "p": "Future AGI 的说法是：每一波软件浪潮都会催生它工作负载所需的数据库，Web 用关系表、分析用列式引擎，而 AI 智能体两者都不像。这类轨迹既是记忆、审计记录，也是下个月训练的数据集，不能像访问日志那样一周就过期。"
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "一个二进制里装下的能力",
+            "subtitle": "六项核心能力一览",
+            "items": [
+              {
+                "icon": "layers",
+                "title": "轨迹存储与去重",
+                "desc": "BLAKE3 Merkle-DAG 把共享前缀只存一次，多轮提示不再每轮重存",
+                "tags": [
+                  "BLAKE3",
+                  "前缀去重"
+                ]
+              },
+              {
+                "icon": "search",
+                "title": "一个 SQL 引擎三种搜索",
+                "desc": "ATQL 序列匹配、全文 BM25、向量相似度，用 RRF 融合排序",
+                "tags": [
+                  "ATQL",
+                  "BM25",
+                  "向量"
+                ]
+              },
+              {
+                "icon": "bolt",
+                "title": "分步回放",
+                "desc": "REPLAY FROM STEP t 复用前面轮次，只从出错那步继续跑",
+                "tags": [
+                  "REPLAY"
+                ]
+              },
+              {
+                "icon": "doc",
+                "title": "原生 Postgres 镜像",
+                "desc": "pgoutput 逻辑复制进表，不用单独 CDC 集群",
+                "tags": [
+                  "pg-mirror"
+                ]
+              },
+              {
+                "icon": "cpu",
+                "title": "训练数据导出",
+                "desc": "零拷贝 DLPack 张量直接喂 PyTorch、JAX、Ray",
+                "tags": [
+                  "DLPack"
+                ]
+              },
+              {
+                "icon": "globe",
+                "title": "浏览器到对象存储",
+                "desc": "同一 Rust 核心，从不到 215 KiB WASM 到 S3/GCS",
+                "tags": [
+                  "WASM",
+                  "S3"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "为什么普通数据库不够用：一次 27 轮的账单重构事故",
+      "blocks": [
+        {
+          "p": "Future AGI 用一个例子说明为什么要建它：一个编码智能体在改账单逻辑时跑到第 27 轮。前 17 轮一切正常，每一步都命中模型提供商的提示缓存；到第 18 轮，一个动态时间戳混进系统提示，sql_query 超时，智能体盲目重试，后面九轮都白付未缓存的输入 token，最后合并了一个过期补丁。"
+        },
+        {
+          "p": "事后想回答四个问题：还有哪些 run 踩进同一个重试循环？提示前缀在哪一步开始分叉？能不能只重跑第 18 轮之后、不重跑 1 到 17？修好之后怎么把这轨迹变成训练数据？在传统拼接栈里，这四个问题分别散落在不同系统。"
+        },
+        {
+          "list": [
+            "对话会重复：每一轮请求都要重发系统提示、工具定义和前面所有轮；把每个 span 当独立 JSON blob 存，线性对话长度就变成平方级（O(T²)）的存储增长。",
+            "失败是序列，不是孤立行：想查「工具报错后重试」要写 self-join 或窗口函数；在几百万条 JSON 工具输出里找罕见错误串，没有文本索引就全表扫描。",
+            "调试和训练要的是同一份历史：在第 18 步测修复通常意味着从头重跑前 17 步；把验证过的 run 变成强化学习批，通常要 dump 数 GB JSON 到 Python 重新 tokenize。",
+            "本地、边缘、云端会漂移：在笔记本或浏览器调试器里写的查询，很少能原样跑在生产对象存储上。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "从六套缝合系统到一个 Rust 引擎",
+            "subtitle": "琥珀色是这次收进同一引擎的三项关键能力",
+            "left": {
+              "label": "Before：六套缝合系统",
+              "sub": "每套各管一段，跨系统搬数据",
+              "items": [
+                {
+                  "label": "轨迹与 span",
+                  "tag": "独立分析集群",
+                  "state": "base"
+                },
+                {
+                  "label": "Postgres 镜像",
+                  "tag": "外部 CDC 管道",
+                  "state": "base"
+                },
+                {
+                  "label": "全文错误搜索",
+                  "tag": "独立文本搜索集群",
+                  "state": "base"
+                },
+                {
+                  "label": "语义召回/记忆",
+                  "tag": "独立向量库",
+                  "state": "base"
+                },
+                {
+                  "label": "提示/音频/视频",
+                  "tag": "原始 S3/GCS JSONL 桶",
+                  "state": "base"
+                },
+                {
+                  "label": "训练数据准备",
+                  "tag": "夜间 JSONL + Spark ETL",
+                  "state": "base"
+                }
+              ]
+            },
+            "right": {
+              "label": "After：一个 TrajectDB 引擎",
+              "sub": "一个 Rust 二进制，S3/GCS 兜底",
+              "items": [
+                {
+                  "label": "轨迹与 span",
+                  "tag": ".tseg + BLAKE3 Merkle-DAG",
+                  "state": "hi"
+                },
+                {
+                  "label": "Postgres 镜像",
+                  "tag": "trajectdb pg-mirror",
+                  "state": "hi"
+                },
+                {
+                  "label": "全文错误搜索",
+                  "tag": ".tidx FST + BM25",
+                  "state": "base"
+                },
+                {
+                  "label": "语义召回/记忆",
+                  "tag": ".tivf RaBitQ++ + RRF",
+                  "state": "base"
+                },
+                {
+                  "label": "提示/音频/视频",
+                  "tag": "内容寻址媒体 + packs",
+                  "state": "base"
+                },
+                {
+                  "label": "训练数据导出",
+                  "tag": "DLPack + Iceberg v2",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "PostgreSQL 仍是交易主库，S3/GCS 仍是持久化兜底。"
+          }
+        }
+      ]
+    },
+    {
+      "h": "一个 SQL 引擎里的四步：查、定位、回放、导出",
+      "blocks": [
+        {
+          "p": "TrajectDB 的做法是让「轨迹」成为一等公民：列式轨迹段、BLAKE3 Merkle-DAG、对齐的全文+向量侧索引、ClickHouse 风格自定义表，全在一个 Rust 引擎里。它的 Agent Trajectory Query Language（ATQL，智能体轨迹查询语言）直接住在 SQL 规划器里，不用在应用代码里拼搜索结果。"
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "一个引擎里的四步，不用跨系统搬数据",
+            "subtitle": "示意：从查故障到导出训练集的先后流程",
+            "steps": [
+              {
+                "name": "找出重试循环",
+                "tool": "ATQL",
+                "desc": "TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query)' 一次匹配失败工具序列，不用 self-join"
+              },
+              {
+                "name": "定位缓存失效",
+                "tool": "ANALYZE CACHE",
+                "desc": "沿 Merkle-DAG 找到提示前缀在哪一步分叉、大概因为什么"
+              },
+              {
+                "name": "分叉回放",
+                "tool": "REPLAY FROM STEP",
+                "desc": "复用前 17 轮历史，从第 18 步继续跑修好的智能体"
+              },
+              {
+                "name": "导出训练集",
+                "tool": "PROMOTE TO DATASET",
+                "desc": "快照验证过的轨迹，零拷贝 DLPack 张量喂 PyTorch/JAX"
+              }
+            ]
+          }
+        },
+        {
+          "fig": {
+            "type": "code",
+            "title": "ATQL：一句话查出「报错后又重跑」的工具序列",
+            "subtitle": "示意：原文示例里的 SQL",
+            "lang": "sql",
+            "code": "SELECT trace_id, agent_name, span_count, cost_usd\nFROM traces\nWHERE project_id = 'prod_agent'\nAND TRAJECTORY 'TOOL(sql_query, ERROR) >> TOOL(sql_query){>=3}'\nORDER BY cost_usd DESC\nLIMIT 15;",
+            "highlight": [
+              4
+            ]
+          }
+        },
+        {
+          "p": "同一套 SQL 里还能 SHOW TREE 看整棵调用树、SYNC MULTIMODAL 对齐语音或 GUI 步骤、用 DIFF TRAJECTORIES 逐步对比通过和失败的 run。文中反复出现的 Omega Memory 是 Future AGI 跨会话的结构化记忆，混合召回就是靠 RRF 融合 BM25 文本分和向量相似度。"
+        }
+      ]
+    },
+    {
+      "h": "前缀只存一次：BLAKE3 Merkle-DAG 与 12×",
+      "blocks": [
+        {
+          "p": "关键一招是内容寻址。本地路径上，TrajectDB 把对话前缀哈希进一棵 BLAKE3 Merkle-DAG，系统提示、工具 schema 和前面轮次只存一次，而不是每一轮都重复存。结果：厂商自测在 SWE-bench 和 SWE-smith 编码轨迹上，去重加压缩把未压缩的逻辑提示文本缩小超过 12 倍——只算 Merkle 文本存储，不含列式段和搜索索引。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "共享前缀只存一次，两个分叉各存差异",
+            "subtitle": "示意：比例按内容大小示意，琥珀色是失败分支、灰色是验证分支",
+            "glyph": {
+              "kind": "context",
+              "total": 100,
+              "segments": [
+                {
+                  "size": 55,
+                  "tone": "base",
+                  "label": "共享前缀"
+                },
+                {
+                  "size": 25,
+                  "tone": "hi",
+                  "label": "失败分支"
+                },
+                {
+                  "size": 20,
+                  "tone": "ref",
+                  "label": "验证分支"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "p": "因为数据库知道前缀边界，ANALYZE CACHE 能指出提示前缀在哪一步分叉、缓存未命中的大概原因；要测修复时，本地路径的 copy-on-write 分叉不用复制任何 trace 字节就分出支线，REPLAY 再从指定步数重建提示历史和工具盒。"
+        }
+      ]
+    },
+    {
+      "h": "第一天就能接进现有栈，也能从浏览器跑到对象存储",
+      "blocks": [
+        {
+          "p": "换数据库最怕的是重写所有仪表盘、采集器和管道。TrajectDB 直接说现有工具已经在讲的协议：OTLP gRPC 和 HTTP（接 OpenTelemetry）、PostgreSQL 线协议（psql 和 BI 工具）、ClickHouse HTTP 和 Native TCP（现有分析客户端）、Arrow Flight SQL、Kafka 和 NATS 消费者，还有无会话 MCP JSON-RPC。"
+        },
+        {
+          "p": "PostgreSQL 继续当交易主库。trajectdb pg-mirror 用 pgoutput 把变更直接流进 TrajectDB 的 ReplacingMergeTree 表，可选深度校验，不用单独 CDC 集群；在线 ALTER TABLE 改 schema 不用重写历史段；还能直接 join 外部的 Parquet 和 Apache Iceberg v2 表，先不导入。"
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "一份 Rust 核心，四种部署方式",
+            "subtitle": "从浏览器标签到对象存储",
+            "items": [
+              {
+                "icon": "globe",
+                "title": "Edge 与浏览器",
+                "desc": "零依赖纯 Rust 构建，不到 215 KiB gzip WASM；存 OPFS/IndexedDB 或本地 WAL，Prolly-Tree 增量同步",
+                "tags": [
+                  "WASM",
+                  "Swift 6",
+                  "Kotlin",
+                  "ROS 2"
+                ]
+              },
+              {
+                "icon": "code",
+                "title": "嵌入/单机",
+                "desc": "trajectdb.open 或 serve，本地 NVMe + 持久 WAL",
+                "tags": [
+                  "NVMe",
+                  "WAL"
+                ]
+              },
+              {
+                "icon": "layers",
+                "title": "对象存储主库 + 读副本",
+                "desc": "持久本地 writer 配无状态 S3/GCS 读副本，独立扩展读",
+                "tags": [
+                  "S3",
+                  "GCS"
+                ]
+              },
+              {
+                "icon": "shield",
+                "title": "Multi-Raft / 无状态 S3",
+                "desc": "高可用分片法定数，或每前缀单 writer 的批量写入",
+                "tags": [
+                  "Multi-Raft",
+                  "高可用"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "耐久性边界",
+            "text": "如果记忆、语音、传感器帧或计划要活过重启，别用 --stateless-s3；改用持久 serve、带持久本地卷的 --object-store-primary，或 Multi-Raft。媒体 blob 原件也要自己留——span 确认不保证 blob 持久化。"
+          }
+        },
+        {
+          "p": "文档里还明说几条边界：部分 ClickHouse 兼容功能还是单机视图（PROJECTION 声明只是目录元数据；system.mutations、system.replicas、system.clusters 是兼容视图）；POST /mcp 目前是无会话 JSON-RPC，宣传 revision 2024-11-05，更新的 MCP 版本在 GitHub issue #13 跟踪。边端跑分里，压缩后的 .tedge 存储 458 KiB，SQLite 3.45.1 的 WAL 是 3,204 KiB，小 7 倍；Prolly-Tree 增量同步只传 3.4% 的 manifest，比全量小 96.6%。不过 SQLite 在简单的 GROUP BY 查询上更快。10 亿 span 冷存 GCS 占 58.81 GB，按 0.02 美元/GB-月估算约合每月 1.18 美元——这是对象存储成本，不是 TrajectDB 的定价。"
+        }
+      ]
+    },
+    {
+      "h": "跑分怎么读：多数更快更省，但不是全赢",
+      "blocks": [
+        {
+          "p": "下面的跑分是 Future AGI 自己测的，原始报告都在 GitHub，基准套件用的是 v1.4.0（不是刚发布的 v1.12.0），和 ClickHouse、DuckDB 的对比在同一台机器上。读的时候要把赢的和输的放在一起看。"
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "自测跑分：多数查询更快、磁盘更小",
+            "subtitle": "厂商自测，越低越好；主角色是 TrajectDB，灰色是对照（前两组 ClickHouse，后两组 DuckDB 2.0.1）",
+            "note": "只挑了 4 项；输掉的项目见正文，完整报告在 GitHub。",
+            "legend": [
+              {
+                "tone": "main",
+                "label": "TrajectDB v1.4.0"
+              },
+              {
+                "tone": "ref",
+                "label": "对照引擎"
+              }
+            ],
+            "groups": [
+              {
+                "label": "冷缓存 P95（毫秒，越低越快）",
+                "items": [
+                  {
+                    "label": "TrajectDB v1.4.0",
+                    "sub": "22 条查询（排除 A5/A6）",
+                    "value": 74.7,
+                    "display": "74.7 ms",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "ClickHouse",
+                    "sub": "",
+                    "value": 137.2,
+                    "display": "137.2 ms",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "本地 SSD 存储（GB，越低越省）",
+                "items": [
+                  {
+                    "label": "TrajectDB v1.4.0",
+                    "sub": "",
+                    "value": 32.15,
+                    "display": "32.15 GB",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "ClickHouse",
+                    "sub": "",
+                    "value": 46.04,
+                    "display": "46.04 GB",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "TPC-H 热查询总时长（秒）",
+                "items": [
+                  {
+                    "label": "TrajectDB",
+                    "sub": "",
+                    "value": 0.8,
+                    "display": "0.80 秒",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "DuckDB 2.0.1",
+                    "sub": "",
+                    "value": 1.48,
+                    "display": "1.48 秒",
+                    "tone": "ref"
+                  }
+                ]
+              },
+              {
+                "label": "TPC-H 冷查询总时长（秒）",
+                "items": [
+                  {
+                    "label": "TrajectDB",
+                    "sub": "",
+                    "value": 15.65,
+                    "display": "15.65 秒",
+                    "tone": "main"
+                  },
+                  {
+                    "label": "DuckDB 2.0.1",
+                    "sub": "",
+                    "value": 22.34,
+                    "display": "22.34 秒",
+                    "tone": "ref"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "p": "在多智能体遥测数据上（1,030 万 span、346 GB 原始 JSON、24 条查询），本地 SSD 冷缓存 P95 是 74.7 毫秒，ClickHouse 是 137.2 毫秒（快 1.84 倍，比较的是排除 A5/A6 的 22 条查询）；本地 SSD 存储 32.15 GB 对 46.04 GB，小 30%。"
+        },
+        {
+          "p": "对 DuckDB 2.0.1 的 TPC-H SF10（8,660 万行、22 条查询、缓存关闭），热查询总时长 0.80 秒对 1.48 秒、冷查询 15.65 秒对 22.34 秒，都是 22 条里赢 21 条。"
+        },
+        {
+          "p": "在 1 亿行的 ClickBench 和 JSONBench 上，热查询总时长也是 TrajectDB 更快：6.06 秒对 11.58 秒、0.72 秒对 2.94 秒。"
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "厂商自己也列了输掉的地方",
+            "list": [
+              "ClickHouse 在 24 条本地 SSD 查询里赢了 2 条（A2、C4）；在另一个 100 万 span 的小数据集上，磁盘 0.117 GB 对 3.315 GB，远小于 TrajectDB。",
+              "DuckDB 在「数据也按日期排序」的更严格对比下，冷查询赢 14/22；ARM 的 ClickBench 里峰值内存 9.22 GiB 对 16.68 GiB，用得更少。"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "云版 TrajectDB Cloud 的定价和正式上线时间：目前只在候补名单，原文没写价格。",
+            "12× 压缩在其他类型轨迹（语音、多模态）上的表现：原文只给了 SWE-bench 和 SWE-smith 编码轨迹的数字。",
+            "第三方独立评测：所有跑分都是 Future AGI 自测（基准 v1.4.0）；和 Datadog BYOC SearchBench 的公开对比还是不同硬件。",
+            "--stateless-s3 以后会不会也持久化记忆/语音/帧：原文只说当前会丢，没说路线图。",
+            "ClickHouse 兼容功能什么时候补全：PROJECTION 目前只是目录元数据，system.mutations、system.replicas、system.clusters 是单机兼容视图。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "如果你的智能体产生多轮轨迹、宽 span 属性、评测、embedding 或多模态流，想搜索、回放、导出训练数据，又不想为每个环节单独维护一套系统，TrajectDB 是把这些收进一个 Apache-2.0 引擎的开源选项，也没有强制厂商控制面。"
+        },
+        {
+          "p": "代价是它刚开源的 v1.12.0，生态和成熟度还在早期；跑分是自测；ClickHouse 兼容只覆盖一部分；用 --stateless-s3 省运维时，要接受记忆类数据重启后丢失。"
+        },
+        {
+          "p": "如果你已经在跑 ClickHouse、Langfuse 或 Datadog，管道成熟，可以先把它当补充评测，不必急着替换；如果是新团队，想从零搭智能体可观测性、又想要开源、可回放、能直接导出训练的一条龙，值得去 GitHub 和零后端的浏览器 Playground 试一下。"
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "Introducing TrajectDB: Open-Source Rust Agent Database",
+      "publisher": "Future AGI",
+      "date": "2026-12-26",
+      "url": "https://futureagi.com/blog/introducing-trajectdb/"
+    },
+    "note": "图均为示意或重绘；所有跑分数字来自 Future AGI 自测（基准在 v1.4.0 上测），并非第三方评测。跑分里同机对比的是 ClickHouse 与 DuckDB；与 Datadog BYOC SearchBench 的公开对比是不同硬件。12× 压缩只含 Merkle 文本存储，不含列式段和搜索索引。"
+  },
+  "claims": [
+    {
+      "text": "厂商自测在 SWE-bench 和 SWE-smith 编码轨迹上，把未压缩的逻辑提示文本缩小超过 12 倍（只算 Merkle 文本存储，不含列式段和搜索索引）",
+      "value": "over 12×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "超过 12 倍",
+      "quote": "cutting uncompressed coding-agent prompt text by over 12× in the Merkle text store"
+    },
+    {
+      "text": "同一 Rust 核心可编译成不到 215 KiB gzip 的无依赖浏览器 WASM 构建",
+      "value": "215 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "不到 215 KiB",
+      "quote": "under a 215 KiB gzipped WebAssembly budget"
+    },
+    {
+      "text": "多智能体遥测基准有 1,030 万个 span",
+      "value": "10.3M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1,030 万",
+      "quote": "Multi-agent telemetry (10.3M spans, 346 GB raw JSON)"
+    },
+    {
+      "text": "该遥测基准的原始 JSON 有 346 GB",
+      "value": "346 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "346 GB",
+      "quote": "Multi-agent telemetry (10.3M spans, 346 GB raw JSON)"
+    },
+    {
+      "text": "该多智能体套件共 24 条查询",
+      "value": "24",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "24 条查询",
+      "quote": "24-query multi-agent suite"
+    },
+    {
+      "text": "冷缓存 P95 比较的是排除 A5/A6 后的 22 条查询",
+      "value": "22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 条查询",
+      "quote": "22 queries excl. A5/A6"
+    },
+    {
+      "text": "TrajectDB v1.4.0 本地 SSD 冷缓存 P95 是 74.7 毫秒",
+      "value": "74.7 ms",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "74.7 毫秒",
+      "quote": "TrajectDB v1.4.0 74.7 ms"
+    },
+    {
+      "text": "ClickHouse 同项冷缓存 P95 是 137.2 毫秒",
+      "value": "137.2 ms",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "137.2 毫秒",
+      "quote": "ClickHouse 137.2 ms"
+    },
+    {
+      "text": "冷缓存 P95 上 TrajectDB 快 1.84 倍",
+      "value": "1.84×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1.84 倍",
+      "quote": "1.84× faster"
+    },
+    {
+      "text": "TrajectDB 本地 SSD 存储占用 32.15 GB",
+      "value": "32.15 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "32.15 GB",
+      "quote": "TrajectDB v1.4.0 32.15 GB"
+    },
+    {
+      "text": "ClickHouse 同项本地 SSD 存储 46.04 GB",
+      "value": "46.04 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "46.04 GB",
+      "quote": "ClickHouse 46.04 GB"
+    },
+    {
+      "text": "本地 SSD 存储上 TrajectDB 小 30%",
+      "value": "30%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "30%",
+      "quote": "30% smaller"
+    },
+    {
+      "text": "TPC-H SF10 有 8,660 万行",
+      "value": "86.6M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "8,660 万行",
+      "quote": "TPC-H SF10 (86.6M rows, 22 queries)"
+    },
+    {
+      "text": "TPC-H 套件共 22 条查询",
+      "value": "22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 条查询",
+      "quote": "TPC-H SF10 (86.6M rows, 22 queries)"
+    },
+    {
+      "text": "TPC-H 热查询总时长 TrajectDB 是 0.80 秒",
+      "value": "0.80 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.80 秒",
+      "quote": "TrajectDB 0.80 s"
+    },
+    {
+      "text": "DuckDB 2.0.1 同项热查询总时长 1.48 秒",
+      "value": "1.48 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1.48 秒",
+      "quote": "DuckDB 2.0.1 1.48 s"
+    },
+    {
+      "text": "TPC-H 热查询 22 条里 TrajectDB 赢 21 条",
+      "value": "21/22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 条里赢 21 条",
+      "quote": "21/22 wins"
+    },
+    {
+      "text": "TPC-H 冷查询总时长 TrajectDB 是 15.65 秒",
+      "value": "15.65 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "15.65 秒",
+      "quote": "TrajectDB 15.65 s"
+    },
+    {
+      "text": "DuckDB 2.0.1 同项冷查询总时长 22.34 秒",
+      "value": "22.34 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22.34 秒",
+      "quote": "DuckDB 2.0.1 22.34 s"
+    },
+    {
+      "text": "更严格对比下 DuckDB 冷查询赢 22 条里的 14 条",
+      "value": "14/22",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "22 条里的 14 条",
+      "quote": "DuckDB wins 14/22 Cold queries"
+    },
+    {
+      "text": "ClickHouse 在 100 万 span 小数据集上磁盘 0.117 GB",
+      "value": "0.117",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.117 GB",
+      "quote": "used far less disk on a separate compact 1M-span run (0.117 vs 3.315 GB)"
+    },
+    {
+      "text": "TrajectDB 在同一 100 万 span 数据集上磁盘 3.315 GB",
+      "value": "3.315 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3.315 GB",
+      "quote": "used far less disk on a separate compact 1M-span run (0.117 vs 3.315 GB)"
+    },
+    {
+      "text": "ARM ClickBench 里 TrajectDB 峰值查询内存 16.68 GiB",
+      "value": "16.68 GiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "16.68 GiB",
+      "quote": "ClickBench ARM peak query RAM 16.68 GiB"
+    },
+    {
+      "text": "DuckDB 同项峰值内存 9.22 GiB（更少）",
+      "value": "9.22 GiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "9.22 GiB",
+      "quote": "ClickBench ARM peak query RAM 16.68 GiB 9.22 GiB"
+    },
+    {
+      "text": "ClickBench 100M 热查询总时长 TrajectDB 是 6.06 秒",
+      "value": "6.06 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "6.06 秒",
+      "quote": "TrajectDB 6.06 s"
+    },
+    {
+      "text": "DuckDB 2.0.1 同项 11.58 秒",
+      "value": "11.58 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "11.58 秒",
+      "quote": "DuckDB 2.0.1 11.58 s"
+    },
+    {
+      "text": "JSONBench 100M 热查询总时长 TrajectDB 是 0.72 秒",
+      "value": "0.72 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.72 秒",
+      "quote": "TrajectDB 0.72 s"
+    },
+    {
+      "text": "DuckDB 2.0.1 同项 2.94 秒",
+      "value": "2.94 s",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "2.94 秒",
+      "quote": "DuckDB 2.0.1 (Shredded) 2.94 s"
+    },
+    {
+      "text": "ClickBench 和 JSONBench 都跑在 1 亿行数据上",
+      "value": "100M",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "1 亿行",
+      "quote": "Wide analytics & nested JSON (100M rows vs DuckDB)"
+    },
+    {
+      "text": "边端压缩后的 .tedge 存储是 458 KiB",
+      "value": "458 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "458 KiB",
+      "quote": "TrajectDB Edge 458 KiB"
+    },
+    {
+      "text": "SQLite 3.45.1 的 WAL 是 3,204 KiB",
+      "value": "3,204 KiB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3,204 KiB",
+      "quote": "SQLite 3.45.1 WAL 3,204 KiB"
+    },
+    {
+      "text": "边端存储比 SQLite WAL 小 7 倍",
+      "value": "7.0×",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "7 倍",
+      "quote": "7.0× smaller"
+    },
+    {
+      "text": "Prolly-Tree 增量同步只传 3.4% 的 manifest",
+      "value": "3.4%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "3.4%",
+      "quote": "Prolly-Tree delta 3.4%"
+    },
+    {
+      "text": "增量 manifest 比全量小 96.6%",
+      "value": "96.6%",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "96.6%",
+      "quote": "96.6% smaller"
+    },
+    {
+      "text": "10 亿 span 冷存 GCS 占 58.81 GB",
+      "value": "58.81 GB",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "58.81 GB",
+      "quote": "1B spans Cold GCS footprint 58.81 GB (~$1.18/mo)"
+    },
+    {
+      "text": "按 0.02 美元/GB-月估算，该冷存约合每月 1.18 美元（对象存储成本）",
+      "value": "$1.18/mo",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "约每月 1.18 美元",
+      "quote": "58.81 GB (~$1.18/mo)"
+    },
+    {
+      "text": "该估算用的对象存储单价是 0.02 美元/GB-月",
+      "value": "$0.02/GB-mo",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "0.02 美元/GB-月",
+      "quote": "58.8 B/span at $0.02/GB-mo"
+    },
+    {
+      "text": "该对象存储基准有 10 亿个 span",
+      "value": "1B",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "10 亿",
+      "quote": "Billion-span object storage and zero-dependency Edge"
+    },
+    {
+      "text": "示例事故里编码智能体跑到第 27 轮",
+      "value": "27",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "第 27 轮",
+      "quote": "a coding agent on turn 27 of a billing refactor"
+    },
+    {
+      "text": "示例事故里前 17 轮一切正常",
+      "value": "17",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "第 17 轮",
+      "quote": "Everything runs cleanly through turn 17"
+    },
+    {
+      "text": "示例事故里第 18 轮动态时间戳混入系统提示",
+      "value": "18",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "第 18 轮",
+      "quote": "Then on turn 18, a dynamic timestamp slips into the system prompt"
+    },
+    {
+      "text": "示例事故里后面九轮白付未缓存的输入 token",
+      "value": "nine",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "九轮",
+      "quote": "pays uncached input tokens for nine more turns"
+    },
+    {
+      "text": "典型生产栈要拼六套系统",
+      "value": "Six",
+      "source_url": "https://futureagi.com/blog/introducing-trajectdb/",
+      "as_written": "六套",
+      "quote": "Six stitched systems"
+    }
+  ],
+  "cover": {
+    "headline": "TrajectDB 轨迹数据库开源",
+    "highlight": "提示文本去重压缩超 12 倍",
+    "big": {
+      "value": "12",
+      "unit": "倍",
+      "label": "提示文本去重压缩（厂商自测）"
+    },
+    "glyph": {
+      "kind": "context",
+      "total": 100,
+      "segments": [
+        {
+          "size": 55,
+          "tone": "base",
+          "label": "共享前缀"
+        },
+        {
+          "size": 25,
+          "tone": "hi",
+          "label": "失败分支"
+        },
+        {
+          "size": 20,
+          "tone": "ref",
+          "label": "验证分支"
+        }
+      ]
+    }
+  },
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "3d710e8492",
+    "tier": "official",
+    "via": "https://xiaohu.ai/article/future-agi-trajectdb/",
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-26T11:32:00.321Z"
+  }
+}
