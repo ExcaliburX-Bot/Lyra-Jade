@@ -1,11 +1,12 @@
-# 候选清单（2026-12-26 01:56 UTC）
+# 候选清单（2026-12-26 08:06 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 5.9 | [TrajectDB：用 Rust 写的 Agent 专用数据库，哪一步出错就从哪一步重跑，1 亿条 JSON 查询比 DuckDB 快 4 倍](https://futureagi.com/blog/introducing-trajectdb/) | futureagi.com | official | 0 |
 | 4.1 | [Hy4.1 flash](https://hy.tencent.ai/model/hy-model/update-log#hy41-flash) | 腾讯混元 | official | 0 |
+| 3.9 | [品味不是天赋，是一套水箱系统：让你的 Agent 能学会你的品味](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
-| 2.1 | [106位作者实测Gemini 4医疗能力：12项基准拿下10项第一，但多文件临床任务全流程通过率最高只有23.3%](https://x.com/SRSchmidgall/status/2136167335815975090) | @SRSchmidgall | discovery | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
@@ -41,4 +42,3 @@
 | 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
 | 1.3 | [How scientists really use AI, according to new data](https://blog.google/innovation-and-ai/technology/ai/ai-science-research-december-2026/) | Google | official | 0 |
 | 1.3 | [3 things we learned from 60 million AI interactions](https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/) | Google | official | 0 |
-| 1.3 | [《奔跑吧》特别季开播，商汤Seko强势助阵与跑男团共创“脑洞”作品 12月12日播出的《奔跑吧·大湾区篇》，把AI视频创作搬进了综艺现场。](https://www.sensetime.com/cn/news/sensetime-seko-keep-running-20261215-1053) | SenseTime | official | 0 |
