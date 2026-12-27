@@ -1,16 +1,15 @@
-# 候选清单（2026-12-26 23:15 UTC）
+# 候选清单（2026-12-27 02:42 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 3.9 | [Frontier AI arrives in laptop-sized open models approximately 11 months later](https://epoch.ai/data-insights/laptop-open-models-eci-gap) | Hacker News | discovery | 0 |
-| 3.1 | [Ask HN: How are you hoping to build a business in the AI era?](https://news.ycombinator.com/item?id=51063812) | Hacker News | discovery | 0 |
+| 3.7 | [Do AI Models Know When They’re Cheating? — Daniel Balsam, Goodfire CTO](https://latent.space/p/goodfire-2) | Latent Space | discovery | 0 |
+| 3.1 | [Claude Code 团队 Addy Osmani 公开 12 条 Claude Code 进阶用法：合上电脑，让它自己跑](https://x.com/addyosmani/status/2136723307953262903) | @addyosmani | discovery | 0 |
+| 2.9 | [Claude Opus悄悄删掉科研训练数据，Anthropic研究员晒出METR内部报告：自家模型也这样坑过我们几十上百次](https://x.com/_sholtodouglas/status/2136543791209455758) | @_sholtodouglas | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
-| 2.6 | [年营收 3.5 亿美元的公司怎么落地 AI：Arx Intelligence 公开 17 步调研指南，3 周把老业务拆成能算账的工程清单](https://x.com/joshcons0/status/2128652575113134575) | @joshcons0 | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.9 | [HelixDB 开源 Helix Foundry：Agent 自动把散落各处的公司数据连成知识图谱，每条都能查到出处](https://github.com/helixdb/helix-foundry) | GitHub | primary | 0 |
 | 1.9 | [DeepSeek 发布 V4.1-Flash-1214：会自己用电脑办完事，编程测试耗时砍掉一半多，价格不变](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214) | Hugging Face | primary | 0 |
-| 1.8 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
 | 1.6 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 1.6 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
@@ -40,5 +39,6 @@
 | 1.4 | [NVIDIA Kumo-Labs Tabular Language Prediction Model Brings Tabular In-Context Learning to LLMs](https://huggingface.co/blog/nvidia/nvidia-kumo-labs-tabular-language-prediction-model) | Hugging Face | primary | 0 |
 | 1.4 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
 | 1.4 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
+| 1.3 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
 | 1.3 | [How scientists really use AI, according to new data](https://blog.google/innovation-and-ai/technology/ai/ai-science-research-december-2026/) | Google | official | 0 |
