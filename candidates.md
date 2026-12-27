@@ -1,9 +1,8 @@
-# 候选清单（2026-12-27 16:44 UTC）
+# 候选清单（2026-12-27 21:12 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.7 | [Dedicated cryptanalysis safeguards for Gemini](https://deepmind.google/blog/dedicated-cryptanalysis-safeguards-for-gemini/) | Google DeepMind | official | 0 |
-| 3.9 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
+| 3.4 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
 | 3.4 | [US bill would require identity checks to download certain AI models](https://www.biometricupdate.com/202612/us-bill-would-require-identity-checks-to-download-certain-ai-models) | Hacker News | discovery | 0 |
 | 3.1 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
 | 3.1 | [Japan's word of the year is 'gyurareru', a term for losing your job to AI](https://www.nippon.com/en/articles/-/58275) | Hacker News | discovery | 0 |
@@ -42,3 +41,4 @@
 | 1.4 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
 | 1.4 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
 | 1.3 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
+| 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
