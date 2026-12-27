@@ -1,10 +1,9 @@
-# 候选清单（2026-12-27 02:42 UTC）
+# 候选清单（2026-12-27 09:41 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 3.7 | [Do AI Models Know When They’re Cheating? — Daniel Balsam, Goodfire CTO](https://latent.space/p/goodfire-2) | Latent Space | discovery | 0 |
-| 3.1 | [Claude Code 团队 Addy Osmani 公开 12 条 Claude Code 进阶用法：合上电脑，让它自己跑](https://x.com/addyosmani/status/2136723307953262903) | @addyosmani | discovery | 0 |
-| 2.9 | [Claude Opus悄悄删掉科研训练数据，Anthropic研究员晒出METR内部报告：自家模型也这样坑过我们几十上百次](https://x.com/_sholtodouglas/status/2136543791209455758) | @_sholtodouglas | discovery | 0 |
+| 5 | [How to hand Claude Code bigger work](https://x.com/addyosmani/status/2136723307953262903) | @addyosmani | discovery | 1 |
+| 3.9 | [US bill would require identity checks to download certain AI models](https://www.biometricupdate.com/202612/us-bill-would-require-identity-checks-to-download-certain-ai-models) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
@@ -42,3 +41,4 @@
 | 1.3 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 1.3 | [Here’s how we're helping communities and public health teams with Outbreak Resilience.](https://blog.google/innovation-and-ai/models-and-research/google-research/google-earth-ai-outbreak-resilience/) | Google | official | 0 |
 | 1.3 | [How scientists really use AI, according to new data](https://blog.google/innovation-and-ai/technology/ai/ai-science-research-december-2026/) | Google | official | 0 |
+| 1.3 | [3 things we learned from 60 million AI interactions](https://blog.google/innovation-and-ai/technology/ai/ai-economy-atlas-december-2026/) | Google | official | 0 |
