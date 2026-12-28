@@ -1,16 +1,19 @@
-# 候选清单（2026-12-28 01:26 UTC）
+# 候选清单（2026-12-28 08:34 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 3.4 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
-| 3.1 | [AI debt insurance cost surges to record level](https://www.ft.com/content/919bc3ef-13a5-41d0-8871-afe4666240de) | Hacker News | discovery | 0 |
-| 3.1 | [Things AI won't do in 2027](https://arnoldkling.substack.com/p/25-things-ai-wont-do-in-2027) | Hacker News | discovery | 0 |
-| 3.1 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
+| 4.8 | [商汤徐立获评全国工商联行业委员会优秀主席 近日，商汤科技董事长兼CEO徐立获评全国工商联行业委员会优秀主席，全国工商联人工智能委员会同时获评优秀等次行业委员会。](https://www.sensetime.com/cn/news/sensetime-xu-li-acfic-outstanding-chairman-20261228-1403) | SenseTime | official | 0 |
+| 3.1 | [AI in 2050: Three obsessions and a utopia](https://royalsociety.org/opinions/2026/12/ai-in-2050-three-obsessions-and-a-utopia/) | Hacker News | discovery | 0 |
+| 2.9 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
 | 2.9 | [US bill would require identity checks to download certain AI models](https://www.biometricupdate.com/202612/us-bill-would-require-identity-checks-to-download-certain-ai-models) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
+| 2.6 | [AI debt insurance cost surges to record level](https://www.ft.com/content/919bc3ef-13a5-41d0-8871-afe4666240de) | Hacker News | discovery | 0 |
+| 2.6 | [Things AI won't do in 2027](https://arnoldkling.substack.com/p/25-things-ai-wont-do-in-2027) | Hacker News | discovery | 0 |
+| 2.6 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
 | 2.6 | [三个月手搓Python、JS、路由器固件和自制系统后，Flask作者摊牌：我年初彻底看错了，代码已不再是给人看的](https://lucumr.pocoo.org/2026/12/27/endings-and-beginnings/) | lucumr.pocoo.org | discovery | 0 |
 | 2.6 | [Japan's word of the year is 'gyurareru', a term for losing your job to AI](https://www.nippon.com/en/articles/-/58275) | Hacker News | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
+| 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
 | 1.6 | [研究员日耗2.3万美元、主代码库96.4%由AI撰写：Anthropic公开2026内部研发全量数据](https://www.anthropic.com/research/ai-changing-ai-research) | Anthropic | official | 0 |
@@ -39,6 +42,3 @@
 | 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
 | 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 1.4 | [NVIDIA Kumo-Labs Tabular Language Prediction Model Brings Tabular In-Context Learning to LLMs](https://huggingface.co/blog/nvidia/nvidia-kumo-labs-tabular-language-prediction-model) | Hugging Face | primary | 0 |
-| 1.4 | [Building Robust and Domain-Adapted Tabular Foundation Models](https://huggingface.co/blog/ibm-research/rad-tfm) | Hugging Face | primary | 0 |
-| 1.4 | [Phonon gets smaller: open-sourcing three Text-to-Speech models from 12 MB to 22 MB](https://huggingface.co/blog/phonon-small) | Hugging Face | primary | 0 |
-| 1.3 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
