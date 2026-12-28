@@ -1,18 +1,28 @@
-# 候选清单（2026-12-28 08:34 UTC）
+# 候选清单（2026-12-28 19:38 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 5.1 | [在 Mac 上用 MiniCPM-OCR 1.0 为财务团队读取发票和收据字段](https://openbmb.cn/blog/minicpm-ocr-1-0-mac-invoice-receipt-fields-finance) | OpenBMB | official | 0 |
+| 5.1 | [从一段授权录音到多语言产品旁白：在 Mac 上用 VoxCPM2 生成](https://openbmb.cn/blog/voxcpm2-authorized-voice-clip-multilingual-narration-mac) | OpenBMB | official | 0 |
+| 5.1 | [从图片到结构化字段：在 Mac 上用 MiniCPM-V 4.5 抽取](https://openbmb.cn/blog/minicpm-v-4-5-images-structured-fields-mac) | OpenBMB | official | 1 |
+| 5.1 | [VoxCPM2 与 Qwen3-TTS Base 在 Mac 上实测：把英文和普通话通知转成音频](https://openbmb.cn/blog/voxcpm2-qwen3-tts-base-mac-english-mandarin-notices-audio) | OpenBMB | official | 0 |
+| 5.1 | [在 Mac 私有 AI 工作区里用 MiniCPM5-2B：读取本地文件并保存计划](https://openbmb.cn/blog/minicpm5-2b-private-mac-workspaces-files-local-plan) | OpenBMB | official | 0 |
+| 5.1 | [在 Mac 上读照片、截图和文档：MiniCPM-V 4.5 与 Qwen3-VL 8B 对比](https://openbmb.cn/blog/minicpm-v-4-5-qwen3-vl-8b-mac-photos-screenshots-documents) | OpenBMB | official | 0 |
+| 5.1 | [关掉 Wi-Fi 的 Mac 上运行 MiniCPM5-2B：根据本地文件回答问题](https://openbmb.cn/blog/minicpm5-2b-mac-wifi-off-local-file-questions) | OpenBMB | official | 0 |
+| 5.1 | [用 MiniCPM5-2B 和 Qwen2.5-3B 做 Mac 中文助手：条件、数字与通知能否守住](https://openbmb.cn/blog/minicpm5-2b-qwen2-5-3b-chinese-mac-assistant-numbers-notices) | OpenBMB | official | 0 |
+| 5.1 | [MiniCPM5-2B 做 Mac 本地助手：读取项目文件并调用工具](https://openbmb.cn/blog/minicpm5-2b-local-mac-assistant-project-files-tools) | OpenBMB | official | 0 |
 | 4.8 | [商汤徐立获评全国工商联行业委员会优秀主席 近日，商汤科技董事长兼CEO徐立获评全国工商联行业委员会优秀主席，全国工商联人工智能委员会同时获评优秀等次行业委员会。](https://www.sensetime.com/cn/news/sensetime-xu-li-acfic-outstanding-chairman-20261228-1403) | SenseTime | official | 0 |
-| 3.1 | [AI in 2050: Three obsessions and a utopia](https://royalsociety.org/opinions/2026/12/ai-in-2050-three-obsessions-and-a-utopia/) | Hacker News | discovery | 0 |
+| 3.1 | [SomebodyGPT – Humans Replace AI](https://somebodygpt.com/) | Hacker News | discovery | 0 |
 | 2.9 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
 | 2.9 | [US bill would require identity checks to download certain AI models](https://www.biometricupdate.com/202612/us-bill-would-require-identity-checks-to-download-certain-ai-models) | Hacker News | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
-| 2.6 | [AI debt insurance cost surges to record level](https://www.ft.com/content/919bc3ef-13a5-41d0-8871-afe4666240de) | Hacker News | discovery | 0 |
-| 2.6 | [Things AI won't do in 2027](https://arnoldkling.substack.com/p/25-things-ai-wont-do-in-2027) | Hacker News | discovery | 0 |
-| 2.6 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
-| 2.6 | [三个月手搓Python、JS、路由器固件和自制系统后，Flask作者摊牌：我年初彻底看错了，代码已不再是给人看的](https://lucumr.pocoo.org/2026/12/27/endings-and-beginnings/) | lucumr.pocoo.org | discovery | 0 |
-| 2.6 | [Japan's word of the year is 'gyurareru', a term for losing your job to AI](https://www.nippon.com/en/articles/-/58275) | Hacker News | discovery | 0 |
+| 2.6 | [AI in 2050: Three obsessions and a utopia](https://royalsociety.org/opinions/2026/12/ai-in-2050-three-obsessions-and-a-utopia/) | Hacker News | discovery | 0 |
 | 2.4 | [Release Notes](https://gemini.google/us/release-notes/?hl=en) | Google | official | 0 |
+| 2.1 | [AI debt insurance cost surges to record level](https://www.ft.com/content/919bc3ef-13a5-41d0-8871-afe4666240de) | Hacker News | discovery | 0 |
+| 2.1 | [Things AI won't do in 2027](https://arnoldkling.substack.com/p/25-things-ai-wont-do-in-2027) | Hacker News | discovery | 0 |
+| 2.1 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
+| 2.1 | [三个月手搓Python、JS、路由器固件和自制系统后，Flask作者摊牌：我年初彻底看错了，代码已不再是给人看的](https://lucumr.pocoo.org/2026/12/27/endings-and-beginnings/) | lucumr.pocoo.org | discovery | 0 |
+| 2.1 | [Japan's word of the year is 'gyurareru', a term for losing your job to AI](https://www.nippon.com/en/articles/-/58275) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
@@ -32,13 +42,3 @@
 | 1.6 | [Anthropic Economic Index report: Undercurrents](https://www.anthropic.com/research/economic-index-december-2026-report) | Anthropic | official | 0 |
 | 1.6 | [Active concealment of information](https://alignment.anthropic.com/reports/active-concealment-of-information/) | Anthropic | official | 0 |
 | 1.6 | [Making Claude Science easier to use and share](https://claude.com/resources/articles/claude-science-easier-to-use-and-share) | Anthropic | official | 0 |
-| 1.6 | [MAI Transcribe in Dragon Copilot: Powering 10 million clinical conversations a month](https://microsoft.ai/news/mai-transcribe-in-dragon-copilot/) | Microsoft AI | official | 0 |
-| 1.6 | [手机离线笔记总结：在 MiniCPM5-1B 与 MiniCPM5-2B 之间做选择](https://openbmb.cn/blog/offline-note-summarization-phone-minicpm5-1b-vs-2b) | OpenBMB | official | 0 |
-| 1.6 | [离线代码助手选型：MiniCPM5-2B 如何应对工具调用与内存压力](https://openbmb.cn/blog/offline-coding-assistant-minicpm5-2b-tool-calls-memory) | OpenBMB | official | 0 |
-| 1.6 | [MiniCPM5-2B 在 Mac 上做本地指令路由：把用户请求匹配到对应功能](https://openbmb.cn/blog/minicpm5-2b-local-command-routing-mac) | OpenBMB | official | 0 |
-| 1.6 | [16GB Mac 上的 MiniCPM5-2B 能处理多长的文本？长文档问答实测](https://openbmb.cn/blog/minicpm5-2b-long-document-qa-16gb-mac) | OpenBMB | official | 0 |
-| 1.6 | [MiniCPM5-2B 能根据公司制度回答员工问题吗？一次本地 Mac 测试](https://openbmb.cn/blog/minicpm5-2b-employee-policy-qa-local-mac) | OpenBMB | official | 0 |
-| 1.6 | [从业务文档到关键事实与摘要：在 Mac 上本地运行 MiniCPM5-2B](https://openbmb.cn/blog/minicpm5-2b-business-documents-key-facts-summaries-mac) | OpenBMB | official | 0 |
-| 1.5 | [The SaaS apocalypse started in October](https://mackgrenfell.com/writing/saas-growth-2026) | Mack Grenfell | discovery | 1 |
-| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
-| 1.4 | [NVIDIA Kumo-Labs Tabular Language Prediction Model Brings Tabular In-Context Learning to LLMs](https://huggingface.co/blog/nvidia/nvidia-kumo-labs-tabular-language-prediction-model) | Hugging Face | primary | 0 |
