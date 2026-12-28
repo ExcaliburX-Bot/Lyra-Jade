@@ -258,7 +258,7 @@ function buildLang(L) {
   </section>`;
   /* 学习路线：几条按顺序读的主线，每条显示精读进度；书单是全集，路线是推荐的精读顺序 */
   const byId = new Map(libItems.map(p => [p.id, p]));
-  const NUM = "一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五".split(" ");
+  const NUM = "一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十".split(" ");
   const trackIds = new Set((LIBRARY.tracks || []).flatMap(t => t.ids));
   const tracksHtml = (LIBRARY.tracks || []).length ? `<section class="wrap lpaths" id="paths">
     <div class="lib-h"><h2>${en ? "Learning paths" : "学习路线"}</h2><p>${en ? `${LIBRARY.tracks.length} paths through the field, each read in order · <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> of ${trackIds.size} papers explained so far. Deep dives follow these paths; the full reading list is below.` : `${LIBRARY.tracks.length} 条主线，每条按顺序读 · ${trackIds.size} 篇里已精读 <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> 篇。精读按主线的顺序写，完整书单在下面。`}</p></div>
