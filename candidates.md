@@ -1,18 +1,22 @@
-# 候选清单（2026-12-29 02:42 UTC）
+# 候选清单（2026-12-29 10:17 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 5.9 | [Supermemory 推出专门给 Agent 整理记忆的模型 Learner-1：五种操作，三种记忆形态](https://supermemory.ai/learner-1/) | supermemory.ai | official | 0 |
+| 5.9 | [没有 Mac 也能先做 iPhone 应用：OpenAI 为 Codex Cloud 推出 iOS 应用实时预览 手机就能边聊边改，不用装 Xcode](https://learn.chatgpt.com/docs/cloud) | learn.chatgpt.com | official | 0 |
+| 5.4 | [Feanor Labs 开源 Kirinki Global转录模型：仅135 MB 能塞进手机输入法，12 种语言离线转写，英文反超 Whisper large-v3](https://huggingface.co/FeanorLabs/Kirinki-Global) | Hugging Face | primary | 0 |
+| 5.4 | [Sand.ai 发布 MAGI-2 开源权重：音画直出 720p 视频，效果媲美 Seedance](https://github.com/SandAI-org/MAGI-2) | GitHub | primary | 0 |
 | 4.9 | [Hypa: Scaling Agents to the Physical World](https://hy.tencent.ai/research/hypa?langVersion=en) | Tencent HY | official | 0 |
-| 3.1 | [Mistral AI discloses breach, asks users to rotate credentials](https://www.bleepingcomputer.com/news/security/mistral-ai-urges-vibe-sandbox-users-to-rotate-creds-after-breach/) | Hacker News | discovery | 0 |
-| 2.9 | [Intel GPU D270: Software Ready for Evolving AI Models](https://www.intel.com/content/www/us/en/newsroom/news/artificial-intelligence/gpu-d270-frontier-ai-models.html) | Hacker News | discovery | 0 |
-| 2.9 | [US bill would require identity checks to download certain AI models](https://www.biometricupdate.com/202612/us-bill-would-require-identity-checks-to-download-certain-ai-models) | Hacker News | discovery | 0 |
+| 4.8 | [给大家分享一位感动人物 如今曹文伟忙着用AI，给更多视障孩子搭一座桥。那座桥，就搭在商汤小浣熊上。语音输入、音频读写，这些无障碍功能，小浣熊都已适配。](https://www.sensetime.com/cn/news/inspiring-figure-20261229-1704) | SenseTime | official | 0 |
+| 4.6 | [用一段授权声音样本为多个培训模块配音：在 Mac 上运行 VoxCPM2](https://openbmb.cn/blog/voxcpm2-one-authorized-voice-sample-training-modules-mac) | OpenBMB | official | 0 |
+| 4.6 | [在 Mac 上用 VoxCPM2 渲染英文有声书章节与三种语言开篇](https://openbmb.cn/blog/voxcpm2-english-audiobook-chapter-multilingual-openings-mac) | OpenBMB | official | 0 |
+| 4.6 | [在 Mac 上用 VoxCPM2 做声音克隆：英语和西班牙语的短篇与长篇脚本](https://openbmb.cn/blog/voxcpm2-voice-cloning-mac-short-longer-english-spanish) | OpenBMB | official | 0 |
+| 3.6 | [Biology won't fall to AI the way math did](https://bartkolendowski.com/writing/biology-is-not-math.html) | Hacker News | discovery | 0 |
+| 3.1 | [AI is making everything sound the same](https://thereader.mitpress.mit.edu/ai-is-making-everything-sound-the-same/) | Hacker News | discovery | 0 |
+| 3.1 | [Every "rogue AI" incident was prompted to go rogue](https://emeraldbook.org/news/dec-2526-2/) | Hacker News | discovery | 0 |
+| 3.1 | [2027 软件工厂架构指南：人均月产 300+ PR、45 分钟发一版，故障率降到五分之一](https://x.com/pvergadia/status/2137384063568847066) | @pvergadia | discovery | 0 |
 | 2.8 | [Progress on FlashProve: New features and improved efficiency](https://www.anthropic.com/research/progress-on-flashprove) | Anthropic | official | 1 |
-| 2.1 | [AI debt insurance cost surges to record level](https://www.ft.com/content/919bc3ef-13a5-41d0-8871-afe4666240de) | Hacker News | discovery | 0 |
-| 2.1 | [Things AI won't do in 2027](https://arnoldkling.substack.com/p/25-things-ai-wont-do-in-2027) | Hacker News | discovery | 0 |
-| 2.1 | [Nvidia's AI chips use 6–9% of world EUV capacity, up from 1% in 2023](https://epoch.ai/data-insights/nvidia-euv-capacity-share) | Hacker News | discovery | 0 |
-| 2.1 | [三个月手搓Python、JS、路由器固件和自制系统后，Flask作者摊牌：我年初彻底看错了，代码已不再是给人看的](https://lucumr.pocoo.org/2026/12/27/endings-and-beginnings/) | lucumr.pocoo.org | discovery | 0 |
-| 2.1 | [Japan's word of the year is 'gyurareru', a term for losing your job to AI](https://www.nippon.com/en/articles/-/58275) | Hacker News | discovery | 0 |
-| 2.1 | [Biology won't fall to AI the way math did](https://bartkolendowski.com/writing/biology-is-not-math.html) | Hacker News | discovery | 0 |
+| 2.8 | [Gemini Decision 2: A frontier decision model](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-decision-2/) | Google | official | 1 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [护航亿级业务！书生·玄鉴（AgentDoG）升级，构建自进化智能体安全屏障](https://www.shlab.org.cn/news/5444328) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
@@ -38,7 +42,3 @@
 | 1.1 | [FastGen-Causal PDD: Causal Parallel Decoding Distillation for Few-Step Autoregressive Video Generation](https://research.nvidia.com/labs/genair/causal-pdd/) | NVIDIA | primary | 0 |
 | 0.8 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 0.6 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
-| 0.6 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
-| 0.6 | [SmolSwarm: learning to collaborate through self-distillation](https://huggingface.co/blog/smolswarm) | Hugging Face | primary | 0 |
-| 0.6 | [Mapping the AI Evaluation Ecosystem: Expertise, Access and Openness](https://huggingface.co/blog/mapping-evaluation-ecosystem) | Hugging Face | primary | 0 |
-| 0.6 | [Hugging Face Memo Series](https://huggingface.co/blog/huggingface/hugging-face-memo-series-security) | Hugging Face | primary | 0 |
