@@ -123,7 +123,7 @@ a = {
  "sections": sections,
  "sources": {"main": {"title": "The Bitter Lesson", "publisher": "Rich Sutton", "date": "2019-03-13", "url": U},
              "more": [{"label": "Rodney Brooks 的回应：A Better Lesson（2019）", "url": RB}, {"label": "Deep Blue 的论文（2002）", "url": DB}, {"label": "Raj Reddy 讲当年的语音系统", "url": RR}, {"label": "Dwarkesh Patel 采访 Sutton（2025）", "url": DW}, {"label": "DeepMind 介绍 AlphaGo Zero（2017）", "url": AZ}],
-             "note": "这是一篇个人文章，不是论文，没有经过同行评审。原网页我们的工具打不开，内容是对照德州大学奥斯汀分校课程页的副本读的。Deep Blue 论文、Brooks 的回应、采访和语音资料，我们读的是节录，没有逐字读完。语音那一段来自当事人 Raj Reddy，他带的团队做了 Harpy、Hearsay-II 和 Dragon。“你可以怎么用”是本站的延伸。"},
+             "note": "这是一篇个人文章，不是论文，没有经过同行评审。原网页我们的工具打不开，内容来自德州大学奥斯汀分校课程页的副本；我们读到的是工具整理的要点和短句，没有逐字通读原文。Deep Blue 论文、Brooks 的回应、采访和语音资料，我们读的是节录，没有逐字读完。语音那一段来自当事人 Raj Reddy，他带的团队做了 Harpy、Hearsay-II 和 Dragon。“你可以怎么用”是本站的延伸。"},
  "claims": [{"text": c[0], "value": c[1], "source_url": c[4], "quote": c[2], "as_written": c[3]} for c in claims],
  "status": "published", "verified": False,
  "pipeline": {"tier": "primary", "writer": "论文精读"}
