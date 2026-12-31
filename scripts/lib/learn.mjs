@@ -27,7 +27,7 @@ const UI = {
     checked: c => `资料最近一次逐条核对：${c}。`, foot: "链接失效或者你有更好的资料，欢迎<a href=\"about.html#corrections\">告诉我们</a>。",
     chap: (n, k) => `第 ${n} 章 · ${k}`, main: "主线", side: "支线", stage: "关卡", lvAria: (n, t) => `第 ${n} 关：${t}`, nextLv: "下一关", lvMeta: (n, m) => `第 ${n} 关 · 约 ${m} 分钟`,
     starR: "读完", starQ: "自测全对", starP: "练手打卡", endTrack: "主线终点", sealT: n => `读完全部 ${n} 关，盖上通关印章`, sealP: n => `集齐 ${n} 颗星就是满星通关。`, comingNext: "接下来写",
-    nextStop: "下一站", coiTitle: "这份资料出自 Anthropic，本页由 Anthropic 的 Claude 参与整理", coiTag: "Anthropic 出品", allPaths: "全部方向", tagNo: n => `边做边学 ${n}`, who: "适合",
+    practice: "练手", nextStop: "下一站", coiTitle: "这份资料出自 Anthropic，本页由 Anthropic 的 Claude 参与整理", coiTag: "Anthropic 出品", allPaths: "全部方向", tagNo: n => `边做边学 ${n}`, who: "适合",
     hudMain: n => `主线 <i data-hud-main>0</i>/${n} 关`, goLesson: "开始闯关：第 1 关", goRes: "从第一站开始",
     rule: "<b>怎么拿星</b>每一关三颗星：<span>★ 读到课末尾</span><span>★ 自测题全部答对</span><span>★ 做完练手点“打卡”</span>。关卡不上锁，想先看哪关都行；进度只记在你自己的浏览器里。",
     inAria: "本页目录", inMain: "主", inN: n => `${n} 关`, resH: "支线：学完主线，接着看这些", resH0: "照着这些资料一站站学", resP: "按顺序从入门排到进阶，每份都是我们打开看过的。点开过的会点亮。",
@@ -44,7 +44,7 @@ const UI = {
     checked: c => `Resources last checked one by one: ${c}. `, foot: "Found a broken link or a better resource? <a href=\"about.html#corrections\">Tell us</a>.",
     chap: (n, k) => `Chapter ${n} · ${k}`, main: "Main track", side: "Side quest", stage: "Stage", lvAria: (n, t) => `Level ${n}: ${t}`, nextLv: "Next", lvMeta: (n, m) => `Level ${n} · ~${m} min`,
     starR: "Read to the end", starQ: "Quiz all correct", starP: "Practice done", endTrack: "End of the main track", sealT: n => `Finish all ${n} levels to earn the stamp`, sealP: n => `Collect all ${n} stars for a perfect clear.`, comingNext: "Coming next",
-    nextStop: "Next", coiTitle: "This resource is by Anthropic; this page was put together with help from Anthropic's Claude", coiTag: "By Anthropic", allPaths: "All paths", tagNo: n => `Learn by doing ${n}`, who: "For",
+    practice: "Try it", nextStop: "Next", coiTitle: "This resource is by Anthropic; this page was put together with help from Anthropic's Claude", coiTag: "By Anthropic", allPaths: "All paths", tagNo: n => `Learn by doing ${n}`, who: "For",
     hudMain: n => `Main <i data-hud-main>0</i>/${n}`, goLesson: "Start: level 1", goRes: "Start at stop 1",
     rule: "<b>How stars work</b>Three stars per level: <span>★ read to the end</span><span>★ answer every quiz question correctly</span><span>★ finish the practice task and check in</span>. Nothing is locked, so start anywhere; progress is stored only in your own browser.",
     inAria: "On this page", inMain: "M", inN: n => `${n} levels`, resH: "Side quests: after the main track, read these", resH0: "Work through these resources, stop by stop", resP: "Ordered from beginner to advanced. We opened and checked every one. The ones you open light up.",
@@ -259,7 +259,7 @@ export function detailHtml(g, { goals, groups = [] }) {
     <ol class="qm-path qm-path-s" data-path>${st.items.map((x, i) => { step++; const ext = x.kind === "ext";
       return `<li class="qm-lv qm-res" data-ref="${esc(x.key)}" style="--x:${SWAY[(i + 2) % SWAY.length]}">
       <a class="qm-node" href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""} aria-label="${esc(x.title)}"><b>${step}</b><i class="qm-ok" aria-hidden="true">✓</i><span class="qm-flag" aria-hidden="true">${U.nextStop}</span></a>
-      <a class="qm-card" href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""}><small><span class="lr-lab ${ext ? "lr-x" : "lr-site"}">${esc(x.label)}</span>${x.coi ? `<span class="lr-coi" title="${U.coiTitle}">${U.coiTag}</span>` : ""}</small><b>${esc(x.title)}${ext ? extIcon : ""}</b><p>${esc(x.why)}</p>${x.do ? `<p class="lr-do"><em>练手</em>${esc(x.do)}</p>` : ""}<small class="qm-meta">${esc(x.meta)}${x.proof ? ` · ${esc(x.proof)}` : ""}${x.paid ? ` · ${esc(x.paid)}` : ""}</small></a>
+      <a class="qm-card" href="${href(x)}"${ext ? ' target="_blank" rel="noopener"' : ""}><small><span class="lr-lab ${ext ? "lr-x" : "lr-site"}">${esc(x.label)}</span>${x.coi ? `<span class="lr-coi" title="${U.coiTitle}">${U.coiTag}</span>` : ""}</small><b>${esc(x.title)}${ext ? extIcon : ""}</b><p>${esc(x.why)}</p>${x.do ? `<p class="lr-do"><em>${U.practice}</em>${esc(x.do)}</p>` : ""}<small class="qm-meta">${esc(x.meta)}${x.proof ? ` · ${esc(x.proof)}` : ""}${x.paid ? ` · ${esc(x.paid)}` : ""}</small></a>
     </li>`; }).join("")}</ol>
   </section>`).join("");
   return `<link rel="stylesheet" href="{{BASE}}assets/learn.css">
