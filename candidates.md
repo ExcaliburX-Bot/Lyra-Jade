@@ -1,16 +1,19 @@
-# 候选清单（2026-12-31 00:46 UTC）
+# 候选清单（2026-12-31 07:35 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 4.9 | [OpenAI 公开 GPT-6.3 Astra 音效实战：用 GPT-6.3 Astra 配新音效模型，附空间站等 3 个案例全套提示词](https://developers.openai.com/blog/how-to-make-your-3d-worlds-sound-better) | OpenAI | official | 0 |
-| 4.6 | [Frontier intelligence, without the frontier price tag](https://microsoft.ai/news/mai-2026-year-in-review/) | Microsoft AI | official | 0 |
+| 5.9 | [Open Interaction Lab 开源 Interax：实时语音交互 Agent Harness，边说边出初稿、随时打断改方向](https://open-interaction-lab.github.io/blog/interax/) | open-interaction-lab.github.io | official | 0 |
+| 5.9 | [Sabi 发布全球首款非接触式脑电芯片 Nimbus-1：隔着头发留住 93% 信号，9 个月一次流片成功](https://sabi.com/blog/nimbus-1) | sabi.com | official | 0 |
+| 5.4 | [Lodge Labs 开源 Palantir Foundry 平替底座 Lodge：把散落各处的表格和系统建成可追溯对象](https://github.com/lodge-data/lodge) | GitHub | primary | 0 |
 | 3.7 | [How AI Agents are Transforming Healthcare / Dhruv Parthasarathy, Commure](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/how_ai_agents_are_transforming_healthcare_dhruv_parthasarathy_commure) | Latent Space | discovery | 0 |
+| 3.1 | [《纽约时报》曝 SpaceX 蒸馏 Claude 训练 Grok 一年多：数百人参与，每月却收 Anthropic 31 亿美元算力费](https://xiaohu.ai/article/spacex-distill-claude/) | 小互 | discovery | 0 |
+| 3.1 | [Sam Rose 公开 24 条交互式可视化文章避坑指南：少用 rAF、把动画交给 GPU，连图表库都不用装](https://x.com/samwho/status/2138314134546440269) | @samwho | discovery | 0 |
 | 3.1 | [Nobody asked for this AI future](https://www.natesilver.net/p/nobody-asked-for-this-ai-future) | Hacker News | discovery | 0 |
-| 3.1 | [SpaceX covertly used Anthropic AI to train Grok](https://www.nytimes.com/2026/12/30/technology/ai-elon-musk-spacex-anthropic-openai.html) | Hacker News | discovery | 0 |
 | 2.9 | [一句提示词做不出能上线的界面：Konvert 创始人公开用 Claude 做产品的 13 步，一个主屏就磨了两天](https://x.com/hewarsaber/status/2137597329800593723) | @hewarsaber | discovery | 0 |
 | 2.9 | [Show HN: Trapman – Endless honeypot maze for AI attack agents like ARTEX](https://github.com/colombo-77/trapman) | Hacker News | discovery | 0 |
-| 2.6 | [AI artist crash: Spotify biggest AI acts lost 68% of their listeners in 6 months](https://soullessmusic.com/articles/biggest-ai-artists-december-2026) | Hacker News | discovery | 0 |
+| 2.6 | [SpaceX covertly used Anthropic AI to train Grok](https://www.nytimes.com/2026/12/30/technology/ai-elon-musk-spacex-anthropic-openai.html) | Hacker News | discovery | 0 |
 | 2.4 | [🚨 MUSE LAUNCH ALERT🚨](https://x.com/alexandr_wang/status/2133593743634870667) | @alexandr_wang | official | 0 |
+| 2.1 | [AI artist crash: Spotify biggest AI acts lost 68% of their listeners in 6 months](https://soullessmusic.com/articles/biggest-ai-artists-december-2026) | Hacker News | discovery | 0 |
 | 2.1 | [American companies must protect 'open-weight' AI from regulatory capture](https://fortune.com/2026/12/26/open-weight-ai-regulatory-capture-trace-act-safe-ai-act/) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
@@ -35,4 +38,3 @@
 | 0 | [带队三年后，DeepMind可解释性负责人Neel Nanda辞职加入METR：靠思维链监控AI的窗口只剩6到12个月](https://xnews.qiaomu.ai/a/neel-nanda-resigns-deepmind-metr) | 乔木 X News | discovery | 0 |
 | 0 | [AI companies said the quiet part out loud](https://coryalthoff.com/essays/ai-companies-finally-said-the-quiet-part-out-loud) | Hacker News | discovery | 0 |
 | 0 | [If AI takes all the jobs, what will people do all day?](https://www.economist.com/interactive/christmas-specials/2026/12/17/if-ai-takes-all-the-jobs-what-will-people-do-all-day) | Hacker News | discovery | 0 |
-| 0 | [🔬 A GPU for Biology — Adrian Veres & Sam Sinai, Dyno Therapeutics](https://latent.space/p/dyno) | Latent Space | discovery | 0 |
