@@ -5,7 +5,7 @@ import fs from "node:fs";
 
 const CJK = /[\u4e00-\u9fff]/;
 /* 这些字段在两边必须完全一样；kind（资料类型）在渲染时换成英文，所以也留中文 */
-const SAME = new Set(["k", "url", "ref", "lang", "lesson", "goal", "page", "series", "learn", "coi", "checked", "lessons", "papers", "see", "g", "kind", "type", "impact", "effort", "p", "items_k"]);
+const SAME = new Set(["k", "url", "ref", "lang", "lesson", "goal", "page", "series", "learn", "coi", "checked", "lessons", "papers", "see", "g", "kind", "type", "impact", "effort", "p", "items_k", "id", "to"]);
 /* 这些字段两边可以不一样：自动链接认的写法、英文名、说明 */
 const FREE = new Set(["match", "en", "note", "cfg"]);
 function shape(zh, en, p = "") {
@@ -28,7 +28,7 @@ const leftovers = (o, p = "", out = []) => {
   return out;
 };
 
-for (const [zhF, enF] of [["content/learn.json", "content/learn.en.json"], ["content/tutorials.json", "content/tutorials.en.json"], ["content/glossary.json", "content/glossary.en.json"]]) {
+for (const [zhF, enF] of [["content/learn.json", "content/learn.en.json"], ["content/tutorials.json", "content/tutorials.en.json"], ["content/glossary.json", "content/glossary.en.json"], ["content/skills.json", "content/skills.en.json"]]) {
   test(`${enF}：和 ${zhF} 同结构，没有残留中文`, () => {
     const zh = read(zhF), en = read(enF);
     shape(zh, en);
