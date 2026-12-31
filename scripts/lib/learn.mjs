@@ -20,7 +20,7 @@ const UI = {
     nLes: n => `${n} 课`, nRes: n => `${n} 份资料`, min: m => `约 ${m} 分钟`, goalKind: t => `方向 · ${t}`, newHere: "第一次来？", notStarted: "还没开始", next: "下一步",
     eyebrow: "边做边学", stats: (g, l, r) => `${g} 个方向 · ${l} 课本站课程 · ${r} 份精选资料`, h1: "想学什么？<em>挑一个方向</em>，照着学、跟着做。",
     lede: "每个方向先是我们自己写的课：一课只教一件事，有练手和自测；再往下是一份份打开核对过的官方文档、开源教程和论文精读，从入门排到进阶。不放新闻。学过的会打勾，只记在你自己的浏览器里。",
-    gloss: "概念小词典", glossDesc: "Token、上下文、MCP、蒙版……看不懂的词先来这里查，每个都告诉你在哪一课学透", glossN: n => `${n} 个词 →`,
+    toTree: "直接看技能树 ↓", gloss: "概念小词典", glossDesc: "Token、上下文、MCP、蒙版……看不懂的词先来这里查，每个都告诉你在哪一课学透", glossN: n => `${n} 个词 →`,
     resume: "继续闯关 →", tocAria: "学习方向目录", clearAria: "主线通关", seal: "通关", mainN: n => `主线 ${n} 关`, sep: "、",
     courses: "本站系列课", coursesDesc: "我们自己写的课，一课只教一件事，每套都放在对应方向的最前面。", seriesMeta: (n, g) => `${n} 课 · ${g}`,
     papers: "只想读懂原理？", papersDesc: n => `论文精读按 ${n} 条主线排好了顺序，从词向量一路读到推理模型。`, trackName: t => t.zh, trackDone: (d, n) => `${d} / ${n} 篇已精读`,
@@ -37,7 +37,7 @@ const UI = {
     nLes: n => `${n} lesson${n === 1 ? "" : "s"}`, nRes: n => `${n} resource${n === 1 ? "" : "s"}`, min: m => `~${m} min`, goalKind: t => `Path · ${t}`, newHere: "New here?", notStarted: "Not started", next: "Next",
     eyebrow: "Learn by doing", stats: (g, l, r) => `${g} paths · ${l} lessons by us · ${r} hand-picked resources`, h1: "What do you want to learn? <em>Pick a path</em>, then learn by doing.",
     lede: "Each path starts with lessons we wrote ourselves: one lesson teaches one thing, with a practice task and a quiz. Below them are official docs, open-source tutorials and paper deep dives that we opened and checked one by one, ordered from beginner to advanced. No news. What you finish gets a tick, stored only in your own browser.",
-    gloss: "Glossary", glossDesc: "Tokens, context, MCP, masks… look up any term here, with a pointer to the lesson that teaches it", glossN: n => `${n} terms →`,
+    toTree: "Jump to the skill tree ↓", gloss: "Glossary", glossDesc: "Tokens, context, MCP, masks… look up any term here, with a pointer to the lesson that teaches it", glossN: n => `${n} terms →`,
     resume: "Continue →", tocAria: "Learning paths", clearAria: "Main track complete", seal: "CLEAR", mainN: n => `Main track · ${n} levels`, sep: ", ",
     courses: "Our lesson series", coursesDesc: "Lessons we wrote ourselves. Each teaches one thing, and each series sits at the top of its path.", seriesMeta: (n, g) => `${n} lessons · ${g}`,
     papers: "Just want the theory?", papersDesc: n => `Our paper deep dives are ordered along ${n} tracks, from word vectors all the way to reasoning models.`, trackName: t => t.en || t.zh, trackDone: (d, n) => `${d} / ${n} read closely`,
@@ -187,7 +187,7 @@ const no = n => String(n).padStart(2, "0");
 const counts = g => [g.nLessons ? U.nLes(g.nLessons) : "", g.nRes ? U.nRes(g.nRes) : ""].filter(Boolean).join(" · ");
 const refs = g => esc(g.flat.map(x => x.key).join(" "));
 
-export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0, start = null } = {}) {
+export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0, start = null, tree = "" } = {}) {
   const G = groupGoals(goals, groups);
   const nRes = goals.reduce((s, g) => s + g.nRes, 0), nLes = goals.reduce((s, g) => s + g.nLessons, 0);
   const series = goals.flatMap(g => g.course.map(s => ({ s, g })));
@@ -197,9 +197,11 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
     <div class="lr-eyebrow"><span>${U.eyebrow}</span><i></i><span>${U.stats(goals.length, nLes, nRes)}</span></div>
     <h1>${U.h1}</h1>
     <p class="lr-lede">${U.lede}</p>
+    ${tree ? `<a class="sk-jump" href="#skills">${U.toTree}</a>` : ""}
   </header>
   ${glossary ? `<a class="lr-gl" href="glossary.html"><b>${U.gloss}</b><span>${U.glossDesc}</span><em>${U.glossN(glossary)}</em></a>` : ""}
   ${start?.steps?.length ? startHtml(start, goals) : ""}
+  ${tree}
   <div class="lr-resume" data-resume hidden><span class="lr-resume-i" aria-hidden="true">★</span><div><b data-resume-t></b><small data-resume-s></small></div><a class="btn lr-next" data-resume-go href="#">${U.resume}</a></div>
   <nav class="lr-toc" aria-label="${U.tocAria}">${G.map(gr => `<div class="lr-toc-g">
     <a class="lr-toc-h" href="#g-${esc(gr.k)}"><b>${esc(gr.title)}</b>${gr.desc ? `<small>${esc(gr.desc)}</small>` : ""}</a>
@@ -227,7 +229,7 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
   </section>` : ""}
   <p class="lr-foot">${checked ? U.checked(esc(checked)) : ""}${U.foot}</p>
 </div>
-<script defer src="{{BASE}}assets/learn.js"></script>`;
+<script defer src="{{BASE}}assets/learn.js"></script>${tree ? '\n<script defer src="{{BASE}}assets/skills.js"></script>' : ""}`;
 }
 
 /* 关卡地图里的课名去掉「做视频第 2 课：」这样的前缀，节点旁边已经写了第几关 */

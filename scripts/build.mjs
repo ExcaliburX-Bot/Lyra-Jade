@@ -21,6 +21,7 @@ import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
 import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
 import { deepDiveNames, linkDeepDives } from "./lib/deep-dive-links.mjs";
+import { loadSkills, skillProblems, skillTreeHtml } from "./lib/skills.mjs";
 import { setLearnLang, startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -111,6 +112,9 @@ const GLOSS = loadGlossary(path.join(ROOT, "content/glossary.json"));
 for (const m of glossaryProblems(GLOSS, { articles })) console.warn(`概念小词典：${m}`);
 const GLOSS_LINK = glossLinker(GLOSS);
 for (const m of startProblems(LEARN_RAW.start, { articles, goals: LEARN_RAW.goals })) console.warn(`边做边学：${m}`);
+/* 技能树（content/skills.json）：learn.html 上的一段，见 scripts/lib/skills.mjs */
+const SKILLS = loadSkills(path.join(ROOT, "content/skills.json")), SKILLS_EN = loadSkills(path.join(ROOT, "content/skills.en.json"));
+for (const m of skillProblems(SKILLS, { goals: LEARN_RAW.goals, series: SERIES_RAW })) console.warn(`技能树：${m}`);
 /* 边做边学英文版：content/learn.en.json、tutorials.en.json、glossary.en.json 和中文版同结构，只是文字是英文（结构一致由 test/learn-en.test.mjs 检查）。
    课和论文精读有英文版就链英文页；还没翻的链回中文页，并标「In Chinese」 */
 const LEARN_RAW_EN = loadLearn(path.join(ROOT, "content/learn.en.json"));
@@ -187,8 +191,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "quest.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|quest\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "skills.js", "quest.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|skills\.js|quest\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -416,7 +420,7 @@ if (LEARN.length) {
   const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
     return { k: t.k, zh: t.zh, en: t.en, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
   const ldata = { ...zh.data, section: "learn" };
-  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start }), data: ldata });
+  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start, tree: skillTreeHtml(SKILLS, LEARN, { groups: LEARN_RAW.groups }) }), data: ldata });
   for (const g of LEARN) render(LANGS.zh, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · 边做边学 · ${SITE_NAME}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN, groups: LEARN_RAW.groups }), data: ldata });
   setFigLang("zh");
   if (GLOSS.terms.length) render(LANGS.zh, { page: "glossary.html", depth: 0, title: `概念小词典 · 边做边学 · ${SITE_NAME}`, desc: `看不懂的 AI 词，先来这里查：${GLOSS.terms.length} 个词，每个都有一句话解释、打个比方，和在哪一课学透。`, main: glossaryHtml(GLOSS, { articles }), data: ldata });
@@ -424,7 +428,7 @@ if (LEARN.length) {
   if (LEARN_EN_ON) {
     const edata = { ...en.data, section: "learn" };
     setLearnLang("en"); setFigLang("en");
-    render(LANGS.en, { page: "learn.html", depth: 0, title: `Learn by doing · ${LANGS.en.titleTail}`, desc: "What do you want to learn? Making images and video, coding with AI, putting AI to work… Each path starts with our own lessons, then official docs, open-source tutorials and paper deep dives we checked one by one. No news.", main: learnListing(LEARN_EN, { groups: LEARN_RAW_EN.groups, paperTracks, checked: LEARN_RAW_EN.checked, glossary: GLOSS_EN.terms.length, start: LEARN_RAW_EN.start }), data: edata });
+    render(LANGS.en, { page: "learn.html", depth: 0, title: `Learn by doing · ${LANGS.en.titleTail}`, desc: "What do you want to learn? Making images and video, coding with AI, putting AI to work… Each path starts with our own lessons, then official docs, open-source tutorials and paper deep dives we checked one by one. No news.", main: learnListing(LEARN_EN, { groups: LEARN_RAW_EN.groups, paperTracks, checked: LEARN_RAW_EN.checked, glossary: GLOSS_EN.terms.length, start: LEARN_RAW_EN.start, tree: skillTreeHtml(SKILLS_EN, LEARN_EN, { groups: LEARN_RAW_EN.groups, lang: "en" }) }), data: edata });
     for (const g of LEARN_EN) render(LANGS.en, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · Learn by doing · ${LANGS.en.titleTail}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN_EN, groups: LEARN_RAW_EN.groups }), data: edata });
     if (GLOSS_EN.terms.length) render(LANGS.en, { page: "glossary.html", depth: 0, title: `Glossary · Learn by doing · ${LANGS.en.titleTail}`, desc: `Stuck on an AI term? ${GLOSS_EN.terms.length} terms, each with a one-line definition, an everyday comparison, and the lesson that teaches it.`, main: glossaryHtml(GLOSS_EN, { articles: enLearnArticles, lang: "en", hrefOf: enHref }), data: edata });
     setLearnLang("zh"); setFigLang("zh");
