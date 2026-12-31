@@ -1,16 +1,22 @@
-# 候选清单（2026-12-31 07:35 UTC）
+# 候选清单（2026-12-31 15:53 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 5.9 | [Open Interaction Lab 开源 Interax：实时语音交互 Agent Harness，边说边出初稿、随时打断改方向](https://open-interaction-lab.github.io/blog/interax/) | open-interaction-lab.github.io | official | 0 |
-| 5.9 | [Sabi 发布全球首款非接触式脑电芯片 Nimbus-1：隔着头发留住 93% 信号，9 个月一次流片成功](https://sabi.com/blog/nimbus-1) | sabi.com | official | 0 |
-| 5.4 | [Lodge Labs 开源 Palantir Foundry 平替底座 Lodge：把散落各处的表格和系统建成可追溯对象](https://github.com/lodge-data/lodge) | GitHub | primary | 0 |
-| 3.7 | [How AI Agents are Transforming Healthcare / Dhruv Parthasarathy, Commure](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/how_ai_agents_are_transforming_healthcare_dhruv_parthasarathy_commure) | Latent Space | discovery | 0 |
-| 3.1 | [《纽约时报》曝 SpaceX 蒸馏 Claude 训练 Grok 一年多：数百人参与，每月却收 Anthropic 31 亿美元算力费](https://xiaohu.ai/article/spacex-distill-claude/) | 小互 | discovery | 0 |
-| 3.1 | [Sam Rose 公开 24 条交互式可视化文章避坑指南：少用 rAF、把动画交给 GPU，连图表库都不用装](https://x.com/samwho/status/2138314134546440269) | @samwho | discovery | 0 |
-| 3.1 | [Nobody asked for this AI future](https://www.natesilver.net/p/nobody-asked-for-this-ai-future) | Hacker News | discovery | 0 |
-| 2.9 | [一句提示词做不出能上线的界面：Konvert 创始人公开用 Claude 做产品的 13 步，一个主屏就磨了两天](https://x.com/hewarsaber/status/2137597329800593723) | @hewarsaber | discovery | 0 |
+| 5.4 | [The new Grok model is now exceeding all publicly released frontier models on some real-world Tesla/SpaceX engineering benchmarks and keeps getting better.](https://x.com/elonmusk/status/2138440381725319215) | @elonmusk | official | 0 |
+| 5.4 | [Open Interaction Lab 开源 Interax：实时语音交互 Agent Harness，边说边出初稿、随时打断改方向](https://open-interaction-lab.github.io/blog/interax/) | open-interaction-lab.github.io | official | 0 |
+| 5.4 | [Sabi 发布全球首款非接触式脑电芯片 Nimbus-1：隔着头发留住 93% 信号，9 个月一次流片成功](https://sabi.com/blog/nimbus-1) | sabi.com | official | 0 |
+| 4.9 | [Lodge Labs 开源 Palantir Foundry 平替底座 Lodge：把散落各处的表格和系统建成可追溯对象](https://github.com/lodge-data/lodge) | GitHub | primary | 0 |
+| 4.6 | [You can hand off your Claude Code and Codex sessions now to Perplexity CLI with all history and context porting over. https://t.co/tHGqAio9fl](https://x.com/AravSrinivas/status/2138374730969432177) | @AravSrinivas | official | 0 |
+| 4.1 | [Qwen-Audio-4-Live](https://www.qwencloud.com/models/qwen-audio-4-live) | Qwen | primary | 2 |
+| 3.4 | [腾讯开源 Joi C1 实时数字人：单张 4090 跑出 29 FPS，全双工对话拿下五项第一](https://xiaohu.ai/article/tencent-joi-c1/) | 小互 | discovery | 0 |
+| 3.3 | [My entire design process (13 steps)](https://x.com/hewarsaber/status/2137597329800593723) | @hewarsaber | discovery | 1 |
+| 3.2 | [How AI Agents are Transforming Healthcare / Dhruv Parthasarathy, Commure](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/how_ai_agents_are_transforming_healthcare_dhruv_parthasarathy_commure) | Latent Space | discovery | 0 |
+| 3.1 | [Sri Lankan 'academy' trains hundreds to flood Britain with AI-generated hate](https://www.tamilguardian.com/content/sri-lankan-academy-continues-training-hundreds-spread-racist-ai-content-britain-despite) | Hacker News | discovery | 0 |
+| 3.1 | [California outlaws free AI tools that won't tag your pictures](https://reclaimthenet.org/california-outlaws-ai-tools-without-image-tagging) | Hacker News | discovery | 0 |
+| 3 | [I see lots of people trying to create interactive/visual blog posts, which has become easier in the era of AI. But there's a tonne of rookie mistakes being made. This thread is a bunch of goodies for](https://x.com/samwho/status/2138314134546440269) | @samwho | discovery | 1 |
 | 2.9 | [Show HN: Trapman – Endless honeypot maze for AI attack agents like ARTEX](https://github.com/colombo-77/trapman) | Hacker News | discovery | 0 |
+| 2.6 | [《纽约时报》曝 SpaceX 蒸馏 Claude 训练 Grok 一年多：数百人参与，每月却收 Anthropic 31 亿美元算力费](https://xiaohu.ai/article/spacex-distill-claude/) | 小互 | discovery | 0 |
+| 2.6 | [Nobody asked for this AI future](https://www.natesilver.net/p/nobody-asked-for-this-ai-future) | Hacker News | discovery | 0 |
 | 2.6 | [SpaceX covertly used Anthropic AI to train Grok](https://www.nytimes.com/2026/12/30/technology/ai-elon-musk-spacex-anthropic-openai.html) | Hacker News | discovery | 0 |
 | 2.4 | [🚨 MUSE LAUNCH ALERT🚨](https://x.com/alexandr_wang/status/2133593743634870667) | @alexandr_wang | official | 0 |
 | 2.1 | [AI artist crash: Spotify biggest AI acts lost 68% of their listeners in 6 months](https://soullessmusic.com/articles/biggest-ai-artists-december-2026) | Hacker News | discovery | 0 |
@@ -27,7 +33,6 @@
 | 1.1 | [“端砚·曜灵”钙钛矿光伏阵列（SageHelioX）：九大智能体贯通钙钛矿研发全链条，推动光电技术加速迭代](https://www.shlab.org.cn/news/5444333) | 上海人工智能实验室 | primary | 0 |
 | 1.1 | [书生接力陶哲轩，上海AI实验室解决矩阵补全问题](https://www.shlab.org.cn/news/5444329) | 上海人工智能实验室 | primary | 0 |
 | 1.1 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
-| 1.1 | [书生·端砚科研共创计划即日启动 / 欢迎申请](https://www.shlab.org.cn/news/5444330) | 上海人工智能实验室 | primary | 0 |
 | 0.8 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 0.6 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
 | 0.6 | [Adding segmentation and text-free pointing to vLLM for Molmo 3](https://huggingface.co/blog/allenai/molmo3-vllm) | Hugging Face | primary | 0 |
@@ -37,4 +42,3 @@
 | 0 | [三个月解出三道千禧年难题，OpenAI攻克BSD猜想，MIT数学家次日凌晨完成Lean验真](https://xnews.qiaomu.ai/a/openai-bsd-conjecture-proof) | 乔木 X News | discovery | 0 |
 | 0 | [带队三年后，DeepMind可解释性负责人Neel Nanda辞职加入METR：靠思维链监控AI的窗口只剩6到12个月](https://xnews.qiaomu.ai/a/neel-nanda-resigns-deepmind-metr) | 乔木 X News | discovery | 0 |
 | 0 | [AI companies said the quiet part out loud](https://coryalthoff.com/essays/ai-companies-finally-said-the-quiet-part-out-loud) | Hacker News | discovery | 0 |
-| 0 | [If AI takes all the jobs, what will people do all day?](https://www.economist.com/interactive/christmas-specials/2026/12/17/if-ai-takes-all-the-jobs-what-will-people-do-all-day) | Hacker News | discovery | 0 |
