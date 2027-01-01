@@ -1,7 +1,7 @@
-"""教程系列「写好提示词」第 1 课：说清要求（要什么、给什么材料、怎样算做完）；第 2 课：给它看例子；第 3 课：“一步步想”还要不要说。
+"""教程系列「写好提示词」第 1 课：说清要求（要什么、给什么材料、怎样算做完）；第 2 课：给它看例子；第 3 课：“一步步想”还要不要说；第 4 课：存成模板。
 依据微软 Copilot、Google、Anthropic、OpenAI 四家的官方提示词文档，和一篇讲“要求没写清楚会怎样”的论文重写。
-运行：python3 tools/tutorial/mk_prompt_basics.py → content/articles/tut-prompt-{clear,examples,steps}.json
-配图：tools/plain/prompt_clear.py、prompt_examples.py、prompt_steps.py。示例提示词都是本站写的示意。"""
+运行：python3 tools/tutorial/mk_prompt_basics.py → content/articles/tut-prompt-{clear,examples,steps,template}.json
+配图：tools/plain/prompt_clear.py、prompt_examples.py、prompt_steps.py、prompt_template.py。示例提示词都是本站写的示意。"""
 import os, sys, json
 ROOT = os.environ.get("LYRA_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "paper"))
@@ -274,3 +274,87 @@ c = {
  "readMinutes": 8, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}}
 json.dump(c, open(os.path.join(ROOT, "content/articles", c["slug"] + ".json"), "w"), ensure_ascii=False, indent=2)
 print("ok", c["slug"], len(c["title"]), len(c["summary"]), len(c["ai_summary"].replace(" ", "")))
+
+# ───────────────────────── 第 4 课 ─────────────────────────
+TP = "https://arxiv.org/abs/2504.02052"
+OD = "https://developers.openai.com/api/docs/guides/prompting"
+PJ = "https://help.openai.com/en/articles/10169521-projects-in-chatgpt"
+GM = "https://support.google.com/gemini/answer/15235603?hl=en"
+CP = "https://support.claude.com/en/articles/10185728-what-are-projects"
+
+sections4 = [
+ {"h": "为什么要存起来", "blocks": [
+  P("上个星期，你花了十分钟，终于把话说清楚了，AI 也做得很好。这个星期又要做同一件事。你翻不到那次对话，只好从头再写一遍，还漏了两句。"),
+  PL(P("把那段话存下来，**不变的留着，会变的挖成空格**，这就是模板。下次只填空格，不用重新想。"),
+     "请假条", "学校的请假条是印好的。你只要填名字、日期和原因。没有人每次都从“尊敬的老师”开始想。", "ptm-form"),
+ ]},
+ {"h": "照着做：三步变成模板", "blocks": [
+  FIG(type="steps", title="从用过的那一段开始", subtitle="示意：本站整理", steps=[
+      {"name": "找一段已经好用的", "tool": "不要凭空写", "desc": "翻出一次做得满意的对话。你后来补的那几句“再短一点”“先写日期”，也一起写进去"},
+      {"name": "把会变的挖空", "tool": "用【】框起来", "desc": "名字、日期、原文、给谁看。空格里写明要填什么，写【信的全文】，不要只写【内容】"},
+      {"name": "拿另一件事试一次", "tool": "换掉所有空格", "desc": "第一件事做得好，也许是碰巧。换一件还好，才算做成了"}]),
+  P("举个例子。银行、学校、物业常常寄信来，写得很长，看不懂。这一份模板，每封信都能用："),
+  FIG(type="code", title="模板：帮我看懂这封信", subtitle="示意：本站写的示例提示词", lang="text",
+      code="【信的全文】\n（先删掉姓名、账号、证件号）\n\n###\n\n请读上面这封信，告诉我：\n1. 它要我做什么\n2. 最晚哪一天\n3. 要不要付钱，多少\n4. 不做会怎样\n\n每条最多两句，\n用我奶奶也听得懂的话。\n信里没写的，就写“没写”。\n\n我的情况：【一句话】"),
+  P("你会发现，这里的要求放在信的**后面**。第 1 课说，先讲要什么，再放材料；短的时候这样很好。材料很长的时候，就把要求放到最后。慕尼黑工业大学的人研究过真的在用的模板，也发现长材料后面再说要求，AI 比较不会走样。"),
+ ]},
+ {"h": "存在哪里", "blocks": [
+  FIG(type="table", title="四个可以放的地方", subtitle="本站整理，依据各家帮助中心，2026-12-31 查", columns=["放哪里", "适合什么"],
+      rows=[["自己的备忘录", "所有模板都先存一份。换哪家 AI 都能用"], ["ChatGPT 的项目", "同一件事常常做，还有固定的文件要一起看"], ["Gemini 的 Gem", "一个固定的小帮手，点开就用"], ["Claude 的项目或技能", "项目放一件事的资料；技能放一种固定的做法"]]),
+  PL(P("为什么第一份要放在自己的备忘录？因为别人的地方会变。OpenAI 原来有一个给程序员存提示词的功能，公告说 2026 年 11 月 30 日关掉，请大家把提示词放进自己的代码里。**工具会换，那段字是你的。**"),
+     "贴在冰箱上的食谱", "你把汤的做法贴在朋友家的冰箱上。有一天朋友搬家，冰箱也不见了。自己的本子上抄一份，在哪里都能煮。", "ptm-notebook"),
+  P("每一份写三样就好：名字、什么时候用、上次改是哪一天。名字写“看懂一封信”，不要写“模板 3”。"),
+ ]},
+ {"h": "常见的坑", "blocks": [
+  PL(P("最常见的一个：**空格没有换干净**。上次的名字、上次的日期，还留在里面。AI 不知道那是旧的，会当真。"),
+     "去年的请帖", "你拿去年的生日请帖改一改，寄出去了。名字改了，日期忘了改。那一天，没有人来。", "ptm-invite"),
+  LI("**越补越长。**每次出错就加一句，半年后变成一整页，有的话还互相打架。每隔一阵子，删掉几句试试看。",
+     "**分享的时候，把私事也送出去了。**在 ChatGPT 分享一个项目，别人看得到里面的文件，还能下载。分享前先看一遍。",
+     "**换了新的 AI，不再试一次。**旧模板里有些话，是为了补旧 AI 的毛病。像上一课讲的“一步步想”，新的可能已经不需要。",
+     "**把别人的模板整份搬来。**网上的“万能模板”不知道你的事。看它怎么分段，内容写你自己的。"),
+ ]},
+ {"h": "什么时候不用做模板", "blocks": [
+  LI("**只做一次的事。**直接说清楚就好。",
+     "**还没有做成功过的事。**先把它做好一次，再存。",
+     "**聊天、想点子。**每次都一样，就不好玩了。"),
+  P("一个简单的办法：**同一件事做到第三次，再存成模板。**这是本站的建议，不是哪一家的规定。"),
+ ]},
+ {"h": "卡住时：直接发给 AI 的几句话", "blocks": [
+  {"say": {"title": "本站按这一课写的示例，【】里换成你自己的", "items": [
+    {"when": "刚做好一件事，想存下来", "text": "这次做得很好，我以后还会用。请把我们这次说的要求合成一段模板：不变的照写，会变的用【】框起来，写明要填什么。我中间改过的要求也要放进去。不要加我没说过的。最后列出有哪几个空格，各举一个例子。"},
+    {"when": "模板越来越长了", "text": "这是我用了很久的模板：【贴上】。请先不要改。告诉我：哪几句意思重复？哪几句互相打架？哪几句拿掉可能也没差？每句说一个理由。我决定以后，你再给我短的那一版。"},
+    {"when": "怕忘了换空格", "text": "开始以前，请先检查我填的东西：有没有还留着【】的？有没有名字、日期、金额前后对不上，像是上次留下来的？有就先问我，没有就直接做。下面是我填好的：【贴上】"}]}},
+ ]},
+ {"h": "练手和自测", "blocks": [
+  CO("takeaway", "练手：做出你的第一份模板", "想一件你这个月做了三次以上的事：回同一种信、写每周的小结、给孩子出练习题。找出做得最好的那一次，照三步改成模板，存进备忘录，写上名字和今天的日期。明天拿另一件真的事试一次。要是还得补一句话，就把那句话也写进去。"),
+  QZ("哪一件事，最值得存成模板？",
+     ["给朋友想一个只用一次的生日惊喜", "还没试过、不知道行不行的做法", "每个星期五都要写的班级小结"], 2,
+     "常常做，每次只换一点点，最适合。只做一次的，或者还没做成功过的，先不用存。"),
+  QZ("空格怎么写最好？",
+     ["【信的全文，先删掉账号】", "【内容】", "【1】"], 0,
+     "写明要填什么，过三个月你自己也看得懂，交给别人也用得上。"),
+  QZ("你用旧模板写通知，AI 写出了上个月的日期。最可能是为什么？",
+     ["AI 不会看日历", "空格没有换干净，上次的日期还在里面", "模板太短了"], 1,
+     "它看到什么就当真。发出去以前，先看一遍有没有上次留下来的东西。"),
+  CO("note", "四课合起来，只有四句话", "说清楚要什么、给什么材料、怎样算做完。说不清的，给它看例子。会先想的 AI 不用催，给它一个检查的办法。做好了，就存下来。"),
+ ]},
+]
+
+d = {
+ "slug": "tut-prompt-template", "category": "tutorial", "publisher": "OpenAI · Google · Anthropic · TUM", "date": "2026-12-31",
+ "title": "提示词第 4 课：写好的那一段，存成模板下次再用",
+ "summary": "好不容易把话说清楚了，下次又要从头写。这一课教你三步把一段好用的提示词变成填空题：不变的留着，会变的挖空，再拿另一件事试一次。也讲存在哪里才不会不见，和最常见的坑：上次的日期忘了换。",
+ "ai_summary": "这一课教你把用过的好提示词变成模板：先找一段已经做成功的，把会变的部分用括号挖空并写明要填什么，再拿另一件事试一次。示范是一份“帮我看懂这封信”的模板，长材料放前面，要求放后面。存放的地方可以是 ChatGPT 项目、Gemini 的 Gem、Claude 的项目或技能，但自己的备忘录要先留一份，因为 OpenAI 就关掉过一个存提示词的功能。常见的坑有空格没换干净、越补越长、分享时带出私事。课末有练手和三道自测题，并把四课合成四句话。",
+ "brief": ["从一段已经好用的提示词开始，不变的留着，会变的用【】挖空。",
+           "空格里写明要填什么；换一件事再试一次，才算做成。",
+           "先存一份在自己的备忘录，工具会换，字是你的。",
+           "用以前看一遍，上次的名字和日期有没有换干净。"],
+ "tutorial": {"series": "prompt-basics", "level": "入门"},
+ "sections": sections4,
+ "sources": {"main": {"title": "From Prompts to Templates: A Systematic Prompt Template Analysis for Real-world LLMapps", "publisher": "慕尼黑工业大学（FSE 2025）", "date": "2025-04-07", "url": TP},
+             "more": [{"label": "OpenAI：Prompting（停用存提示词的功能）", "url": OD}, {"label": "OpenAI 帮助中心：ChatGPT 的项目", "url": PJ}, {"label": "Google：怎么写 Gem 的说明", "url": GM}, {"label": "Anthropic：说明、项目和技能各放什么", "url": CP}],
+             "note": "本课依据一篇研究和三家的官方帮助页重写，查阅日期是 2026-12-31。研究只读了摘要和节录；它看的是开发者写在程序里的模板，不是一般人的备忘录，“要求放在长材料后面”只在两个模型上比过。各家的功能和名字常常改，以它们的帮助中心为准。模板、两张图表和“做到第三次再存”是本站写的。利益相关说明：本课引用了 Anthropic 的帮助文档；本站由 Anthropic 的 Claude 参与整理。"},
+ "claims": [claim("OpenAI 关掉接口里存提示词功能的日期", "November 30, 2026", OD, "v1/prompts is scheduled to shut down on November 30, 2026", "2026 年 11 月 30 日")],
+ "readMinutes": 8, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}}
+json.dump(d, open(os.path.join(ROOT, "content/articles", d["slug"] + ".json"), "w"), ensure_ascii=False, indent=2)
+print("ok", d["slug"], len(d["title"]), len(d["summary"]), len(d["ai_summary"].replace(" ", "")))
