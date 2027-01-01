@@ -2,6 +2,7 @@
 # 在 Mac Studio 上一次性安装灵感引擎流水线（可以重复运行：已装好的会跳过）
 # 用法：curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studio/install.sh | bash
 #   或：bash install.sh
+# 变量后面紧跟中文时一定写成 ${变量}：macOS 自带的 bash 会把中文标点的字节当成变量名的一部分，报 unbound variable 后中断
 set -euo pipefail
 BASE="$HOME/LyraJadeStudio"
 REPO_SLUG="${IDEAS_REPO:-ExcaliburX-Bot/Lyra-Jade}"
@@ -48,10 +49,15 @@ say "4/6 配置文件 $BASE/config.env"
 set -a; . "$BASE/config.env"; set +a
 echo "  打开改一下（R2 等）：open -e $BASE/config.env"
 
-say "5/6 本地模型：$LOCAL_LLM_MODEL（约 24 GB，第一次下载要一会儿）"
+say "5/6 本地模型：${LOCAL_LLM_MODEL}（约 24 GB，第一次下载要一会儿）"
 brew services start ollama >/dev/null 2>&1 || true
-sleep 3
-if [[ "$LOCAL_LLM_URL" == *11434* ]]; then ollama pull "$LOCAL_LLM_MODEL"; else echo "  用的不是 Ollama（$LOCAL_LLM_URL），跳过下载"; fi
+if [[ "$LOCAL_LLM_URL" == *11434* ]]; then
+  # 第一次启动要等几秒；下载失败也继续往下装，以后补下就行
+  for _ in $(seq 1 15); do curl -fsS -o /dev/null --max-time 2 "$LOCAL_LLM_URL/api/tags" 2>/dev/null && break; sleep 2; done
+  ollama pull "$LOCAL_LLM_MODEL" || echo "  ⚠ 模型没下载成功，其他步骤照常。稍后运行：brew upgrade ollama; brew services restart ollama; ollama pull $LOCAL_LLM_MODEL"
+else
+  echo "  用的不是 Ollama（${LOCAL_LLM_URL}），跳过下载"
+fi
 
 say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行（launchd）"
 mkdir -p "$HOME/Library/LaunchAgents"

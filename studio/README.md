@@ -29,7 +29,7 @@
 
 ### 2. 写稿模型的密钥
 
-用现在写稿流水线同一家就行（GitHub Secrets 里那份看不到明文，需要到对应平台重新生成一个）：
+用现在写稿流水线同一家就行（目前是 DeepSeek；GitHub Secrets 里那份看不到明文，需要到对应平台重新生成一个）：
 xAI（Grok）、Anthropic（Claude）或 DeepSeek，三选一。
 
 ### 3. Cloudflare R2（存视频和图片；可以先跳过，跳过时视频不转存，图片引用原地址）
@@ -64,7 +64,7 @@ bash ~/LyraJadeStudio/repo/studio/secrets.sh
 open -e ~/LyraJadeStudio/config.env
 ```
 
-- `WG_PROVIDER`：写稿用哪家，`xai`、`anthropic` 或 `deepseek`。
+- `WG_PROVIDER`：写稿用哪家，`xai`、`anthropic` 或 `deepseek`。默认是 `xai`，要和第三步存的密钥是同一家。
 - `R2_ACCOUNT_ID`、`R2_PUBLIC_BASE`：R2 的账户 ID 和公开地址（不带结尾斜杠）。
 - 其他保持默认即可：不限件数（初筛 7 分及格的都写；想设上限就填 `IDEAS_MAX`）。
 
@@ -107,7 +107,8 @@ launchctl kickstart "gui/$(id -u)/ai.lyrajade.ideas"
 
 | 现象 | 处理 |
 | --- | --- |
-| doctor 里「本地模型」是 ✗ | `brew services restart ollama`，再 `ollama pull qwen3.6:35b-a3b` |
+| 安装到一半停下，提示 `unbound variable` | 用的是 2027-01 以前的安装脚本，重新粘贴一次安装命令就行，装好的部分会跳过 |
+| doctor 里「本地模型」是 ✗ | `brew upgrade ollama`，`brew services restart ollama`，再 `ollama pull qwen3.6:35b-a3b` |
 | X 视频都下载失败 | X 对没登录的下载限制越来越多：在 Mac Studio 的 Chrome 里登录 X，把 `YTDLP_COOKIES_BROWSER=chrome` 写进 config.env；`brew upgrade yt-dlp` 也常能解决 |
 | 开 PR 失败、推送 403 | 令牌过期或权限不够，按「一、1」重新生成，`bash secrets.sh GH_TOKEN` 覆盖 |
 | 每天都是「没有写出合格的条目」 | 看日志里初筛分数，可以把 `IDEAS_MIN_SCORE` 调到 6；或者写稿模型密钥失效 |

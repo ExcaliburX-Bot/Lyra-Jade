@@ -13,8 +13,11 @@ main() {
 
   # 同一时间只跑一个
   LOCK="$BASE/.run.lock"
+  # 上次中途断电或被强制结束，锁会留下来；超过 6 小时就当作废
+  [ -d "$LOCK" ] && [ -n "$(find "$LOCK" -maxdepth 0 -mmin +360)" ] && rmdir "$LOCK"
   if ! mkdir "$LOCK" 2>/dev/null; then echo "$(date '+%F %T') 上一次还没跑完，跳过" >> "$LOG"; return 0; fi
-  trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+  # 现在就把路径写进去：退出时函数已经结束，$LOCK 读不到，锁删不掉，以后每天都会被跳过
+  trap "rmdir '$LOCK' 2>/dev/null || true" EXIT
 
   # 配置（不含密钥）
   set -a; [ -f "$BASE/config.env" ] && . "$BASE/config.env"; set +a
