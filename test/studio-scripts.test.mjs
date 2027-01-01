@@ -41,3 +41,27 @@ test("每日运行入口：跑完会删掉锁，第二次照常运行；断电�
   run(); assert.equal(log().match(/RUN /g).length, 3); assert.ok(!fs.existsSync(lock));
   fs.rmSync(base, { recursive: true });
 });
+
+test("本地模型初筛：打出分的照常用；一条都没打出来时按没有初筛处理，不当成全都不及格", async () => {
+  const http = await import("node:http");
+  const { screenLeads } = await import("../scripts/lib/local-llm.mjs");
+  let reply = "", asked = null;
+  const srv = http.createServer((req, res) => {
+    let b = ""; req.on("data", d => b += d).on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/tags") return res.end(JSON.stringify({ models: [{ name: "qwen4:35b-a3b" }] }));
+      asked = JSON.parse(b); res.end(JSON.stringify({ message: { content: reply } }));
+    });
+  });
+  await new Promise(r => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${srv.address().port}`, leads = [{ title: "a", url: "u1" }, { title: "b", url: "u2" }], lines = [];
+  reply = '```json\n{"items":[{"i":0,"score":8,"band":"now","why":"好"}]}\n```';
+  const r = await screenLeads(leads, { url, log: l => lines.push(l) });
+  assert.equal(r[0].score, 8); assert.equal(r[1], null);
+  assert.match(lines.join(), /2 条只打出 1 条分/);
+  assert.equal(asked.model, "qwen4:35b-a3b"); assert.equal(asked.think, false);
+  reply = "我不会";
+  assert.equal(await screenLeads(leads, { url, log: l => lines.push(l) }), null);
+  assert.match(lines.join(), /一条分都没打出来/);
+  srv.close();
+});
