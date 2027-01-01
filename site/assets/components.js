@@ -284,8 +284,10 @@ export const FIGS = {
   /* 代码块：highlight 是要高亮的行号（从 1 数） */
   code: f => {
     const hl = new Set(f.highlight || []);
+    /* 给人读的文字（示例提示词、说明文件）放不下就换行；文件夹树（有 │├└）和真的代码不换行 */
+    const prose = /^(|text|txt|plain|markdown|md|prompt)$/i.test(f.lang || "") && !/[│├└]/.test(f.code);
     const lines = String(f.code).replace(/\n$/, "").split("\n");
-    return `<div class="codeblk"><div class="code-bar">${f.lang ? `<span class="code-lang">${esc(f.lang)}</span>` : ""}${copyBtn()}</div><pre><code>${lines.map((l, i) => `<span class="cl${hl.has(i + 1) ? " hl" : ""}">${esc(l) || " "}</span>`).join("")}</code></pre></div>`;
+    return `<div class="codeblk${prose ? " cb-prose" : ""}"><div class="code-bar">${f.lang ? `<span class="code-lang">${esc(f.lang)}</span>` : ""}${copyBtn()}</div><pre><code>${lines.map((l, i) => `<span class="cl${hl.has(i + 1) ? " hl" : ""}">${esc(l) || " "}</span>`).join("")}</code></pre></div>`;
   },
 
   /* 对照表：highlight {col: n} 或 {row: n}（从 0 数，表头那行不算） */
