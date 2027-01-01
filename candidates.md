@@ -1,14 +1,13 @@
-# 候选清单（2027-01-01 02:20 UTC）
+# 候选清单（2027-01-01 09:58 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
-| 6.3 | [Introducing Grok 5](https://spacexsi.com/news/grok-5) | SpaceX Super Intelligence | official | 1 |
-| 5.9 | [Changing the economics of agentic cybersecurity with MAI Cyber 2 Flash](https://www.microsoft.com/en-us/security/blog/2026/12/31/changing-the-economics-of-agentic-cybersecurity-with-mai-cyber-2-flash/) | Microsoft | official | 0 |
-| 4.6 | [Joi C1-Avatar: Real-Time Streaming Avatars on a Single Consumer GPU](https://huggingface.co/tencent/Joi-C1-Avatar) | Tencent | primary | 0 |
+| 5.9 | [阿里开源 SkyCUA：一套大脑切换快慢双通道，操作电脑比 OpenAI Skydive 快 8.7 倍](https://accio-org.github.io/SkyCUA/) | accio-org.github.io | official | 0 |
+| 3.9 | [Perplexity CLI now supports verified coding loops with model escalation.](https://x.com/perplexitydevs/status/2138816664968011788) | @perplexitydevs | discovery | 0 |
 | 3.9 | [Agentic Resource Discovery 1.0 and Banyan: Connecting Agents to the World's Open Data](https://huggingface.co/blog/agentic-resource-discovery) | Hugging Face | primary | 0 |
-| 3.1 | [Honest errors or fraud? AI audits of scientific papers raise host of questions](https://www.science.org/content/article/honest-errors-or-fraud-ai-audits-scientific-papers-raise-host-questions) | Hacker News | discovery | 0 |
-| 2.9 | [Creating Luck and Latent Space ft Gergely Orosz and 2026 Greatest Hits (Year in Review)](https://latent.space/p/2026-recap) | Latent Space | discovery | 0 |
-| 2.1 | [Researcher Used an iPhone Camera and AI to Reconstruct Sound from a Vinyl Record](https://petapixel.com/2026/12/28/researcher-used-an-iphone-camera-and-ai-to-reconstruct-sound-from-a-vinyl-record/) | Hacker News | discovery | 0 |
+| 3.1 | [AI isn't out of control. Its CEOs are](https://broligarchy.substack.com/p/ai-isnt-out-of-control-its-ceos-are) | Hacker News | discovery | 0 |
+| 3.1 | [Jason Fried 深度访谈：软件不该追求极简，而该像费雪玩具一样一眼就懂](https://x.com/davidsenra/status/2138273920331726891) | @davidsenra | discovery | 0 |
+| 3.1 | [Dan Koe 写给内向者的个人品牌指南：不露脸、不当网红，靠文字和 5 到 10 个核心观点跑通](https://x.com/thedankoe/status/2138661934849540135) | @thedankoe | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
@@ -20,9 +19,7 @@
 | 1.1 | [Biology won't fall to AI the way math did](https://bartkolendowski.com/writing/biology-is-not-math.html) | Hacker News | discovery | 0 |
 | 1.1 | [“端砚·曜灵”钙钛矿光伏阵列（SageHelioX）：九大智能体贯通钙钛矿研发全链条，推动光电技术加速迭代](https://www.shlab.org.cn/news/5444333) | 上海人工智能实验室 | primary | 0 |
 | 1.1 | [书生接力陶哲轩，上海AI实验室解决矩阵补全问题](https://www.shlab.org.cn/news/5444329) | 上海人工智能实验室 | primary | 0 |
-| 1.1 | [Lies, Damned Lies, and AI Benchmarks](https://hamel.dev/blog/posts/benchmarks/) | Hacker News | discovery | 0 |
 | 0.8 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
-| 0.6 | [Arabic ASR with NVIDIA Nemotron 3.5 Transcribe: Why the Prompt Language Matters](https://huggingface.co/blog/nvidia/nemotron-transcribe-arabic-prompts) | Hugging Face | primary | 0 |
 | 0.4 | [睡一觉醒来，Opus 5.6 帮沃顿教授造出黄铜齿轮大模型、8.7 万行纯代码电影和 5327 项职业测评](https://www.oneusefulthing.org/p/machines-i-built-in-my-sleep) | oneusefulthing.org | discovery | 0 |
 | 0 | [拿AI做经济学研究两年后，多伦多大学教授复盘：论文从想法到发表根本没变快，还批量造出了「缝合怪论文」](https://xnews.qiaomu.ai/a/joshua-gans-accelerating-research-with-ai) | 乔木 X News | discovery | 0 |
 | 0 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
