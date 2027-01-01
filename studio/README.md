@@ -1,5 +1,7 @@
 # 在 Mac Studio 上搭灵感引擎的每日流水线
 
+想让电脑上的 AI 助手（agent）代劳：把 `studio/AGENT_INSTALL.md` 发给它。下面是自己动手的步骤。
+
 不需要装 Claude。照着下面做一遍，大约一小时，其中一大半是在等模型下载。
 搭好后，Mac Studio 每天定时自动做完一整轮，最后在 GitHub 上开一个 PR，你看一眼合并就上线。
 
@@ -8,7 +10,7 @@
 ```
 线索（GitHub 趋势榜 · Show HN · Hugging Face 每日论文）
   → 去重（已收录的、以前看过的都跳过）
-  → 本地模型初筛打分（Ollama + Qwen3.6 35B-A3B，不花钱）
+  → 本地模型初筛打分（Ollama + Qwen4 35B-A3B，不花钱）
   → 取高分的几条，回到原始出处读原文（仓库 README / 作者的 X 帖子 / 项目页），原文存进 data 分支
   → 写稿模型按固定格式写条目（用 Grok、Claude 或 DeepSeek 的接口）
   → 校验：数字回查原文、字段齐全、出处不能是解读站；不过就带着问题重写一次，还不过就放弃
@@ -22,6 +24,8 @@
 
 ### 1. GitHub 令牌
 
+省事的办法：打开[这个填好的链接](https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write)，把 Repository access 改成 **Only select repositories** → `Lyra-Jade`，核对一下权限，点 Generate token。自己一项项填的话：
+
 1. 打开 GitHub → 右上角头像 → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。
 2. Resource owner 选 **ExcaliburX-Bot**；Repository access 选 **Only select repositories** → `Lyra-Jade`。
 3. Repository permissions 里打开：**Contents：Read and write**、**Pull requests：Read and write**（Metadata 会自动变成只读）。
@@ -29,7 +33,7 @@
 
 ### 2. 写稿模型的密钥
 
-用现在写稿流水线同一家就行（GitHub Secrets 里那份看不到明文，需要到对应平台重新生成一个）：
+用现在写稿流水线同一家就行（目前是 DeepSeek；GitHub Secrets 里那份看不到明文，需要到对应平台重新生成一个）：
 xAI（Grok）、Anthropic（Claude）或 DeepSeek，三选一。
 
 ### 3. Cloudflare R2（存视频和图片；可以先跳过，跳过时视频不转存，图片引用原地址）
@@ -47,7 +51,7 @@ xAI（Grok）、Anthropic（Claude）或 DeepSeek，三选一。
 curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studio/install.sh | bash
 ```
 
-它会：装 Homebrew 里的 node、git、ffmpeg、yt-dlp、rclone、ollama；把仓库下载到 `~/LyraJadeStudio/repo`；下载本地模型（约 24 GB）；登记每天 7:20 自动运行。
+它会：装 Homebrew 里的 node、git、ffmpeg、yt-dlp、rclone、ollama；把仓库下载到 `~/LyraJadeStudio/repo`；下载本地模型 Qwen4（约 37 GB；内存要 32 GB 以上，48 GB 更宽裕）；登记每天 7:20 自动运行。
 如果提示没装 Homebrew，按提示先装 Homebrew，再粘贴一次上面那行。
 
 ## 三、存密钥、改配置
@@ -56,7 +60,9 @@ curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studi
 bash ~/LyraJadeStudio/repo/studio/secrets.sh
 ```
 
-逐项问你要不要设：`GH_TOKEN` 和你用的那家写稿密钥必填，R2 的两项有就填。输入时屏幕不显示，存在 macOS 钥匙串里，不写进任何文件。
+只存两项的话，把名字写在后面：`bash ~/LyraJadeStudio/repo/studio/secrets.sh GH_TOKEN DEEPSEEK_API_KEY`。
+
+不写名字就逐项问你要不要设：`GH_TOKEN` 和你用的那家写稿密钥必填，R2 的两项有就填。输入时屏幕不显示，存在 macOS 钥匙串里，不写进任何文件。
 
 然后改配置：
 
@@ -64,7 +70,7 @@ bash ~/LyraJadeStudio/repo/studio/secrets.sh
 open -e ~/LyraJadeStudio/config.env
 ```
 
-- `WG_PROVIDER`：写稿用哪家，`xai`、`anthropic` 或 `deepseek`。
+- `WG_PROVIDER`：写稿用哪家，`xai`、`anthropic` 或 `deepseek`。默认是 `xai`，要和第三步存的密钥是同一家。
 - `R2_ACCOUNT_ID`、`R2_PUBLIC_BASE`：R2 的账户 ID 和公开地址（不带结尾斜杠）。
 - 其他保持默认即可：不限件数（初筛 7 分及格的都写；想设上限就填 `IDEAS_MAX`）。
 
@@ -107,7 +113,8 @@ launchctl kickstart "gui/$(id -u)/ai.lyrajade.ideas"
 
 | 现象 | 处理 |
 | --- | --- |
-| doctor 里「本地模型」是 ✗ | `brew services restart ollama`，再 `ollama pull qwen3.6:35b-a3b` |
+| 安装到一半停下，提示 `unbound variable` | 用的是 2027-01 以前的安装脚本，重新粘贴一次安装命令就行，装好的部分会跳过 |
+| doctor 里「本地模型」是 ✗ | `brew upgrade ollama`，`brew services restart ollama`，再 `ollama pull qwen4:35b-a3b`。如果装过 Ollama 桌面版，先更新它或退出它：端口被旧版本占着，新模型装不上 |
 | X 视频都下载失败 | X 对没登录的下载限制越来越多：在 Mac Studio 的 Chrome 里登录 X，把 `YTDLP_COOKIES_BROWSER=chrome` 写进 config.env；`brew upgrade yt-dlp` 也常能解决 |
 | 开 PR 失败、推送 403 | 令牌过期或权限不够，按「一、1」重新生成，`bash secrets.sh GH_TOKEN` 覆盖 |
 | 每天都是「没有写出合格的条目」 | 看日志里初筛分数，可以把 `IDEAS_MIN_SCORE` 调到 6；或者写稿模型密钥失效 |

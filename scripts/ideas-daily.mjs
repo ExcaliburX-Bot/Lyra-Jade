@@ -35,7 +35,7 @@ const CFG = {
   minScore: Number(env.IDEAS_MIN_SCORE || 7),
   sinceDays: Number(env.IDEAS_SINCE_DAYS || 2),
   sources: (env.IDEAS_SOURCES || "github,hn,papers").split(",").map(s => s.trim()).filter(Boolean),
-  local: { url: env.LOCAL_LLM_URL || "http://localhost:11434", model: env.LOCAL_LLM_MODEL || "qwen3.6:35b-a3b" },
+  local: { url: env.LOCAL_LLM_URL || "http://localhost:11434", model: env.LOCAL_LLM_MODEL || "qwen4:35b-a3b" },
   r2: { accountId: env.R2_ACCOUNT_ID, accessKey: env.R2_ACCESS_KEY_ID, secretKey: env.R2_SECRET_ACCESS_KEY, bucket: env.R2_BUCKET, publicBase: env.R2_PUBLIC_BASE },
   ghToken: env.GH_TOKEN || "",
   cookies: env.YTDLP_COOKIES_BROWSER || "",

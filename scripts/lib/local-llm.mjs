@@ -1,6 +1,6 @@
 /* 本地模型初筛：用 Mac 上的 Ollama（或任何 OpenAI 兼容的本地服务，比如 oMLX、LM Studio）给线索打分
    LOCAL_LLM_URL：Ollama 默认 http://localhost:11434；以 /v1 结尾就按 OpenAI 兼容接口调用
-   LOCAL_LLM_MODEL：默认 qwen3.6:35b-a3b
+   LOCAL_LLM_MODEL：默认 qwen4:35b-a3b（要 Ollama 0.40.21 以上）
    本地模型不可用时返回 null，由调用方退回按热度排序 */
 
 export const SCREEN_SYSTEM = `你是「灵感引擎」栏目的初筛编辑。栏目只收：AI 刚让它变得可行的事——以前要很多人工、很贵或者根本做不到，现在能做。
@@ -49,15 +49,19 @@ export async function localReady({ url, model }) {
 }
 
 /* 每批 15 条，返回每条线索的 {score, band, why}；本地模型不可用时返回 null */
-export async function screenLeads(leads, { url = "http://localhost:11434", model = "qwen3.6:35b-a3b", log = () => {} } = {}) {
+export async function screenLeads(leads, { url = "http://localhost:11434", model = "qwen4:35b-a3b", log = () => {} } = {}) {
   if (!(await localReady({ url, model }))) { log(`  本地模型不可用（${url}，${model}），改按热度排序`); return null; }
   const out = leads.map(() => null);
   for (let b = 0; b < leads.length; b += 15) {
     const batch = leads.slice(b, b + 15);
     try {
       const text = await chat(SCREEN_SYSTEM, screenPrompt(batch), { url, model });
-      for (const r of parseScreen(text, batch.length)) out[b + r.i] = r;
+      const got = parseScreen(text, batch.length);
+      for (const r of got) out[b + r.i] = r;
+      if (got.length < batch.length) log(`  初筛第 ${b / 15 + 1} 批：${batch.length} 条只打出 ${got.length} 条分${got.length ? "" : `，模型回的是：${String(text || "（空）").slice(0, 120)}`}`);
     } catch (e) { log(`  初筛第 ${b / 15 + 1} 批失败：${e.message}`); }
   }
+  /* 一条都没打出来：不能当成「全都不及格」，按没有初筛处理 */
+  if (leads.length && out.every(x => !x)) { log("  本地模型一条分都没打出来，改按热度排序"); return null; }
   return out;
 }

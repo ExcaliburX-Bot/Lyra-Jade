@@ -14,7 +14,7 @@ DESC_R2_SECRET_ACCESS_KEY="Cloudflare R2 的 Secret Access Key"
 
 [ $# -gt 0 ] && NAMES=("$@")
 for n in "${NAMES[@]}"; do
-  d="DESC_$n"; echo; echo "▶ $n：${!d:-}"
+  d="DESC_$n"; echo; echo "▶ ${n}：${!d:-}"
   have=""; security find-generic-password -s "$SERVICE" -a "$n" >/dev/null 2>&1 && have="（已存过，回车跳过保持不变）"
   read -r -p "  要设置吗？[y/N]$have " yn
   [[ "$yn" =~ ^[Yy]$ ]] || continue
