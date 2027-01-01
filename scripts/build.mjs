@@ -61,6 +61,7 @@ const UI = {
 
 const tpl = fs.readFileSync(path.join(SITE, "templates/page.html"), "utf8");
 const listingTpl = fs.readFileSync(path.join(SITE, "templates/listing.html"), "utf8");
+const ARCHIVE_RE = /<!--ARCHIVE-->([\s\S]*?)<!--\/ARCHIVE-->/;   /* 「按月份看全部」：论文精读页把它挪到页面最下面 */
 /* 灵感引擎条目（首页右侧栏也要用，所以先读） */
 const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 /* 市场快照：发布工作流先跑 scripts/markets.mjs 写到 WG_MARKETS 指的文件；没有就不显示市场卡片 */
@@ -247,11 +248,11 @@ function buildLang(L) {
     main: pricesPageHtml({ models: SIDE?.models || [], updated: SIDE?.updated || "", lang: L.lang }), data: { ...data, section: "prices" } });
   render(L, { page: "index.html", depth: 0, title: en ? `AI Explained · ${L.titleTail}` : `AI 解读 · ${SITE_NAME}`, desc: L.siteDesc, main: listingTpl.replace("<!--RAIL-->", rail), data });
 
-  /* 论文精读页：papers.html，上面是精读过的文章，下面是论文书单 */
+  /* 论文精读页：papers.html，最上面是最新一篇，接着是学习路线、论文书单，最下面按时间看全部 */
   const done = new Map(list.filter(a => a.category === "paper" && a.paper).map(a => [a.paper.arxiv || a.paper.url, a]));
   const libItems = LIBRARY.papers.map(p => ({ ...p, art: done.get(p.arxiv) || done.get(p.url) }));
   const libHtml = `<section class="wrap library" id="library">
-    <div class="lib-h"><h2>${en ? "Reading list" : "论文书单"}</h2><p>${en ? `${libItems.length} papers on our list · <b>${libItems.filter(p => p.art).length}</b> explained so far. We work through them one at a time, each explained in depth.` : `共 ${libItems.length} 篇 · 已精读 <b>${libItems.filter(p => p.art).length}</b> 篇。我们一篇一篇讲透，讲完的会出现在上面。`}</p></div>
+    <div class="lib-h"><h2>${en ? "Reading list" : "论文书单"}</h2><p>${en ? `${libItems.length} papers on our list · <b>${libItems.filter(p => p.art).length}</b> explained so far. We work through them one at a time, each explained in depth.` : `共 ${libItems.length} 篇 · 已精读 <b>${libItems.filter(p => p.art).length}</b> 篇。我们一篇一篇讲透，标着「已精读」的点开就能看。`}</p></div>
     ${LIBRARY.areas.map(ar => { const items = libItems.filter(p => p.area === ar.k); if (!items.length) return "";
       items.sort((x, y) => (!!y.art - !!x.art) || (x.year || 0) - (y.year || 0));
       return `<div class="lib-area"><h3>${esc(en ? ar.en : ar.zh)}<small>${items.length}</small></h3><ul>${items.map(p => {
@@ -273,7 +274,7 @@ function buildLang(L) {
           return `<li class="${p.art ? "done" : ""}"><a href="${p.art ? `a/${p.art.slug}.html` : `#p-${esc(p.id)}`}"><i>${i + 1}</i><b>${esc(name)}</b><small>${esc(String(p.year || ""))}</small></a></li>`; }).join("")}</ol></div>`; }).join("")}
   </section>` : "";
   render(L, { page: "papers.html", depth: 0, title: en ? `Paper deep dives · ${L.titleTail}` : `论文精读 · ${SITE_NAME}`,
-    desc: en ? "The AI papers that matter, explained in depth and in plain language." : "把重要的 AI 论文讲透：有深度，也让普通人看得懂。", main: listingTpl + tracksHtml + libHtml, data: { ...data, section: "paper" } });
+    desc: en ? "The AI papers that matter, explained in depth and in plain language." : "把重要的 AI 论文讲透：有深度，也让普通人看得懂。", main: listingTpl.replace(ARCHIVE_RE, "") + tracksHtml + libHtml + `<div class="wrap">${listingTpl.match(ARCHIVE_RE)[1]}</div>`, data: { ...data, section: "paper" } });
 
   /* 精选好文页：picks.html，只有中文版。放值得精读的外部好文：原文题录 + 逐节转述 + 精读 */
   if (!en) render(L, { page: "picks.html", depth: 0, title: `精选好文 · ${SITE_NAME}`,

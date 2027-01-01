@@ -53,6 +53,13 @@ test("构建：论文精读页有书单，精读过的论文链到文章；论�
   assert.match(page, /id="paths"[\s\S]*主线一[\s\S]*<li class="done"><a href="a\/p\.html"><i>4<\/i><b>Transformer<\/b>/);
   assert.match(page, /<a href="#p-word2vec"><i>1<\/i>/);
   assert.match(page, /已精读 1 \/ 13/);
+  /* 顺序：最新一篇 → 学习路线 → 书单 → 按时间看全部；两种语言一样，「全部」的目录只有一份 */
+  for (const f of ["papers.html", "en/papers.html"]) {
+    const h = fs.readFileSync(path.join(dist, f), "utf8"), at = x => h.indexOf(x);
+    assert.ok(at('id="featBox"') > 0 && at('id="featBox"') < at('id="paths"') && at('id="paths"') < at('id="library"') && at('id="library"') < at('id="archive"'), f);
+    assert.equal(h.split('id="archive"').length, 2, f);
+  }
+  assert.ok(fs.readFileSync(path.join(dist, "index.html"), "utf8").includes('id="archive"'));
   assert.ok(fs.existsSync(path.join(dist, "en/papers.html")));
   /* 每条主线都有中文编号；英文页书单里的机构名不能留中文 */
   const nTracks = JSON.parse(fs.readFileSync("content/papers/library.json", "utf8")).tracks.length;
