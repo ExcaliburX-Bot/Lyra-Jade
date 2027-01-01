@@ -24,6 +24,8 @@
 
 ### 1. GitHub 令牌
 
+省事的办法：打开[这个填好的链接](https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write)，把 Repository access 改成 **Only select repositories** → `Lyra-Jade`，核对一下权限，点 Generate token。自己一项项填的话：
+
 1. 打开 GitHub → 右上角头像 → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。
 2. Resource owner 选 **ExcaliburX-Bot**；Repository access 选 **Only select repositories** → `Lyra-Jade`。
 3. Repository permissions 里打开：**Contents：Read and write**、**Pull requests：Read and write**（Metadata 会自动变成只读）。
@@ -58,7 +60,9 @@ curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studi
 bash ~/LyraJadeStudio/repo/studio/secrets.sh
 ```
 
-逐项问你要不要设：`GH_TOKEN` 和你用的那家写稿密钥必填，R2 的两项有就填。输入时屏幕不显示，存在 macOS 钥匙串里，不写进任何文件。
+只存两项的话，把名字写在后面：`bash ~/LyraJadeStudio/repo/studio/secrets.sh GH_TOKEN DEEPSEEK_API_KEY`。
+
+不写名字就逐项问你要不要设：`GH_TOKEN` 和你用的那家写稿密钥必填，R2 的两项有就填。输入时屏幕不显示，存在 macOS 钥匙串里，不写进任何文件。
 
 然后改配置：
 

@@ -94,9 +94,10 @@ tail -40 ~/LyraJadeStudio/logs/ideas-$(date +%F).log
 
 > 请你自己做这三件事，密钥不要发给我：
 >
-> 1. **建 GitHub 令牌：** GitHub → 头像 → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token。Resource owner 选 ExcaliburX-Bot；Repository access 选 Only select repositories → Lyra-Jade；权限打开 **Contents：Read and write** 和 **Pull requests：Read and write**。
-> 2. **准备写稿模型的密钥：** DeepSeek、xAI（Grok）、Anthropic（Claude）选一家。网站现在用的是 DeepSeek。
-> 3. **存进钥匙串：** 打开「终端」，运行 `bash ~/LyraJadeStudio/repo/studio/secrets.sh`。`GH_TOKEN` 和你选的那一家输入 `y`，再粘贴两遍密钥；其余直接回车跳过。粘贴时屏幕上不显示，是正常的。
+> 1. **建 GitHub 令牌：** 打开这个链接，名称、有效期和权限都已经填好：https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write
+>    你只要把 Repository access 改成 **Only select repositories → Lyra-Jade**，看一眼 Resource owner 是不是 ExcaliburX-Bot、权限是不是 Contents 和 Pull requests 都为 Read and write，再点 Generate token，复制下来。
+> 2. **准备写稿模型的密钥：** DeepSeek、xAI（Grok）、Anthropic（Claude）选一家。网站现在用的是 DeepSeek，在 https://platform.deepseek.com/api_keys 新建一个。
+> 3. **存进钥匙串：** 打开「终端」，运行 `bash ~/LyraJadeStudio/repo/studio/secrets.sh GH_TOKEN DEEPSEEK_API_KEY`（选了别家，就把后一个换成 `XAI_API_KEY` 或 `ANTHROPIC_API_KEY`）。它只问这两项：每项输入 `y`，再粘贴两遍。粘贴时屏幕上不显示，是正常的。
 >
 > 存好以后告诉我：你选的是哪一家？
 
@@ -140,7 +141,7 @@ git -C ~/LyraJadeStudio/repo status --short content/ideas
 
 ## 第 9 步【停】：问用户要不要正式跑一次
 
-把试写的标题和日志里的重要提示告诉用户，再问：「要现在正式跑一次吗？会推送到 GitHub，并开一个 PR 等你合并。」用户同意后再运行：
+把试写的标题和日志里的重要提示告诉用户，再问：「要现在正式跑一次吗？会推送到 GitHub，并开一个 PR 等你合并。」用户同意后再运行（用户一开始就说过「试写没问题就直接正式跑」，而且试写没有报错，就不用再问）：
 
 ```bash
 launchctl kickstart "gui/$(id -u)/ai.lyrajade.ideas"
