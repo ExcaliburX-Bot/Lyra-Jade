@@ -65,3 +65,14 @@ test("本地模型初筛：打出分的照常用；一条都没打出来时按�
   assert.match(lines.join(), /一条分都没打出来/);
   srv.close();
 });
+
+test("安装脚本：设置 git 凭据那几行可以重复运行", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-git-"));
+  execFileSync("git", ["init", "-q", dir]);
+  const lines = fs.readFileSync(new URL("install.sh", DIR), "utf8").split("\n").filter(l => l.startsWith("git config "));
+  assert.ok(lines.length >= 4);
+  for (let i = 0; i < 2; i++) execFileSync("bash", ["-c", `set -euo pipefail\n${lines.join("\n")}`], { cwd: dir });
+  const got = execFileSync("git", ["config", "--local", "--get-all", "credential.helper"], { cwd: dir, encoding: "utf8" }).split("\n");
+  assert.equal(got[0], ""); assert.match(got[1], /GH_TOKEN/); assert.equal(got.length, 3);   /* 空的一行 + 我们的 + 结尾换行 */
+  fs.rmSync(dir, { recursive: true });
+});

@@ -40,7 +40,8 @@ else
   git fetch -q origin main && git checkout -q main && git reset -q --hard origin/main
 fi
 # 推送用钥匙串里的 GH_TOKEN（run.sh 运行时读出来放进环境变量），不在磁盘上存令牌
-git config --local credential.helper ""
+git config --local --unset-all credential.helper 2>/dev/null || true   # 重复运行时先清掉上次设的，否则 git 报错、安装中断
+git config --local --add credential.helper ""
 git config --local --add credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 git config --local user.name "lyra-jade-studio"
 git config --local user.email "lyra-jade-studio@users.noreply.github.com"
