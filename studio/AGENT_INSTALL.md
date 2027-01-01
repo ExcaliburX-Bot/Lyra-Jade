@@ -37,7 +37,7 @@ curl -fsS --max-time 2 http://localhost:11434/api/version
 | 内存 | 32 GB 以上；48 GB 以上更宽裕 | 不到 32 GB：**【停】** 告诉用户 Qwen4 放不下，问他要不要改用 `qwen3.6:35b-a3b`（约 23 GB）或别的小模型 |
 | 空闲硬盘 | 60 GB 以上（模型约 37 GB） | **【停】** 请用户先腾出空间 |
 | Homebrew | 能找到 `brew` | **【停】** 请用户自己到 https://brew.sh 复制安装命令运行（要输入开机密码） |
-| `~/LyraJadeStudio` | 没有 | 有：以前装过。照常往下做，注意第 3 步后面的「以前装过」 |
+| `~/LyraJadeStudio` | 没有 | 有：以前装过。照常往下做，第 3 步先做「以前装过」那两行 |
 | 最后一行 | 连不上，或版本在 0.40.21 以上 | 版本更旧，又不是用 Homebrew 装的（`brew list --formula ollama` 报错）：**【停】** 请用户更新或退出 Ollama 桌面版 |
 
 你要在用户**已登录的桌面环境**里运行，不要通过 SSH：定时任务和钥匙串都依赖登录状态。如果你在沙盒里运行，需要能联网，并且能写 `~/LyraJadeStudio` 和 `~/Library/LaunchAgents`。
@@ -52,6 +52,13 @@ curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studi
 
 ## 第 3 步：安装
 
+**以前装过**（有 `~/LyraJadeStudio/config.env`）才要先做这两行：旧配置会保留，不改的话会去下载旧模型。
+
+```bash
+sed -i '' 's/^LOCAL_LLM_MODEL=.*/LOCAL_LLM_MODEL=qwen4:35b-a3b/' ~/LyraJadeStudio/config.env
+rmdir ~/LyraJadeStudio/.run.lock 2>/dev/null
+```
+
 要下载约 37 GB，可能要很久，所以放到后台运行：
 
 ```bash
@@ -65,15 +72,6 @@ grep -aE "▶|⚠|✅|EXIT|rror" ~/lyrajade-install.log; tail -c 200 ~/lyrajade-
 ```
 
 `✅ 安装完成` 加 `EXIT 0` 才算成功。有 `⚠` 就按它的提示处理。这个命令可以重复运行，已经装好的部分会跳过。
-
-**以前装过的话**，旧配置会保留，要再做两件事：
-
-```bash
-sed -i '' 's/^LOCAL_LLM_MODEL=.*/LOCAL_LLM_MODEL=qwen4:35b-a3b/' ~/LyraJadeStudio/config.env
-rmdir ~/LyraJadeStudio/.run.lock 2>/dev/null
-```
-
-然后把安装命令再运行一次，让它下载新模型。
 
 ## 第 4 步：确认装好了，试一下本地模型
 
