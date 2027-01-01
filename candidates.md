@@ -1,19 +1,14 @@
-# 候选清单（2026-12-31 21:39 UTC）
+# 候选清单（2027-01-01 02:20 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 6.3 | [Introducing Grok 5](https://spacexsi.com/news/grok-5) | SpaceX Super Intelligence | official | 1 |
+| 5.9 | [Changing the economics of agentic cybersecurity with MAI Cyber 2 Flash](https://www.microsoft.com/en-us/security/blog/2026/12/31/changing-the-economics-of-agentic-cybersecurity-with-mai-cyber-2-flash/) | Microsoft | official | 0 |
+| 4.6 | [Joi C1-Avatar: Real-Time Streaming Avatars on a Single Consumer GPU](https://huggingface.co/tencent/Joi-C1-Avatar) | Tencent | primary | 0 |
 | 3.9 | [Agentic Resource Discovery 1.0 and Banyan: Connecting Agents to the World's Open Data](https://huggingface.co/blog/agentic-resource-discovery) | Hugging Face | primary | 0 |
-| 3.4 | [腾讯开源 Joi C1 实时数字人：单张 4090 跑出 29 FPS，全双工对话拿下五项第一](https://xiaohu.ai/article/tencent-joi-c1/) | 小互 | discovery | 0 |
-| 3.2 | [How AI Agents are Transforming Healthcare / Dhruv Parthasarathy, Commure](https://lspace.beehiiv.com/podcast/s/latent_space_the_ai_engineer_podcast/how_ai_agents_are_transforming_healthcare_dhruv_parthasarathy_commure) | Latent Space | discovery | 0 |
-| 3 | [I see lots of people trying to create interactive/visual blog posts, which has become easier in the era of AI. But there's a tonne of rookie mistakes being made. This thread is a bunch of goodies for](https://x.com/samwho/status/2138314134546440269) | @samwho | discovery | 1 |
-| 2.9 | [Show HN: Trapman – Endless honeypot maze for AI attack agents like ARTEX](https://github.com/colombo-77/trapman) | Hacker News | discovery | 0 |
-| 2.6 | [Sri Lankan 'academy' trains hundreds to flood Britain with AI-generated hate](https://www.tamilguardian.com/content/sri-lankan-academy-continues-training-hundreds-spread-racist-ai-content-britain-despite) | Hacker News | discovery | 0 |
-| 2.6 | [California outlaws free AI tools that won't tag your pictures](https://reclaimthenet.org/california-outlaws-ai-tools-without-image-tagging) | Hacker News | discovery | 0 |
-| 2.6 | [《纽约时报》曝 SpaceX 蒸馏 Claude 训练 Grok 一年多：数百人参与，每月却收 Anthropic 31 亿美元算力费](https://xiaohu.ai/article/spacex-distill-claude/) | 小互 | discovery | 0 |
-| 2.1 | [Nobody asked for this AI future](https://www.natesilver.net/p/nobody-asked-for-this-ai-future) | Hacker News | discovery | 0 |
-| 2.1 | [SpaceX covertly used Anthropic AI to train Grok](https://www.nytimes.com/2026/12/30/technology/ai-elon-musk-spacex-anthropic-openai.html) | Hacker News | discovery | 0 |
-| 2.1 | [AI artist crash: Spotify biggest AI acts lost 68% of their listeners in 6 months](https://soullessmusic.com/articles/biggest-ai-artists-december-2026) | Hacker News | discovery | 0 |
-| 2.1 | [American companies must protect 'open-weight' AI from regulatory capture](https://fortune.com/2026/12/26/open-weight-ai-regulatory-capture-trace-act-safe-ai-act/) | Hacker News | discovery | 0 |
+| 3.1 | [Honest errors or fraud? AI audits of scientific papers raise host of questions](https://www.science.org/content/article/honest-errors-or-fraud-ai-audits-scientific-papers-raise-host-questions) | Hacker News | discovery | 0 |
+| 2.9 | [Creating Luck and Latent Space ft Gergely Orosz and 2026 Greatest Hits (Year in Review)](https://latent.space/p/2026-recap) | Latent Space | discovery | 0 |
+| 2.1 | [Researcher Used an iPhone Camera and AI to Reconstruct Sound from a Vinyl Record](https://petapixel.com/2026/12/28/researcher-used-an-iphone-camera-and-ai-to-reconstruct-sound-from-a-vinyl-record/) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
@@ -21,7 +16,6 @@
 | 1.6 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 1.6 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
 | 1.6 | [Run Any Inference Engine in Its Own Container with a More Modular Dynamo](https://developer.nvidia.com/blog/run-any-inference-engine-in-its-own-container-with-a-more-modular-dynamo/) | NVIDIA | official | 0 |
-| 1.4 | [The finest Qwen4 harness adapters: a single LoRA adapter for efficient agentic coding at every reasoning level](https://huggingface.co/blog/qwen4-harness-adapters) | Hugging Face | primary | 0 |
 | 1.3 | [My entire design process (13 steps)](https://x.com/hewarsaber/status/2137597329800593723) | @hewarsaber | discovery | 1 |
 | 1.1 | [Biology won't fall to AI the way math did](https://bartkolendowski.com/writing/biology-is-not-math.html) | Hacker News | discovery | 0 |
 | 1.1 | [“端砚·曜灵”钙钛矿光伏阵列（SageHelioX）：九大智能体贯通钙钛矿研发全链条，推动光电技术加速迭代](https://www.shlab.org.cn/news/5444333) | 上海人工智能实验室 | primary | 0 |
