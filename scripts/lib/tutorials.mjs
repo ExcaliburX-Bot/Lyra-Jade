@@ -94,7 +94,7 @@ export function seriesNavHtml(slug, series, { up = "../", goals = [], lang = "zh
 
 /* 英文版课程标题统一写成「<系列短名>, lesson N: <标题>」：翻译模型每次给的前缀不一样（Coding Lesson 7、Launch lesson 1……），
    翻译完写文件前和 tools/tutorial/en_titles.mjs 都用这个函数统一 */
-export const SERIES_SHORT_EN = { "prompt-basics": "Prompting", "ai-coding": "Coding with AI", "ai-ship": "Ship and share", "image-basics": "Images with AI", "video-basics": "Video with AI", "voice-basics": "Voiceovers with AI", "fde": "FDE" };
+export const SERIES_SHORT_EN = { "prompt-basics": "Prompting", "llm-how": "How AI works", "ai-coding": "Coding with AI", "ai-ship": "Ship and share", "image-basics": "Images with AI", "video-basics": "Video with AI", "voice-basics": "Voiceovers with AI", "fde": "FDE" };
 export function tutorialTitleEn(title, slug, series) {
   const s = series.find(x => (x.lessons || []).includes(slug)); if (!s) return title;
   const n = s.lessons.indexOf(slug) + 1, short = SERIES_SHORT_EN[s.k] || s.title;
