@@ -244,3 +244,68 @@ test("数字核对：句首的 Fifty-eight 就是 58，写成别的数仍会拦�
   assert.deepEqual(checkTranslation(segs, { s1: "Fifty-eight sounds like a lot." }), []);
   assert.equal(checkTranslation(segs, { s1: "Fifty-nine sounds like a lot." }).length, 1);
 });
+
+/* ---------- 照抄、留着的中文、示例断行（scripts/lib/en-examples.mjs） ---------- */
+const poem = {
+  slug: "poem", title: "让它写诗", summary: "先输入「举头望明」。", status: "published", pipeline: { keep_zh: ["举头望明", "月"] },
+  sections: [{ h: "动手", blocks: [
+    { p: "运行 `python tiny_poet.py START=明月`，它接着「举头望明」往下写，猜出「月」。" },
+    { p: "配置写成 KEY=你的密钥，第 1 月先别改 config.json。" }
+  ] }], sources: { main: { title: "x" } }
+};
+const poemEn = { ...Object.fromEntries(collectSegments(poem).map(s => [s.id, "x"])) };
+const idOf = p => collectSegments(poem).find(s => s.path.join(".") === p).id;
+poemEn[idOf("sections.0.blocks.0.p")] = "Run `python tiny_poet.py START=明月` (明月 means “bright moon”). It continues 举头望明 (“I raise my head to look at the bright”) and guesses “月” (moon).";
+poemEn[idOf("sections.0.blocks.1.p")] = "Write KEY=your key, and leave config.json alone in month 1.";
+poemEn[idOf("summary")] = "Start with a line of a Tang poem.";
+
+test("翻译：命令和文件名要照抄，诗句要留中文，都写在段落标签里给模型看", async () => {
+  const { translateUser } = await import("../scripts/lib/translate.mjs");
+  const segs = collectSegments(poem), a = segs.find(s => s.id === idOf("sections.0.blocks.0.p")), b = segs.find(s => s.id === idOf("sections.0.blocks.1.p"));
+  assert.ok(a.copy.includes("START=明月") && a.copy.includes("tiny_poet.py"));
+  assert.deepEqual(a.keep, ["举头望明", "月"]);
+  assert.deepEqual(b.copy, ["KEY=", "config.json"]);   /* 「你的密钥」是请读者填的，要翻；「1 月」不是诗里的「月」 */
+  assert.equal(b.keep, undefined);
+  const u = translateUser(poem, segs);
+  assert.match(u, /copy exactly: START=明月/);
+  assert.match(u, /never pinyin: 举头望明 , 月/);
+});
+
+test("翻译：命令被翻掉、诗句写成拼音、漏了意思、多出别的中文，都会被拦下", () => {
+  const segs = collectSegments(poem), p = idOf("sections.0.blocks.0.p");
+  const msgs = en => checkTranslation(segs, { ...poemEn, [p]: en }).map(x => x.msg).join("\n");
+  assert.deepEqual(checkTranslation(segs, poemEn), []);
+  assert.match(msgs(poemEn[p].replace("START=明月", "START=bright moon")), /copy this exactly.*START=明月/);
+  assert.match(msgs(poemEn[p].replace("举头望明", "ju tou wang ming")), /keep 「举头望明」 in Chinese/);
+  const only = { ...poem, sections: [{ h: "动手", blocks: [{ p: "「举头望明」" }] }] }, os1 = collectSegments(only), id = os1.find(s => s.path.join(".") === "sections.0.blocks.0.p").id;
+  assert.match(checkTranslation(os1, { ...Object.fromEntries(os1.map(s => [s.id, "x"])), [id]: "“举头望明”" }).map(x => x.msg).join(), /add the English meaning/);
+  assert.match(msgs(poemEn[p] + " 然后"), /still contains Chinese.*然后/);
+  /* 没写 keep_zh 的文章，一个中文字都不能留 */
+  const plain = { ...poem, pipeline: {} }, ps = collectSegments(plain);
+  assert.match(checkTranslation(ps, poemEn).map(x => x.msg).join("\n"), /still contains Chinese/);
+});
+
+test("自动合并：英文版里的中文，只认主分支中文稿列出来的，译文自己加名单不算", () => {
+  const f = "content/en/poem.json", pr = { headRefName: "translate/poem", labels: [{ name: "auto-publish" }], files: [{ path: f }] };
+  const en = { slug: "poem", lang: "en", translated_from: "h", summary: poemEn[idOf("sections.0.blocks.0.p")] };
+  assert.deepEqual(translationProblems(pr, { [f]: en }, { label: "auto-publish", zhDocs: { [f]: poem } }), []);
+  assert.match(translationProblems(pr, { [f]: en }, { label: "auto-publish" }).join(), /处中文/);
+  assert.match(translationProblems(pr, { [f]: { ...en, pipeline: { keep_zh: ["随便"] }, summary: "随便 something" } }, { label: "auto-publish", zhDocs: { [f]: poem } }).join(), /处中文/);
+});
+
+test("翻译：示例提示词翻长了，按手机宽度重新断行", async () => {
+  const { fitExample, fitExamples, textWidth } = await import("../scripts/lib/en-examples.mjs");
+  const zh = ["✅ 你要什么", "写一份春游通知，", "发到三年级家长群。", "", "- 二百字以内", "- 时间地点放最前面"].join("\n");
+  const en = ["✅ What you want", "Write a spring outing notice,", "to post in the third-grade parents group this evening.", "", "- under 200 words", "- put the time and the place at the very top of the notice"].join("\n");
+  const out = fitExample(zh, en), L = out.split("\n");
+  assert.ok(L.every(l => textWidth(l) <= 34), out);
+  assert.equal(out.replace(/\s+/g, " "), en.replace(/\s+/g, " "));   /* 一个字都没改，只换了断行 */
+  assert.equal(L[0], "✅ What you want");                              /* 小标题不和下一行连起来 */
+  assert.ok(L.includes("") && L.some(l => l.startsWith("- put")) && L.at(-1).startsWith("  "));
+  assert.equal(fitExample(zh, "one\ntwo"), "one\ntwo");               /* 行数对不上，不动 */
+  const wide = "这一行中文本来就比手机屏幕要宽很多，所以不是照着手机写的示例";
+  assert.equal(fitExample(wide, en.split("\n")[2]), en.split("\n")[2]);
+  const doc = code => ({ sections: [{ blocks: [{ fig: { type: "code", lang: "python", code } }] }] });
+  const long = "print('a very long line of real code that must not be wrapped')";
+  assert.equal(fitExamples(doc("print('短')"), doc(long), new Set(["text", ""])).sections[0].blocks[0].fig.code, long);
+});
