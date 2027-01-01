@@ -1,7 +1,7 @@
-"""教程系列「写好提示词」第 1 课：说清要求（要什么、给什么材料、怎样算做完）。
+"""教程系列「写好提示词」第 1 课：说清要求（要什么、给什么材料、怎样算做完）；第 2 课：给它看例子。
 依据微软 Copilot、Google、Anthropic、OpenAI 四家的官方提示词文档，和一篇讲“要求没写清楚会怎样”的论文重写。
-运行：python3 tools/tutorial/mk_prompt_basics.py → content/articles/tut-prompt-clear.json
-配图：tools/plain/prompt_clear.py。示例提示词都是本站写的示意。"""
+运行：python3 tools/tutorial/mk_prompt_basics.py → content/articles/tut-prompt-{clear,examples}.json
+配图：tools/plain/prompt_clear.py、prompt_examples.py。示例提示词都是本站写的示意。"""
 import os, sys, json
 ROOT = os.environ.get("LYRA_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "paper"))
@@ -102,3 +102,90 @@ a = {
  "readMinutes": 8, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}}
 json.dump(a, open(os.path.join(ROOT, "content/articles", a["slug"] + ".json"), "w"), ensure_ascii=False, indent=2)
 print("ok", a["slug"], len(a["title"]), len(a["summary"]), len(a["ai_summary"].replace(" ", "")))
+
+# ───────────────────────── 第 2 课 ─────────────────────────
+GF = "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/prompts/few-shot-examples"
+GA = "https://ai.google.dev/gemini-api/docs/prompting-strategies.md.txt"
+OR = "https://developers.openai.com/api/docs/guides/reasoning-best-practices.md"
+OP = "https://developers.openai.com/api/docs/guides/prompt-engineering.md"
+CB = "https://arxiv.org/abs/2102.09690"
+
+sections2 = [
+ {"h": "有些事，说半天也说不清", "blocks": [
+  PL(P("上一课讲怎么把要求说清楚。可是有些东西很难说：你平常说话的口气、一张表该长什么样、哪一种算“有趣”。这时候不用再加形容词，**给它看两三个做好的样子**，它自己会看出规律，照着做。"),
+     "教人折纸飞机", "你念了十句：“左边折过来，再往下一点……”他还是不会。你折一只放在桌上，他拿起来看一看，翻一翻，自己就折好了。", "pex-fold"),
+  P("这个办法有个名字，叫“少样本提示”。意思就是：在你的要求里，放几个例子。"),
+ ]},
+ {"h": "照着做：一进一出，放在一起", "blocks": [
+  P("一个例子有两半：**你给它什么，你想要它交出什么。**只放后面一半，它不知道是怎么变来的。下面这个，是把家里群组的留言整理成待办。"),
+  FIG(type="code", title="只说要求，和加上三个例子", subtitle="示意：本站写的示例提示词", lang="text",
+      code="❌ 把留言整理成待办，\n格式整齐一点。\n\n✅ 把每条留言整理成一行。\n照例子的样子写，不要加别的。\n\n例子一\n留言：明天记得买牛奶\n整理：买牛奶｜明天\n\n例子二\n留言：周六下午三点带弟弟打针\n整理：带弟弟打针｜周六下午三点\n\n例子三\n留言：灯泡又坏了，唉\n整理：换灯泡｜没说时间\n\n现在整理这一条：\n【把留言贴在这里】"),
+  LI("**要求还是要写。**Google 提醒，只有例子、没有要求，它可能学到你没想教的东西。",
+     "**例子和要求分开。**像上面那样写“例子一、例子二”，它才不会把例子也当成要整理的留言。",
+     "**每个例子长得一样。**第一个用“｜”，第二个用逗号，它就不知道该学谁。"),
+ ]},
+ {"h": "怎么挑例子：像、不一样、有怪的", "blocks": [
+  P("几个才够？Anthropic 建议**三到五个**。Google 说没有固定的数目，自己试，太多了反而会学得太死。比数目更要紧的，是挑哪几个。"),
+  PL(P("**像**：跟你真的要做的事很像。**不一样**：彼此差得远一点。**有怪的**：放一个会让人犹豫的。上面的例子三没有说时间，就是怪的那一个。没有它，遇到没写时间的留言，它很可能自己编一个。"),
+     "只看过白狗", "你指着三只白狗，说：“这是狗，这是狗，这也是狗。”来了一只黄狗，弟弟说：“这不是狗。”他学得很认真，是你给他看的都太像了。", "pex-dogs"),
+  FIG(type="table", title="想让它学什么，就放什么例子", subtitle="本站整理的例子", columns=["想让它做的事", "例子这样挑"],
+      rows=[["学我的口气写回信", "三封真的寄过的信：一封道谢、一封拒绝、一封催人"],
+            ["把评价分成好和不好", "好的、不好的、说不上来的，各放一个"],
+            ["给照片取名字", "人、风景、食物各一张，名字的写法都一样"],
+            ["帮孩子出数学题", "一题简单、一题难、一题会让人上当"]]),
+ ]},
+ {"h": "常见的坑：它会跟着例子跑", "blocks": [
+  PL(P("例子很有力，所以也会把它带偏。2021 年有研究测过当时的 GPT-3：**例子里哪个答案最多，它就爱答哪个；最后一个例子是什么，它也容易跟着答什么。**换个顺序，成绩就差很多。现在的模型跟那时候很不一样了，可是防一下不吃亏。"),
+     "大家都点草莓", "排队买冰淇淋，前面三个人都点草莓。轮到弟弟，他也说草莓。他是真的想吃，还是只是跟着说？", "pex-echo"),
+  LI("**每种答案，差不多一样多。**三个好评、零个差评，它就老是说好评。",
+     "**不要只放一个。**只有一个，它很容易照抄，连里面的名字也抄。",
+     "**不放心，换个顺序再问一次。**答案跟着变，就是例子在带它，不是它在想。",
+     "**想要新点子，就少放。**它会一直在你的例子旁边打转。可以加一句：“只学格式，内容要完全不一样。”",
+     "**例子里的真名、电话、地址，先换掉。**写“王某某”就好。"),
+ ]},
+ {"h": "每次都要给例子吗？两家说的不一样", "blocks": [
+  P("Google 的 Gemini 文档说，建议每次都放。OpenAI 说，会先想一想再回答的模型，**常常不用例子**：先不放，试一次，做得不对再加。它还提醒，例子要是跟你写的要求对不上，结果会更差。"),
+  P("听谁的？看你要做什么。我们的建议是这样："),
+  FIG(type="table", title="要不要放例子", subtitle="本站整理的建议", columns=["你要的东西", "放不放"],
+      rows=[["固定的样子：表格、清单、标题", "放，两三个就好"], ["你自己的口气", "放，给它真的写过的东西"], ["同一件事要做很多次", "放，花五分钟挑，以后都省事"], ["普通的问题、请它解释", "不用"], ["要很多新点子", "先不放"]]),
+ ]},
+ {"h": "手边没有例子：直接发给 AI 的几句话", "blocks": [
+  {"say": {"title": "本站按这一课写的示例，【】里换成你自己的", "items": [
+    {"when": "没有例子，先请它做几个给你挑", "text": "我要【给社区的二手书活动写海报上的一句话】。请先写六句，风格要差很多，编上号码。我会告诉你喜欢哪两句、不喜欢哪两句、为什么。你把我挑的当成例子，再写五句新的，不要重复前面的句子。"},
+    {"when": "学我的口气", "text": "下面是我自己写过的三段话：【贴上三段，名字先换掉】。请先用三句话说说我写字的习惯，例如句子多长、爱用什么词、怎么开头。我说对了，你再用这个口气写【一封谢谢老师的信】。只学口气，不要把里面的事情抄进来。"},
+    {"when": "请它检查我的例子", "text": "这是我的要求和例子：【贴上】。请先不要做。告诉我：这几个例子是不是太像了？哪一种答案太多？有没有跟要求对不上的地方？还缺哪一种奇怪的情况？最后帮我补一个最该加的例子，我同意了再用。"}]}},
+ ]},
+ {"h": "练手和自测", "blocks": [
+  CO("takeaway", "练手：把一件常做的小事，教给它", "挑一件你常常要做、每次样子都差不多的事，比如记账、写读书笔记、给照片取名字。找三个你以前做好的，写成“给它什么，交出什么”三对，其中一个要是奇怪的。再拿一个新的请它做。做得不对，先看是不是例子太像了，换掉一个，再试一次。"),
+  QZ("你想让 AI 把评价分成“好”和“不好”。哪一组例子最好？",
+     ["四个都是好评，写得很清楚", "一个好评就够了", "好评、差评各两个，里面有一个夸了又骂的"], 2,
+     "两种数量一样，还有一个会让人犹豫的，它才知道界线在哪里。"),
+  QZ("你给了三个例子，它交出来的东西把例子里的人名也抄进去了。先改哪里？",
+     ["加一句“只学格式，内容用新的”，再把例子换得不一样一点", "把例子删光，写得凶一点", "再多贴十个一样的例子"], 0,
+     "例子太像，或者太少，它分不清哪些要学、哪些不用学。直接告诉它，再把例子拉开。"),
+  QZ("哪一件事，最不需要放例子？",
+     ["把一百条留言整理成一样的格式", "问它“月亮为什么会跟着我走”", "用你的口气写一封信"], 1,
+     "普通的问题，直接问就好。要固定的样子，或者要像你，才值得放例子。"),
+ ]},
+]
+
+b = {
+ "slug": "tut-prompt-examples", "category": "tutorial", "publisher": "Anthropic · Google · OpenAI", "date": "2026-12-31",
+ "title": "提示词第 2 课：说半天说不清，就给它看例子",
+ "summary": "口气、格式、分寸，很难用话说清楚。给 AI 看两三个做好的样子，它会自己看出规律。这一课教怎么写例子、怎么挑，也讲例子怎么把它带偏。要不要每次都放，Google 和 OpenAI 说的不一样，我们也写出来了。",
+ "ai_summary": "这一课教“少样本提示”：在要求里放几个成对的例子，左边是给 AI 的内容，右边是想要的结果。依据 Anthropic、Google 和 OpenAI 的官方文档，好例子要贴近真实任务、彼此不同，并包含一个特殊情况，格式要一致，还要配上清楚的要求。Anthropic 建议放三到五个。2021 年的一项研究发现，GPT-3 会偏向例子里出现最多的答案。Google 建议每次都放例子，OpenAI 则建议会推理的模型先不放、不行再加。课末有练手和三道自测题。",
+ "brief": ["一个例子有两半：给它什么，想要它交出什么。",
+           "挑三到五个：像你真的要做的事，彼此不一样，放一个奇怪的。",
+           "例子会带偏它：每种答案放得差不多，不放心就换个顺序再问。",
+           "普通的问题不用放；要固定的样子、要你的口气，才放。"],
+ "tutorial": {"series": "prompt-basics", "level": "入门"},
+ "sections": sections2,
+ "sources": {"main": {"title": "Include few-shot examples（在提示词里放例子）", "publisher": "Google Cloud", "date": "2026-10-22", "url": GF},
+             "more": [{"label": "Anthropic：Prompting best practices（用好例子）", "url": CL}, {"label": "Google：Gemini API 的提示词策略", "url": GA},
+                      {"label": "OpenAI：Prompt engineering（少样本）", "url": OP}, {"label": "OpenAI：会推理的模型怎么写提示词", "url": OR}, {"label": "论文：例子的顺序会影响答案（2021）", "url": CB}],
+             "note": "本课依据 Anthropic、Google 和 OpenAI 的官方文档重写，查阅日期是 2026-12-31。那篇研究测的是 2021 年的 GPT-3 和 GPT-2，我们只读了节录。什么时候放例子的建议，是本站整理的。示例提示词都是本站写的示意。利益相关说明：本课引用了 Anthropic 的官方文档；本站由 Anthropic 的 Claude 参与整理。"},
+ "claims": [claim("Anthropic 建议放几个例子", "3–5", CL, "Include 3–5 examples for best results.", "三到五个"),
+            claim("例子带偏 GPT-3 的研究", "19 Feb 2021", CB, "[Submitted on 19 Feb 2021 (v1), last revised 10 Jun 2021 (this version, v2)]", "2021 年")],
+ "readMinutes": 8, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}}
+json.dump(b, open(os.path.join(ROOT, "content/articles", b["slug"] + ".json"), "w"), ensure_ascii=False, indent=2)
+print("ok", b["slug"], len(b["title"]), len(b["summary"]), len(b["ai_summary"].replace(" ", "")))
