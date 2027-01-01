@@ -2,7 +2,8 @@
 第 5 课依据本站精读过的《Attention Is All You Need》和 Google 2017 年的文章重写；第 6 课的程序和结果都是本站自己写、自己跑的：
 程序 site/assets/lab/tiny_poet.py，记录 tools/lab/tiny_poet_runs.txt。
 运行：python3 tools/tutorial/mk_llm_inside.py → content/articles/tut-llm-{read,build}.json
-配图：tools/plain/llm_read.py、llm_build.py。示例提示词都是本站写的示意。"""
+配图：tools/plain/llm_read.py、llm_build.py。示例提示词都是本站写的示意。
+pipeline.keep_zh：英文版要留着中文原文的字句（诗、要照着输入的字），翻译流程会照着检查，见 scripts/lib/en-examples.mjs。"""
 import os, sys, json
 ROOT = os.environ.get("LYRA_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools", "paper"))
@@ -124,7 +125,7 @@ dump({
             claim("第四个字是“明”的有几句", "620", RUN, "第四个字是“明”的有 620 句，第五个字是“月”的有 86 句", "六百二十句"),
             claim("其中接“月”的有几句", "86", RUN, "第四个字是“明”的有 620 句，第五个字是“月”的有 86 句", "八十六句"),
             claim("试验的日子", "2027-01-01", RUN, "日期：2027-01-01", "2027 年 1 月")],
- "readMinutes": 9, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}})
+ "readMinutes": 9, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程", "keep_zh": ["举头望明", "举头望", "明", "月", "孤舟想幽居，万里皆云间。", "谁知有名利，人生向月悬。"]}})
 
 # ───────────────────────── 第 6 课 ─────────────────────────
 CODE = '''u = "https://raw"
@@ -239,4 +240,4 @@ dump({
             claim("GPT-3 有几个", "175 billion", G3, "an autoregressive language model with 175 billion parameters", "1750 亿个"),
             claim("练了 10000 次", "113", RUN, "考题分数 4.72（越低越好），好像在 113 个字里面挑一个", "113 个"),
             claim("试验的日子", "2027-01-01", RUN, "日期：2027-01-01", "2027 年 1 月")],
- "readMinutes": 10, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程"}})
+ "readMinutes": 10, "status": "published", "verified": False, "pipeline": {"tier": "official", "writer": "教程", "keep_zh": ["举头望明", "举头望**山**月", "望明月", "月", "马层渭硎爇竭漉贰沚醨", "乘不三得画，秋空清公复。", "柳舟功远日，月路冻池风。", "风明沙落急，日色山阳迟。", "孤舟想幽居，万里皆云间。", "秋风一一身，人土向青云", "日色", "山阳", "孤舟", "明月"]}})

@@ -9,6 +9,7 @@ import { PROMPTS } from "./paths.mjs";
 import { sha } from "./text.mjs";
 import { parseChatStream, repairJson } from "./llm.mjs";
 import { forEnglish, unitRepeatsNumber } from "./en-units.mjs";
+import { literals, keepList, hasKept, hanParts, withoutKept, fitExamples } from "./en-examples.mjs";
 
 export const TRANSLATE_MODEL = process.env.WG_TRANSLATE_MODEL || "deepseek-v4-pro";
 
@@ -85,7 +86,22 @@ export function collectSegments(a) {
     if (o && typeof o === "object") for (const k of Object.keys(o)) { if (k !== "pipeline" && (!SKIP.has(k) || k === "code" || typeof o[k] === "object")) walk(o[k], [...p, k], o); }
   };
   walk(a, [], null);
+  /* 这一段里要照抄的（命令、文件名）和要留着的中文（诗句、要照着输入的字），见 en-examples.mjs */
+  const keep = keepList(a);
+  for (const s of out) {
+    const copy = literals(s.text), bare = copy.reduce((t, c) => t.split(c).join(" "), s.text), zh = keep.filter(k => hasKept(bare, k));   /* 只在命令里出现的，不用另外再写一遍 */
+    if (copy.length) s.copy = copy;
+    if (zh.length) { s.keep = zh; s.keepMust = s.path[0] === "sections"; }   /* 标题、摘要、事实清单里可以留，也可以改成用英文描述；正文和图里一定要留 */
+  }
   return out;
+}
+
+/* 给模型看的段落标签：是什么位置，哪些要照抄 */
+function tag(s) {
+  const notes = [s.where];
+  if (s.copy) notes.push(`copy exactly: ${s.copy.join(" , ")}`);
+  if (s.keep) notes.push(`${s.keepMust ? "keep these in Chinese characters, each followed by its English meaning in parentheses, never pinyin" : "these may stay in Chinese characters with the English meaning in parentheses, or describe them in English instead, never pinyin"}: ${s.keep.join(" , ")}`);
+  return notes.join("; ");
 }
 
 /* 中文稿的「内容指纹」：中文稿改了就要重翻；只改核对标记、流水线信息不算 */
@@ -196,7 +212,12 @@ export function checkTranslation(segs, map) {
   for (const s of segs) {
     const en = map[s.id];
     if (typeof en !== "string" || !en.trim()) { problems.push({ id: s.id, msg: "missing translation" }); continue; }
-    if (CJK.test(en)) problems.push({ id: s.id, msg: `still contains Chinese characters or full-width punctuation: ${en.match(new RegExp(CJK.source, "g")).slice(0, 6).join("")}` });
+    const rest = withoutKept(en, [...(s.keep || []), ...(s.copy || []), ...hanParts(s.copy || [])]);
+    if (CJK.test(rest)) problems.push({ id: s.id, msg: `still contains Chinese characters or full-width punctuation: ${rest.match(new RegExp(CJK.source, "g")).slice(0, 6).join("")}` });
+    /* 命令、文件名翻了就不能用；诗句写成拼音，读者看不懂 */
+    for (const c of s.copy || []) if (!en.includes(c)) problems.push({ id: s.id, msg: `copy this exactly, character for character, or it will not work: ${c}` });
+    for (const k of (s.keepMust && s.keep) || []) if (!en.includes(k)) problems.push({ id: s.id, msg: `keep 「${k}」 in Chinese characters (no pinyin), followed by its English meaning in parentheses` });
+    if (s.keep && !/[A-Za-z]{2}/.test(rest)) problems.push({ id: s.id, msg: "add the English meaning in parentheses after the Chinese" });
     /* 3,000,000,000,000 这种长串读者没法读：大数用 3 trillion、1.2 billion、1M */
     if (/\d{1,3}(?:,\d{3}){3,}/.test(en) && !/\d{1,3}(?:,\d{3}){3,}/.test(s.text)) problems.push({ id: s.id, msg: "write large numbers the way English readers do (3 trillion, $119.5 billion, 1M), not as long digit strings" });
     if (s.path?.at(-1) === "unit") {   /* 单位前面已经有数字了：不能再写一遍，也不能自己加数量级 */
@@ -230,7 +251,7 @@ export function batches(segs, max = BATCH_CHARS) {
 
 export function translateUser(a, segs, sourceText = "", { only = segs, done = {} } = {}) {
   const whole = only.length < segs.length;
-  const lines = (whole ? only : segs).map(s => `${s.id} [${s.where}]\n${s.text}`).join("\n\n");
+  const lines = (whole ? only : segs).map(s => `${s.id} [${tag(s)}]\n${s.text}`).join("\n\n");
   const ctx = whole ? `## The whole article in Chinese, for context (do NOT translate this part)\n\n${segs.map(s => `${s.id} ${s.text}`).join("\n")}\n\n` +
     (Object.keys(done).length ? `## Already translated (keep the same terms, names and tone)\n\n${Object.entries(done).map(([k, v]) => `${k} ${v}`).join("\n")}\n\n` : "") : "";
   const src = sourceText ? `\n\n## Primary source (English original, for terminology and official names only — do not copy its sentences)\n\n${sourceText.slice(0, 20000)}` : "";
@@ -238,15 +259,15 @@ export function translateUser(a, segs, sourceText = "", { only = segs, done = {}
 }
 
 export function polishUser(a, segs, map, { done = {} } = {}) {
-  const lines = segs.map(s => `${s.id} [${s.where}]\nZH: ${s.text}\nEN: ${map[s.id]}`).join("\n\n");
+  const lines = segs.map(s => `${s.id} [${tag(s)}]\nZH: ${s.text}\nEN: ${map[s.id]}`).join("\n\n");
   const ctx = Object.keys(done).length ? `## Earlier parts of the article, already final (keep terms consistent; do not return these)\n\n${Object.entries(done).map(([k, v]) => `${k} ${v}`).join("\n")}\n\n` : "";
   return `Article: ${a.title}\n\n${ctx}${lines}\n\nReturn one JSON object mapping every segment id above to the final English text (${segs.length} in total). Keep a segment unchanged if it already reads well.`;
 }
 
 export function fixUser(segs, map, problems) {
   const byId = Object.fromEntries(segs.map(s => [s.id, s]));
-  return problems.map(p => `${p.id} [${byId[p.id]?.where}]\nZH: ${byId[p.id]?.text}\nEN: ${map[p.id] ?? ""}\nPROBLEM: ${p.msg}`).join("\n\n") +
-    `\n\nFix only these segments and keep the rest of each sentence natural. Every number in the Chinese must appear in the English with the same value, written the way an English tech publication would: digits plus a word or suffix for large magnitudes (3 trillion, 3-trillion-parameter, $119.5 billion, 1M tokens), never long strings of zeros (万 = 10,000, 亿 = 100 million, 万亿 = trillion). Remove all Chinese characters and full-width punctuation (use “ ” for quotes). Return a JSON object mapping only these ids to the corrected English.`;
+  return problems.map(p => `${p.id} [${byId[p.id] ? tag(byId[p.id]) : ""}]\nZH: ${byId[p.id]?.text}\nEN: ${map[p.id] ?? ""}\nPROBLEM: ${p.msg}`).join("\n\n") +
+    `\n\nFix only these segments and keep the rest of each sentence natural. Every number in the Chinese must appear in the English with the same value, written the way an English tech publication would: digits plus a word or suffix for large magnitudes (3 trillion, 3-trillion-parameter, $119.5 billion, 1M tokens), never long strings of zeros (万 = 10,000, 亿 = 100 million, 万亿 = trillion). Remove all Chinese characters and full-width punctuation (use “ ” for quotes), except the ones a segment's label tells you to copy or keep. Return a JSON object mapping only these ids to the corrected English.`;
 }
 
 export function parseMap(content) {
@@ -310,7 +331,7 @@ export async function translateArticle(a, { sourceText = "", polish = process.en
       Object.assign(polished, await call("polish", polishUser(a, part, map, { done })));
     }
     const p2 = await fixUp(polished, "润色");
-    if (!p2.length) map = polished; else console.log(`  润色版有 ${p2.length} 处数字对不上，保留第一遍译文`);
+    if (!p2.length) map = polished; else console.log(`  润色版有 ${p2.length} 处没通过检查，保留第一遍译文`);
   }
-  return { article: problems.length ? null : applySegments(z, segs, map, sourceHash(a)), problems, segments: segs.length };
+  return { article: problems.length ? null : fitExamples(z, applySegments(z, segs, map, sourceHash(a)), PROSE_LANGS), problems, segments: segs.length };
 }
