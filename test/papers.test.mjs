@@ -50,9 +50,10 @@ test("构建：论文精读页有书单，精读过的论文链到文章；论�
   assert.match(page, /论文书单/);
   assert.match(page, /<li id="p-transformer" class="done"><a href="a\/p\.html"><b>Transformer<\/b>/);
   /* 学习路线：主线一里 Transformer 已精读，链到文章；没精读的链到书单里的条目 */
-  assert.match(page, /id="paths"[\s\S]*主线一[\s\S]*<li class="done"><a href="a\/p\.html"><i>4<\/i><b>Transformer<\/b>/);
+  const lm = JSON.parse(fs.readFileSync("content/papers/library.json", "utf8")).tracks.find(t => t.k === "lm").ids, nth = lm.indexOf("transformer") + 1;
+  assert.match(page, new RegExp(`id="paths"[\\s\\S]*主线一[\\s\\S]*<li class="done"><a href="a/p\\.html"><i>${nth}</i><b>Transformer</b>`));
   assert.match(page, /<a href="#p-word2vec"><i>1<\/i>/);
-  assert.match(page, /已精读 1 \/ 13/);
+  assert.match(page, new RegExp(`已精读 1 / ${lm.length}`));
   /* 顺序：最新一篇 → 学习路线 → 书单 → 按时间看全部；两种语言一样，「全部」的目录只有一份 */
   for (const f of ["papers.html", "en/papers.html"]) {
     const h = fs.readFileSync(path.join(dist, f), "utf8"), at = x => h.indexOf(x);
@@ -76,9 +77,9 @@ test("构建：论文精读页有书单，精读过的论文链到文章；论�
   const app = fs.readFileSync("site/assets/app.js", "utf8");
   assert.match(app, /const NEWS = ARTICLES\.filter\(a=>a\.cat!=="paper"&&a\.cat!=="tutorial"&&a\.cat!=="pick"\)/);
   assert.match(app, /const POOL = TOPIC \? NEWS\.filter[\s\S]{0,160}: NEWS;/);
-  /* 文章底部的路线导航：Transformer 是主线一第 4 篇，前后两篇都没精读，链到书单 */
-  assert.match(art, /class="pathnav"[\s\S]*主线一[\s\S]*第 4 \/ 13 篇/);
-  assert.match(art, /class="pn-prev pn-todo" href="\.\.\/papers\.html#p-bahdanau-attention"/);
+  /* 文章底部的路线导航：Transformer 前后两篇都没精读，链到书单 */
+  assert.match(art, new RegExp(`class="pathnav"[\\s\\S]*主线一[\\s\\S]*第 ${nth} / ${lm.length} 篇`));
+  assert.match(art, new RegExp(`class="pn-prev pn-todo" href="\\.\\./papers\\.html#p-${lm[nth - 2]}"`));
   assert.match(art, /class="pn-next pn-todo" href="\.\.\/papers\.html#p-gpt-1"/);
   const api = JSON.parse(fs.readFileSync(path.join(dist, "api/v1/articles.json"), "utf8"));
   assert.deepEqual(api.articles[0].topics, []);
