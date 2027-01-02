@@ -1,4 +1,4 @@
-# 候选清单（2027-01-02 05:26 UTC）
+# 候选清单（2027-01-02 05:43 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
@@ -6,6 +6,7 @@
 | 2.6 | [Crusader Kings III and AI Use](https://forum.paradoxplaza.com/forum/threads/crusader-kings-iii-and-ai-use.1954809/) | Hacker News | discovery | 0 |
 | 2.6 | [Ask HN: What tools are you using to avoid AI lock in?](https://news.ycombinator.com/item?id=51147014) | Hacker News | discovery | 0 |
 | 2.6 | [Ask HN: What career will you switch to when AI replaces developers?](https://news.ycombinator.com/item?id=51146328) | Hacker News | discovery | 0 |
+| 2.4 | [Tencent Hy4.1 flash open weights model card](https://huggingface.co/tencent/Hy4.1-flash) | 腾讯混元 | official | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
