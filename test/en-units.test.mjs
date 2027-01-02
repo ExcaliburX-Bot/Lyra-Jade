@@ -71,3 +71,11 @@ test("已发布的英文版：图和封面里的大数字和中文一致", () =>
   }
   assert.deepEqual(bad, []);
 });
+
+test("「每多 1 毫米」译成 each extra millimetre，不算漏了数字", () => {
+  const p = (text, en) => checkTranslation([{ id: "s1", text }], { s1: en }).length;
+  assert.equal(p("距离每多 1 毫米，分辨率限粗约 0.4 毫米", "Each extra millimetre of distance coarsens the limit by about 0.4 mm"), 0);
+  assert.equal(p("距离每多 1 毫米，分辨率限粗约 0.4 毫米", "Extra distance coarsens the limit by about 0.4 mm"), 1);
+  assert.equal(p("每多 1 毫米，要多 1 颗芯片", "Each extra millimetre needs more chips"), 1);
+  assert.equal(p("每多 2 毫米，粗 0.8 毫米", "Each extra step coarsens it by 0.8 mm"), 1);
+});

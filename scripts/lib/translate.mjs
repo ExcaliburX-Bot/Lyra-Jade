@@ -225,6 +225,12 @@ export function numbersEn(s) {
   return out;
 }
 
+/* 「距离每多 1 毫米」自然的英文是 each extra millimetre，不写 1：所有的 1 都跟在「每」后面、英文里有 each / every / per，就不算漏 */
+function everyOne(zh, en) {
+  const ones = (zh.match(/(?<![\d.,])1(?![\d.,%])/g) || []).length, each = (zh.match(/每[\u4e00-\u9fff]{0,3}\s*1(?![\d.,%])/g) || []).length;
+  return each > 0 && ones === each && (en.match(/\b(?:each|every|per)\b/gi) || []).length >= each;
+}
+
 /* 核对一遍：缺片段、还有中文、数字对不上 → 返回问题清单（按片段） */
 export function checkTranslation(segs, map) {
   const problems = [];
@@ -250,7 +256,7 @@ export function checkTranslation(segs, map) {
     const bare = s.text.match(/(?:单位\s*[：:]\s*|[（(])(亿|万)(?=\s*(?:[）)；;，,]|$|[A-Za-z]|美元|欧元|元|参数|人|个|次|条|行|步|小时|对))/)?.[1];
     if (bare && !(bare === "亿" ? /100\s*(?:M\b|million)|hundred million/i : /10,000|10\s*K\b|ten thousand/i).test(en)) problems.push({ id: s.id, msg: `「${bare}」 on its own is a unit of ${bare === "亿" ? "100 million" : "10,000"}: the numbers next to it are not converted, so say “${bare === "亿" ? "100 million" : "10,000"}” here, not ${bare === "亿" ? "billion" : "million"}` });
     const have = numbersEn(en);
-    const miss = [...new Set(numbersZh(s.text))].filter(n => !have.has(n));
+    const miss = [...new Set(numbersZh(s.text))].filter(n => !have.has(n) && !(n === "1" && everyOne(s.text, en)));
     for (const d of discountsZh(s.text)) if (!discountOk(d, en)) problems.push({ id: s.id, msg: `discount missing or wrong: 「${d.text}」 means ${d.off}% off (you pay ${d.pay}% of the price)` });
     /* 丢了加粗：让模型补一次；补不回来也照样发，只记日志（soft），不为它扣下整篇 */
     const bold = lostBold(s.text, en);
