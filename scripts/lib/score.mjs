@@ -90,6 +90,8 @@ export function toCandidates(items, now = nowMs()) {
       publisher: main.publisher,
       tier: main.tier,
       published: main.published || main.fetched_at,
+      /* 这件事最近一次有新素材进库的时间：「补跑写稿」用它判断是不是上次写稿之后才来的 */
+      seen: ev.items.map(x => x.fetched_at || "").sort().pop() || null,
       /* 只有 X 帖子、没有任何直接抓到的一手页面：材料通常太薄，打 7.5 折；选题入口（如小互）选中的帖子不打折，人家已经筛过。
          超过 72 小时的旧事（按事件里最早的真实发布时间算，不看抓取时间）：减 STALE_PENALTY 分，落到写稿门槛以下 */
       ...(() => {

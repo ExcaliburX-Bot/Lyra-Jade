@@ -114,6 +114,10 @@ function needKey(name) {
 
 /* 模型偶尔交回格式坏掉的文章（字符串里没转义的引号等）：这类错误重写一次通常就好，接口错误、超时不重试 */
 export const RETRYABLE_WRITE = /不是合法 JSON|没有按要求/;
+/* 写到一半连接断了（terminated 等）：也重写一次。2026-12 下旬到 2027-01 有 3 篇这样丢过。
+   整批最长 60 分钟，已经跑了半小时以上就不再重写，免得拖垮同一批的其他稿子 */
+export const DROPPED = /^terminated$|fetch failed|ECONNRESET|socket hang up|other side closed/i;
+export const retryableWrite = (uptimeSec = process.uptime()) => ({ test: m => RETRYABLE_WRITE.test(m) || (uptimeSec < 1800 && DROPPED.test(m)) });
 export async function withRetry(fn, { tries = 2, retryable = RETRYABLE_WRITE, onRetry = () => {} } = {}) {
   for (let i = 1; ; i++) {
     try { return await fn(); }

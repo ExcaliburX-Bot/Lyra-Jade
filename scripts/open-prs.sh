@@ -6,7 +6,8 @@ set -euo pipefail
 LIST=data/new-drafts.json
 [ -s "$LIST" ] || { echo "没有新稿"; exit 0; }
 COUNT=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).length)' "$LIST")
-[ "$COUNT" -gt 0 ] || { echo "没有新稿"; exit 0; }
+# 一篇没写成时，也把这次的跳过记录和「缺原文」清单存进 data 分支，不然下次又从头试，也没人知道
+[ "$COUNT" -gt 0 ] || { echo "没有新稿"; bash scripts/ci/commit-data.sh "data: 记录跳过和缺原文的候选"; exit 0; }
 
 git config user.name  "lyra-jade-bot"
 git config user.email "lyra-jade-bot@users.noreply.github.com"
