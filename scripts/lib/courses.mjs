@@ -45,6 +45,10 @@ export function courseProblems(data, { articles = [], goals = [] } = {}) {
       if (!n.why) p(`接着学的 ${n.ref} 缺 why`);
     }
   }
+  for (const r of data.routes?.items || []) {
+    if (!r.t || !r.d || (r.steps || []).length < 2) out.push(`路线「${r.t || "?"}」要写名字、说明，和至少两门课`);
+    for (const k of r.steps || []) if (!K.has(k)) out.push(`路线「${r.t}」里的 ${k} 不存在`);
+  }
   for (const r of data.pick?.rows || []) for (const k of [r.c, r.or].filter(Boolean)) if (!K.has(k)) out.push(`选课表里的 ${k} 不存在`);
   return out;
 }
@@ -61,10 +65,12 @@ export function coursesListing(d) {
     <div class="lr-eyebrow"><span>在线课程</span><i></i><span>${d.courses.length} 门 · ${nZh} 门中文 · 都可以免费学</span></div>
     <h1>免费的好课，<em>和怎么上</em></h1>
     <p class="lr-lede">网上的好课很多，难的是点开以后不知道从哪里学起。这里每一门都写清楚：先点哪里，一堂课怎么上，一个星期学多少，卡住了怎么办。每个网址都打开核对过。</p>
-    <nav class="cs-jump" aria-label="这一页有什么"><a href="#how">上网课的五步</a><a href="#subs">听不懂英文、打不开视频</a><a href="#sites">不同的网站先看哪里</a></nav>
+    <nav class="cs-jump" aria-label="这一页有什么"><a href="#routes">照着一条线走</a><a href="#how">上网课的五步</a><a href="#subs">听不懂英文、打不开视频</a><a href="#sites">不同的网站先看哪里</a></nav>
   </header>
   <section class="cs-pick" id="pick"><h2>${esc(d.pick.title)}</h2>
     <ul>${d.pick.rows.map(r => `<li><span>${esc(r.q)}</span><b>${link(r.c)}</b>${r.or ? `<small>或者 ${link(r.or)}</small>` : ""}</li>`).join("")}</ul></section>
+  ${d.routes?.items?.length ? `<section class="cs-routes" id="routes"><div class="lr-sec-h"><h2>${esc(d.routes.title)}</h2><p>${esc(d.routes.desc)}</p></div>
+    ${d.routes.items.map(r => `<div class="cs-route"><div><b>${esc(r.t)}</b><p>${esc(r.d)}</p><small>${esc(r.time || "")}</small></div><ol>${r.steps.map(k => `<li data-k="${esc(k)}" data-n="${by.get(k).plan.length}">${link(k)}</li>`).join("")}</ol></div>`).join("")}</section>` : ""}
   <section class="cs-how" id="how"><div class="lr-sec-h"><h2>${esc(d.how.title)}</h2><p>${esc(d.how.desc)}</p></div>
     <ol>${d.how.steps.map((s, i) => `<li><i>${i + 1}</i><b>${esc(s.t)}</b><p>${esc(s.d)}</p></li>`).join("")}</ol></section>
   <div class="cs-filter" role="group" aria-label="筛选课程" data-filter hidden><button type="button" class="on" data-f="">全部</button>${Object.entries(TAGS).filter(([k]) => k !== "math").map(([k, t]) => `<button type="button" data-f="${k}">${t}</button>`).join("")}</div>
