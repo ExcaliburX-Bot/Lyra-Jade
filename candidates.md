@@ -1,9 +1,9 @@
-# 候选清单（2027-01-02 03:34 UTC）
+# 候选清单（2027-01-02 05:26 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 3.1 | [Detecting speech without AI in just 18 KiB of C](https://arxiv.org/abs/2612.49265) | Hacker News | discovery | 0 |
-| 3.1 | [Crusader Kings III and AI Use](https://forum.paradoxplaza.com/forum/threads/crusader-kings-iii-and-ai-use.1954809/) | Hacker News | discovery | 0 |
+| 2.6 | [Crusader Kings III and AI Use](https://forum.paradoxplaza.com/forum/threads/crusader-kings-iii-and-ai-use.1954809/) | Hacker News | discovery | 0 |
 | 2.6 | [Ask HN: What tools are you using to avoid AI lock in?](https://news.ycombinator.com/item?id=51147014) | Hacker News | discovery | 0 |
 | 2.6 | [Ask HN: What career will you switch to when AI replaces developers?](https://news.ycombinator.com/item?id=51146328) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
