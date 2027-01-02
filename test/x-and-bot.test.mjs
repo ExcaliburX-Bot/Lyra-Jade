@@ -463,6 +463,12 @@ test("新图型：代码高亮、对照表、卡片、竖柱、两栏对照、�
   const { validateArticle } = await import("../scripts/lib/validate.mjs");
   const code = figure({ type: "code", title: "t", lang: "python", code: "a = 1\nb = 2\n", highlight: [2] });
   assert.match(code, /<span class="cl hl">b = 2<\/span>/);
+  /* 示例提示词放不下就换行；真的代码和文件夹树不换行 */
+  const cls = (lang, code) => figure({ type: "code", title: "t", lang, code }).match(/class="(codeblk[^"]*)"/)[1];
+  assert.equal(cls("text", "写一份通知"), "codeblk cb-prose");
+  assert.equal(cls("markdown", "# 项目"), "codeblk cb-prose");
+  assert.equal(cls("bash", "npm test"), "codeblk");
+  assert.equal(cls("text", "site/\n├── index.html"), "codeblk");
   assert.match(figure({ type: "table", title: "t", columns: ["k", "A"], rows: [["x", "1"]], highlight: { col: 1 } }), /<td class="hc">1<\/td>/);
   assert.match(figure({ type: "cards", title: "t", items: [{ icon: "video", title: "a" }, { icon: "nope", title: "b" }] }), /class="fic"/);
   assert.match(figure({ type: "columns", title: "t", items: [{ label: "low", value: 280 }, { label: "mid", value: 560, tone: "def", calc: "2 × 280" }] }), /t-def[\s\S]*2 × 280/);
