@@ -10,6 +10,7 @@ import { sha } from "./text.mjs";
 import { parseChatStream, repairJson } from "./llm.mjs";
 import { forEnglish, unitRepeatsNumber } from "./en-units.mjs";
 import { literals, keepList, hasKept, hanParts, withoutKept, fitExamples } from "./en-examples.mjs";
+import { expandBroken, lostBold } from "./en-style.mjs";
 
 export const TRANSLATE_MODEL = process.env.WG_TRANSLATE_MODEL || "deepseek-v4-pro";
 
@@ -251,6 +252,9 @@ export function checkTranslation(segs, map) {
     const have = numbersEn(en);
     const miss = [...new Set(numbersZh(s.text))].filter(n => !have.has(n));
     for (const d of discountsZh(s.text)) if (!discountOk(d, en)) problems.push({ id: s.id, msg: `discount missing or wrong: 「${d.text}」 means ${d.off}% off (you pay ${d.pay}% of the price)` });
+    /* 丢了加粗：让模型补一次；补不回来也照样发，只记日志（soft），不为它扣下整篇 */
+    const bold = lostBold(s.text, en);
+    if (bold) problems.push({ id: s.id, soft: true, msg: `bold is missing: the Chinese marks ${bold.length} phrase(s) with ** (${bold.map(b => `「${b.slice(0, 60)}」`).join(", ")}). Mark the matching English words with **…** too, the same number of times, and change nothing else` });
     if (miss.length) problems.push({ id: s.id, msg: `numbers missing or changed: ${miss.join(", ")} (Chinese: ${s.text.slice(0, 120)})` });
   }
   return problems;
@@ -328,14 +332,23 @@ export async function translateArticle(a, { sourceText = "", polish = process.en
     if (stage === "polish") return chat({ system: `${sys}\n\n# This pass: native-speaker edit\n\nYou are now the second editor. The draft below was translated from Chinese. Read it as a native English tech reader would and rewrite anything that sounds translated: Chinese word order, stiff nominalizations, filler, calques, inconsistent terms, headline case. Keep every fact, number, name and hedge exactly. Do not add information.`, user, thinking: false });
     return chat({ system: sys, user, thinking: false });
   };
+  /* 断句的缩写（as good as it's.）还原成完整写法：改了一定对，不用问模型。代码和提示词示例不动 */
+  const tidy = map => { for (const s of segs) if (s.line === undefined && typeof map[s.id] === "string") map[s.id] = expandBroken(map[s.id]); return map; };
   const fixUp = async (map, label) => {
-    let problems = checkTranslation(segs, map);
+    let problems = checkTranslation(segs, tidy(map));
     if (problems.length) {
       console.log(`  ${label}后有 ${problems.length} 处要改，让模型修一次`);
-      Object.assign(map, await call("fix", fixUser(segs, map, problems)));
+      const before = { ...map }, patch = await call("fix", fixUser(segs, map, problems));
+      Object.assign(map, patch);
+      tidy(map);
+      /* 补加粗时改坏了别的（数字、漏字），那一段退回原来的 */
+      const soft = new Set(problems.filter(p => p.soft).map(p => p.id)), hard0 = new Set(problems.filter(p => !p.soft).map(p => p.id));
+      for (const p of checkTranslation(segs, map)) if (!p.soft && soft.has(p.id) && !hard0.has(p.id)) map[p.id] = before[p.id];
       problems = checkTranslation(segs, map);
+      const left = problems.filter(p => p.soft).length;
+      if (left) console.log(`  还有 ${left} 处没补上加粗，不影响发布`);
     }
-    return problems;
+    return problems.filter(p => !p.soft);
   };
   const parts = batches(segs);
   if (parts.length > 1) console.log(`  长文：分 ${parts.length} 批翻译`);
