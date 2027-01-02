@@ -27,6 +27,10 @@
     if (n) { c.classList.add(n >= m ? "clear" : "doing"); go.textContent = n >= m ? "学完了 ✓" : "学到 " + n + " / " + m + "，接着学 →"; }
   });
 
+  document.querySelectorAll(".cs-route li[data-k]").forEach(function (li) {
+    var n = (all[li.dataset.k] || []).length; if (n) li.classList.add(n >= +li.dataset.n ? "clear" : "doing");
+  });
+
   var f = document.querySelector("[data-filter]");
   if (f) {
     f.hidden = false;

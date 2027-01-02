@@ -14,7 +14,8 @@ const articles = fs.readdirSync(path.join(ROOT, "content/articles")).filter(f =>
 
 test("content/courses.json：没有问题，每个分组都有课，接着学的都找得到", () => {
   assert.deepEqual(courseProblems(data, { articles, goals }), []);
-  assert.ok(data.courses.length >= 15);
+  assert.ok(data.courses.length >= 25);
+  assert.ok(data.routes.items.length >= 3);
   for (const g of data.groups) assert.ok(data.courses.some(c => c.g === g.k), `分组 ${g.k} 没有课`);
   assert.match(data.checked, /^\d{4}-\d{2}-\d{2}$/);
 });
@@ -22,8 +23,8 @@ test("content/courses.json：没有问题，每个分组都有课，接着学的
 test("courseProblems 拦下缺步骤、示意图对不上、链接找不到", () => {
   const c = structuredClone(data.courses[0]);
   c.first = c.first.slice(0, 2); c.start = "http://x.org"; c.next = [{ ref: "a:nope", why: "x" }]; c.map.menu = ["9|乱写"]; c.ask[0].text = "长".repeat(201); c.tags = ["zh", "瞎写"];
-  const p = courseProblems({ ...data, courses: [c], pick: { rows: [{ q: "?", c: "nope" }] } }, { articles, goals }).join("\n");
-  for (const re of [/至少三步/, /start 要用 https/, /a:nope 找不到/, /示意图里的 9、3 没有对应的步骤/, /不超过 200 字/, /标签「瞎写」/, /英文课不能有/, /选课表里的 nope/]) assert.match(p, re);
+  const p = courseProblems({ ...data, courses: [c], pick: { rows: [{ q: "?", c: "nope" }] }, routes: { items: [{ t: "乱", d: "x", steps: ["nope", "nada"] }] } }, { articles, goals }).join("\n");
+  for (const re of [/至少三步/, /start 要用 https/, /a:nope 找不到/, /示意图里的 9、3 没有对应的步骤/, /不超过 200 字/, /标签「瞎写」/, /英文课不能有/, /选课表里的 nope/, /路线「乱」里的 nada 不存在/]) assert.match(p, re);
 });
 
 test("页面：总览列出每门课，课程页有直达第一课的按钮、示意图、计划和可复制的话", () => {
