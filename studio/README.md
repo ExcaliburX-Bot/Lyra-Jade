@@ -18,17 +18,20 @@
   → 推一个 ideas/<日期> 分支，开 PR 给你
 ```
 
+它还每 30 分钟叫一次网站的「抓取」（AI 新闻）。GitHub 自带的定时任务常被推迟，排的是每 30 分钟一次，实际一天只跑 4 次左右，新消息要等很久才进候选。
+由这台电脑来叫就准时了（`studio/tick.sh`）。它只叫「抓取」，不花模型的钱；写稿还是原来的节奏，隔 5 小时以上才写一批。电脑关着的时候，GitHub 原来的定时任务照样兜底。
+
 小互灵感库不再自动读取：它的列表和条目数据都走 `/m/` 接口，`xiaohu.ai/robots.txt` 禁止程序抓取，静态条目页里也没有原帖链接。旧配置里的 `xiaohu` 会被跳过并提示。
 
 ## 一、准备（在浏览器里做，大约 15 分钟）
 
 ### 1. GitHub 令牌
 
-省事的办法：打开[这个填好的链接](https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write)，把 Repository access 改成 **Only select repositories** → `Lyra-Jade`，核对一下权限，点 Generate token。自己一项项填的话：
+省事的办法：打开[这个填好的链接](https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write&actions=write)，把 Repository access 改成 **Only select repositories** → `Lyra-Jade`，核对一下权限，点 Generate token。自己一项项填的话：
 
 1. 打开 GitHub → 右上角头像 → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。
 2. Resource owner 选 **ExcaliburX-Bot**；Repository access 选 **Only select repositories** → `Lyra-Jade`。
-3. Repository permissions 里打开：**Contents：Read and write**、**Pull requests：Read and write**（Metadata 会自动变成只读）。
+3. Repository permissions 里打开：**Contents**、**Pull requests**、**Actions**，都选 **Read and write**（Metadata 会自动变成只读）。
 4. 有效期选一年，生成后先别关页面，第三步要存进钥匙串。
 
 ### 2. 写稿模型的密钥
@@ -108,6 +111,21 @@ launchctl kickstart "gui/$(id -u)/ai.lyrajade.ideas"
 - 改运行时间：改 `config.env` 里的 `RUN_HOUR`、`RUN_MINUTE`，再运行一次 `bash ~/LyraJadeStudio/repo/studio/install.sh`。
 - 暂停：`launchctl bootout "gui/$(id -u)/ai.lyrajade.ideas"`；恢复：再运行一次 install.sh。
 - `~/LyraJadeStudio/repo` 是流水线专用的，每次运行都会强制同步成 GitHub 上的最新版本，不要在里面手工改文件。
+
+- 抓取触发的日志在 `~/LyraJadeStudio/logs/tick-年-月.log`。只停这一项：在 `config.env` 里写 `TICK_ON=off`；以后想恢复，改回 `on`，再运行一次 install.sh。
+
+## 升级：2027-01-02 以前装好的，加上「按时触发抓取」
+
+1. 给令牌加一项权限：打开 https://github.com/settings/personal-access-tokens ，点开 `lyra-jade-studio` → Edit → Repository permissions 里把 **Actions** 改成 **Read and write** → 保存。令牌的值不变，不用重新存。
+2. 在终端重新运行安装命令（已经装好的部分会跳过；避开每天 7:20 以后的一小时，那时灵感引擎在跑）：
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studio/install.sh | /bin/bash
+   ```
+3. 等半分钟，看结果：
+   ```bash
+   tail -3 ~/LyraJadeStudio/logs/tick-$(date +%Y-%m).log
+   ```
+   出现「已触发抓取」或「不触发：… 分钟前刚抓过」就成了。写着「令牌没有 Actions 读写权限」，说明第 1 步还没生效。
 
 ## 常见问题
 
