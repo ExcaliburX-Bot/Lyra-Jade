@@ -309,3 +309,17 @@ test("翻译：示例提示词翻长了，按手机宽度重新断行", async ()
   const long = "print('a very long line of real code that must not be wrapped')";
   assert.equal(fitExamples(doc("print('短')"), doc(long), new Set(["text", ""])).sections[0].blocks[0].fig.code, long);
 });
+
+test("数字核对：「5 万 4 千」是一个数，「20 世纪 60 年代」是 1960s", () => {
+  assert.deepEqual(numbersZh("中位数 5 万 4 千词，最长 200 万词"), ["54000", "2000000"]);
+  assert.deepEqual(numbersZh("超过 12 万 8 千字块"), ["128000"]);
+  assert.deepEqual(numbersZh("一共 5 万 3 千 2 百小时"), ["53200"]);
+  assert.deepEqual(numbersZh("1 亿 2,000 万人，3 千瓦时，5 万 3 千米"), ["120000000", "3", "50000", "3"]);   /* 千瓦、千米的「千」是单位 */
+  assert.deepEqual(numbersZh("20 世纪 60 年代"), ["1960"]);
+  assert.deepEqual(numbersZh("用了 5 万 2 次"), ["50000", "2"]);   /* 后一个数没有单位，还是两个数 */
+  const en = numbersEn("a median of 54,000 words, the 1960s, 90s style, back in the 1990s");
+  for (const n of ["54000", "1960", "60", "90"]) assert.ok(en.has(n), n);
+  const seg = [{ id: "s1", path: ["sections", 0, "blocks", 0, "p"], where: "paragraph", text: "资料长度中位数是 5 万 4 千词。" }];
+  assert.deepEqual(checkTranslation(seg, { s1: "The median document runs 54,000 words." }), []);
+  assert.match(checkTranslation(seg, { s1: "The median document runs 50,000 words." })[0].msg, /54000/);   /* 翻错了照样拦 */
+});

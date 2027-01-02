@@ -161,9 +161,25 @@ function discountOk({ pay, off }, en) {
   return numbersEn(rest).has(key(pay));
 }
 
+/* 「5 万 4 千」是 54,000，「5 万 3 千 2 百」是 53,200，「1 亿 2,000 万」是 1.2 亿：单位一路变小，连起来是一个数。
+   千瓦、千米、千字节、百分 里的「千」「百」不是数量级 */
+const COMPOUND = /\d[\d,]*(?:\.\d+)?\s*(?:万亿|亿|万|千)(?:\s*\d[\d,]*(?:\.\d+)?\s*(?:亿|万|千|百)(?![瓦米克卡赫焦万亿分]|字节))+/g;
+const ZH_STEP = { ...ZH_MULT, "百": 100 };
+function compoundZh(t) {
+  let sum = 0, last = Infinity;
+  for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(万亿|亿|万|千|百)/g)) {
+    const u = ZH_STEP[m[2]], n = parseFloat(m[1].replace(/,/g, ""));
+    if (u >= last || (last < Infinity && n * u >= last)) return t;   /* 单位没有变小，是两个数，不合并 */
+    sum += n * u; last = u;
+  }
+  return String(Math.round(sum));
+}
+
 export function numbersZh(s) {
   const out = [];
-  s = String(s).replace(ZHE, " ");
+  s = String(s).replace(ZHE, " ").replace(COMPOUND, compoundZh);
+  /* 「20 世纪 60 年代」是 1960s */
+  s = s.replace(/(\d{1,2})\s*世纪\s*(\d0)\s*年代/g, (_, c, d) => String((c - 1) * 100 + +d));
   /* 区间「240–340 万」「2~3 亿」：数量级只写在后一个数后面，前一个数也按同一个数量级算 */
   s = String(s).replace(/(\d[\d,]*(?:\.\d+)?)(\s*[–—~～\-至到]\s*)(?=\d[\d,]*(?:\.\d+)?\s*(万亿|百万|亿|万))/g, "$1$3$2");
   for (const m of String(s).matchAll(/(\d[\d,]*(?:\.\d+)?)(?:\s*(?:多|余)?\s*(万亿|百万|亿|万|千(?![瓦米克字卡赫焦]))|([KMBT])(?![A-Za-z]))?/g)) {
@@ -184,6 +200,8 @@ export function numbersEn(s) {
     const mult = m[2] ? EN_MULT[m[2]] : m[3] ? EN_MULT[m[3].toLowerCase()] : 1;
     out.add(key(base * mult)); out.add(key(base));
   }
+  /* 年代：中文「90 年代」英文写 1990s */
+  for (const m of t.matchAll(/\b(?:1[6-9]|20)(\d0)s\b/g)) out.add(key(+m[1]));
   /* 像素：中文「1,200 万像素」英文写 12 MP / 12-megapixel，按数值也算对上（只认像素：千瓦、兆瓦两边的基准单位不同，不能这样换算） */
   for (const m of t.matchAll(/(\d[\d,]*(?:\.\d+)?)[\s-]*(?:(mega|giga)(?=pixel)|(MP)\b)/gi)) {
     out.add(key(parseFloat(m[1].replace(/,/g, "")) * (m[2] && m[2].toLowerCase() === "giga" ? 1e9 : 1e6)));
