@@ -1,15 +1,15 @@
-# 候选清单（2027-01-02 07:26 UTC）
+# 候选清单（2027-01-02 07:56 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 5.9 | [前 xAI 联创开源 2.66 万亿大模型 River-1-Base：4 个人 60 天训完，算力只花 DeepSeek 一半、写代码反超 15 分](https://river.ai/river-1-base) | river.ai | official | 0 |
 | 3.1 | [Detecting speech without AI in just 18 KiB of C](https://arxiv.org/abs/2612.49265) | Hacker News | discovery | 0 |
-| 2.6 | [Crusader Kings III and AI Use](https://forum.paradoxplaza.com/forum/threads/crusader-kings-iii-and-ai-use.1954809/) | Hacker News | discovery | 0 |
-| 2.6 | [Ask HN: What tools are you using to avoid AI lock in?](https://news.ycombinator.com/item?id=51147014) | Hacker News | discovery | 0 |
-| 2.6 | [Ask HN: What career will you switch to when AI replaces developers?](https://news.ycombinator.com/item?id=51146328) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
+| 1.6 | [You can now build and preview iPhone apps from your iPhone 📱](https://x.com/OpenAIDevs/status/2137619257206976604) | @OpenAIDevs | official | 0 |
+| 1.6 | [Kimi K3.2 Flash is now live on the Kimi API.](https://x.com/Kimi_Moonshot/status/2137580165806903682) | @Kimi_Moonshot | official | 0 |
+| 1.6 | [Code with DeepSeek V4.1 Flash and Amazon Ergo 1.0 for free in the Mac app, Windows app, and Perplexity CLI through January 31st.](https://x.com/perplexity_ai/status/2137306673471742213) | @perplexity_ai | official | 0 |
 | 1.6 | [研究员日耗2.3万美元、主代码库96.4%由AI撰写：Anthropic公开2026内部研发全量数据](https://www.anthropic.com/research/ai-changing-ai-research) | Anthropic | official | 0 |
 | 1.6 | [Sharing our current approach to aligning Claude](https://www.anthropic.com/research/aligning-claude) | Anthropic | official | 0 |
 | 1.6 | [Save logins so Claude can sign in for you](https://support.claude.com/en/articles/19073289-save-logins-so-claude-can-sign-in-for-you) | Anthropic | official | 0 |
