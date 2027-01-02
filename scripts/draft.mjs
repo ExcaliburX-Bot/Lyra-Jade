@@ -9,7 +9,7 @@ import { CONTENT, PROMPTS, ROOT, FIXTURES } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
 import { htmlToText, publishedDate, sha } from "./lib/text.mjs";
 import { fetchUrlFor, looksLikePdf, pdfToText } from "./lib/pdf.mjs";
-import { writeArticle, withRetry, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
+import { writeArticle, withRetry, retryableWrite, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
 import { repairPrompt } from "./lib/repair.mjs";
@@ -206,7 +206,7 @@ async function main() {
         return a;
       };
 
-      let a = await prepare(await withRetry(() => writeArticle({ system, user, schema, mock }), { onRetry: e => console.log(`  ↻ ${e.message.slice(0, 100)}，重写一次`) }));
+      let a = await prepare(await withRetry(() => writeArticle({ system, user, schema, mock }), { retryable: { test: m => retryableWrite().test(m) }, onRetry: e => console.log(`  ↻ ${e.message.slice(0, 100)}，重写一次`) }));
       let r = validateArticle(a, { sourceTexts: texts });
 
       /* 自修一轮：有「必须修改」时，把校验结果交回写稿模型改一次，再校验。

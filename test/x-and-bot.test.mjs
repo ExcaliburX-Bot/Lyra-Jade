@@ -385,6 +385,7 @@ test("自动修正：图里写成文字的数值转数字；「500,000+」能对
   const long = "第一句说清发生了什么，这一句大约有三十个字左右的长度吧。".repeat(12) + "最后一句是限制。";
   const t = trimBySentences(long, 300);
   assert.ok([...t].length <= 300 && [...t].length >= 100);
+  assert.match(trimBySentences("这一段用分号连着写，每一小段大约二十来个字；".repeat(20), 300), /。$/, "在分号处截断的，收尾改成句号");
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "wg-norm-"));
   const art = readJson("llm-article.json"); art.ai_summary = long;
@@ -505,6 +506,10 @@ test("写稿：模型交回坏 JSON 时重写一次；接口错误不重试；�
   let n = 0;
   const ok = await withRetry(async () => { if (++n === 1) throw new Error("DeepSeek 返回的文章参数不是合法 JSON（Expected ','）"); return "文章"; });
   assert.deepEqual([ok, n], ["文章", 2]);
+  const { retryableWrite } = await import("../scripts/lib/llm.mjs");
+  assert.ok(retryableWrite(600).test("terminated"), "写到一半连接断了，重写一次");
+  assert.ok(!retryableWrite(2400).test("terminated"), "这一批已经跑了 40 分钟，不再重写");
+  assert.ok(!retryableWrite(600).test("The operation was aborted due to timeout") && !retryableWrite(600).test("DeepSeek 接口返回 402"));
   n = 0;
   await assert.rejects(withRetry(async () => { n++; throw new Error("DeepSeek 接口返回 500"); }), /500/);
   assert.equal(n, 1);
