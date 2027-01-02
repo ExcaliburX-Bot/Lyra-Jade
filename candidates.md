@@ -1,7 +1,9 @@
-# 候选清单（2027-01-02 19:58 UTC）
+# 候选清单（2027-01-02 20:28 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
+| 3.9 | [PewDiePie releases ‘uncensored’ AI model he trained at home](https://www.tomshardware.com/tech-industry/artificial-intelligence/pewdiepie-releases-uncensored-ai-model-he-trained-at-home-free-to-run-on-your-own-pc-youtuber-says-openai-banned-him-at-least-a-dozen-more-times) | Hacker News | discovery | 0 |
+| 3.1 | [6 Years of Work Stolen with AI: Felt Like "A Stab in the Chest"](https://www.levelup.com/en/news/6-years-of-work-stolen-with-ai-creator-of-popular-game-ui-database-says-scraped-clone-felt-like-a-stab-in-the-chest/) | Hacker News | discovery | 0 |
 | 3.1 | [AI doesn't seem to have lifted productivity](https://www.economist.com/finance-and-economics/2026/12/30/ai-doesnt-seem-to-have-lifted-productivity) | Hacker News | discovery | 0 |
 | 2.6 | [Detecting speech without AI in just 18 KiB of C](https://arxiv.org/abs/2612.49265) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
