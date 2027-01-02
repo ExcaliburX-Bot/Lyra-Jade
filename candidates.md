@@ -1,4 +1,4 @@
-# 候选清单（2027-01-02 15:57 UTC）
+# 候选清单（2027-01-02 16:27 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,6 @@
 | 0.8 | [My entire design process (13 steps)](https://x.com/hewarsaber/status/2137597329800593723) | @hewarsaber | discovery | 1 |
 | 0.8 | [some thoughts on taste as a system – how to build it, how it goes stale, and how to steer an agent with it https://t.co/pzoujA86jJ](https://x.com/kazdenc/status/2135403074046878065) | @kazdenc | discovery | 1 |
 | 0.4 | [睡一觉醒来，Opus 5.6 帮沃顿教授造出黄铜齿轮大模型、8.7 万行纯代码电影和 5327 项职业测评](https://www.oneusefulthing.org/p/machines-i-built-in-my-sleep) | oneusefulthing.org | discovery | 0 |
-| 0.4 | [Image and video generation are now available on the Perplexity Orchestrator API.](https://x.com/perplexitydevs/status/2134317870004019625) | @perplexitydevs | discovery | 0 |
 | 0 | [拿AI做经济学研究两年后，多伦多大学教授复盘：论文从想法到发表根本没变快，还批量造出了「缝合怪论文」](https://xnews.qiaomu.ai/a/joshua-gans-accelerating-research-with-ai) | 乔木 X News | discovery | 0 |
 | 0 | [Today we’re releasing improvements to the Perplexity Search API, resulting in faster and more accurate search.](https://x.com/perplexitydevs/status/2135062260364243298) | @perplexitydevs | discovery | 0 |
 | 0 | [三个月解出三道千禧年难题，OpenAI攻克BSD猜想，MIT数学家次日凌晨完成Lean验真](https://xnews.qiaomu.ai/a/openai-bsd-conjecture-proof) | 乔木 X News | discovery | 0 |
