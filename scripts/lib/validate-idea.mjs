@@ -1,6 +1,6 @@
 /* 灵感引擎（content/ideas/*.json）的发布前检查：字段齐不齐、数字能不能在原文里找到、封面有没有署名
    errors 必须清零才能合并；warnings 交给编辑判断。条目格式见 docs/灵感引擎.md */
-import { normNum } from "./text.mjs";
+import { normNum, quoteFound } from "./text.mjs";
 
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 export const BANDS = ["now", "soon", "far"];
@@ -96,7 +96,7 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
     if (!text) { warnings.push(`事实 #${i + 1}「${c.text}」的原文没有存档，无法自动回查，需人工核对`); return; }
     const hay = normNum(String(text).replace(/^(?:(?:URL|FETCHED):[^\n]*\n)+/, ""));   /* 存档头部的网址和抓取时间不算原文 */
     if (!hay.includes(normNum(c.value)) && !hay.includes(numCore(c.value))) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);
-    if (c.quote && !hay.includes(normNum(c.quote))) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
+    if (c.quote && !quoteFound(text, c.quote)) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
   });
   const claimed = new Set((it.claims || []).flatMap(c => [c.value, c.as_written].filter(Boolean).flatMap(v => [normNum(v), numCore(v)])));
   const nums = [...new Set((ideaText(it).match(/\d[\d,.]*\s?(%|GB|TB|美元|亿|万|倍|秒|分钟|小时|天|个|项|种|款|次|分|tok\/s|fps)/g) || []).map(normNum))];
