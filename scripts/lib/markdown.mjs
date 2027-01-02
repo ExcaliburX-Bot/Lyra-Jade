@@ -1,3 +1,4 @@
+import { needsCoi } from "../../site/assets/components.js";
 /* 文章导出成 Markdown：给读者「复制 Markdown / 下载 .md」用，方便贴进笔记或交给自己的 AI。
    只用文章 JSON 里的文字和数据；动态示意图没法变成文字的，写一句「示意图见网页版」。
    正文里的 **加粗** 和 `代码` 本来就是 Markdown 写法，原样保留 */
@@ -7,10 +8,10 @@ const CO = {
   en: { prereq: "Background", intuition: "Intuition", note: "Note", myth: "Common misconception", takeaway: "Key point" }
 };
 const T = {
-  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", lab: "互动示意，见网页版", note: "注", plain: "小白版", say: "直接发给 AI", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明",
+  zh: { sep: "：", com: "，", semi: "；", lp: "（", rp: "）", fig: "图", illus: "示意图，见网页版", lab: "互动示意，见网页版", note: "注", plain: "小白版", say: "直接发给 AI", quiz: "自测", ans: "答案", src: "来源", more: "延伸阅读", srcNote: "本站说明", coi: "利益相关", coiText: "本文涉及 Anthropic 或 Claude；本站由 Anthropic 的 Claude 参与整理。事实均以原文为准。",
         brief: "一分钟速览", pub: "发布", from: "来源", site: "本文网址", ai: "AI 总结",
         foot: n => `> 本文由 AI 辅助撰写，依据上方列出的原文${n ? `，文中 ${n} 个数字已逐条对照原文` : "，关键数字已与原文核对"}；如有出入，以原文为准。` },
-  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", lab: "Interactive demo; see the web version", note: "Note", plain: "In plain words", say: "Say this to the AI", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note",
+  en: { sep: ": ", com: ", ", semi: "; ", lp: " (", rp: ")", fig: "Figure", illus: "Illustration; see the web version", lab: "Interactive demo; see the web version", note: "Note", plain: "In plain words", say: "Say this to the AI", quiz: "Check yourself", ans: "Answer", src: "Source", more: "Further reading", srcNote: "Editor's note", coi: "Disclosure", coiText: "This article involves Anthropic or Claude, and this site is put together with help from Anthropic's Claude. Facts follow the original sources.",
         brief: "In one minute", pub: "Published", from: "Source", site: "Article URL", ai: "AI summary",
         foot: n => `> Written with AI assistance from the sources listed above${n ? `; all ${n} figures cited were checked against the original` : "; key figures were checked against the original"}. If anything differs, the original prevails.` }
 };
@@ -88,7 +89,8 @@ export function articleMarkdown(a, { url = "", lang = "zh", nchk = (a.claims || 
     for (const b of sec.blocks || []) { const m = blockMd(b, t, lang); if (m) parts.push(m); }
   });
   const src = [s.main ? `- **${t.src}**${t.sep}[${oneLine(s.main.title)}](${s.main.url})${s.main.publisher ? ` · ${oneLine(s.main.publisher)}` : ""}${s.main.date ? ` · ${s.main.date}` : ""}` : "",
-    ...(s.more || []).map(m => `- ${t.more}${t.sep}[${oneLine(m.label)}](${m.url})`), s.note ? `- **${t.srcNote}**${t.sep}${oneLine(s.note)}` : ""].filter(Boolean);
+    ...(s.more || []).map(m => `- ${t.more}${t.sep}[${oneLine(m.label)}](${m.url})`), s.note ? `- **${t.srcNote}**${t.sep}${oneLine(s.note)}` : "",
+    needsCoi(a) ? `- **${t.coi}**${t.sep}${t.coiText}` : ""].filter(Boolean);
   if (src.length) parts.push("---", src.join("\n"));
   parts.push(t.foot(nchk));
   return parts.filter(Boolean).join("\n\n") + "\n";

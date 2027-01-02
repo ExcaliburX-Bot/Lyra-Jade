@@ -8,6 +8,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { validateArticle } from "../lib/validate.mjs";
 import { loadSourceTexts } from "../lib/archive.mjs";
+import { keptChinese, withoutKept } from "../lib/en-examples.mjs";
 
 const CATEGORIES = (process.env.WG_AUTOMERGE_CATEGORIES || "product").split(",").map(s => s.trim()).filter(Boolean);
 /* 两种模式：on＝Grok Bot 初审后打 bot-reviewed 才合并（阶段 B）；direct＝校验通过就直接上线，打 auto-publish */
@@ -20,8 +21,11 @@ export function automergeProblems(pr, article, { categories = CATEGORIES, label 
   const p = [];
   if (pr.isCrossRepository) p.push("来自别人 fork 的 PR，不自动合并");
   if (!pr.headRefName?.startsWith("draft/")) p.push(`分支 ${pr.headRefName} 不是写稿流水线开的 draft/ 分支`);
-  if (!(pr.labels || []).some(l => l.name === label)) p.push(`没有「${label}」标签`);
+  /* 直接上线模式下，Grok Bot 初审修好、打了 bot-reviewed 的稿子也算（复查仍要零个必须修改） */
+  const ok = direct ? [label, "bot-reviewed"] : [label];
+  if (!(pr.labels || []).some(l => ok.includes(l.name))) p.push(`没有「${ok.join("」或「")}」标签`);
   if ((pr.labels || []).some(l => l.name === "需修改")) p.push("带着「需修改」标签");
+  if ((pr.labels || []).some(l => l.name === "bot-needs-human")) p.push("初审标了「需要人看」");
   const files = pr.files || [];
   if (files.length !== 1) p.push(`改了 ${files.length} 个文件，只允许 1 个`);
   const f = files[0];
@@ -43,9 +47,10 @@ export function automergeProblems(pr, article, { categories = CATEGORIES, label 
   return p;
 }
 
-/* 英文版的 PR（translate/ 分支）：只能改 content/en/ 下的译文；译文在翻译时已逐段核对过数字，这里再确认它是英文版、没有残留中文 */
+/* 英文版的 PR（translate/ 分支）：只能改 content/en/ 下的译文；译文在翻译时已逐段核对过数字，这里再确认它是英文版、没有残留中文。
+   zhDocs：主分支上的中文稿（译文路径 → 文章）。诗句、带中文的命令要留着，只认中文稿里列的，译文自己加的不算 */
 const CJK = /[\u2E80-\u9FFF\u3000-\u303F\uF900-\uFAFF\uFF00-\uFFEF]/;
-export function translationProblems(pr, docs, { label = LABEL } = {}) {
+export function translationProblems(pr, docs, { label = LABEL, zhDocs = {} } = {}) {
   const p = [];
   if (pr.isCrossRepository) p.push("来自别人 fork 的 PR，不自动合并");
   if (!pr.headRefName?.startsWith("translate/")) p.push(`分支 ${pr.headRefName} 不是翻译流水线开的 translate/ 分支`);
@@ -58,8 +63,8 @@ export function translationProblems(pr, docs, { label = LABEL } = {}) {
     const a = docs[f.path];
     if (!a) { p.push(`读不出 ${f.path}`); continue; }
     if (a.lang !== "en" || !a.translated_from) p.push(`${f.path} 不是翻译流水线生成的英文版`);
-    const left = [];
-    const walk = (o, k) => { if (typeof o === "string") { if (CJK.test(o) && !["quote", "zh"].includes(k)) left.push(o.slice(0, 30)); } else if (o && typeof o === "object") for (const [kk, v] of Object.entries(o)) walk(v, kk); };
+    const left = [], zh = zhDocs[f.path], kept = zh ? keptChinese(zh) : [];
+    const walk = (o, k) => { if (typeof o === "string") { if (CJK.test(withoutKept(o, kept)) && !["quote", "zh"].includes(k) && !/url$/i.test(k)) left.push(o.slice(0, 30)); }   /* 原文引语和链接（中文官网的地址里常有中文）照原样保留 */ else if (o && typeof o === "object") for (const [kk, v] of Object.entries(o)) walk(v, kk); };
     walk(a, "");
     if (left.length) p.push(`${f.path} 还有 ${left.length} 处中文，例如「${left[0]}」`);
   }
@@ -82,7 +87,12 @@ async function main() {
     if (pr.headRefName?.startsWith("translate/")) {
       const docs = {};
       for (const f of pr.files || []) { try { docs[f.path] = JSON.parse(gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${f.path}?ref=${pr.headRefOid}`])); } catch {} }
-      return report(translationProblems(pr, docs));
+      const zhDocs = {};
+      for (const p of Object.keys(docs)) {   /* 按文件名找中文稿，不看译文自己写的 slug */
+        const slug = p.match(/^content\/en\/([a-z0-9-]+)\.json$/)?.[1];
+        if (slug) try { zhDocs[p] = JSON.parse(fs.readFileSync(new URL(`../../content/articles/${slug}.json`, import.meta.url), "utf8")); } catch {}
+      }
+      return report(translationProblems(pr, docs, { zhDocs }));
     }
     const f = (pr.files || [])[0];
     if (f && /^content\/articles\/[a-z0-9-]+\.json$/.test(f.path)) {

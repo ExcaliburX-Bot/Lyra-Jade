@@ -10,6 +10,7 @@
     if (read[k]) return; read[k] = 1; list.push(k);
     try { localStorage.setItem(KEY, JSON.stringify(list.slice(-800))); } catch (e) {}
   }
+  var EN = document.documentElement.lang === "en";
   function stars(slug) { return ["r", "q", "p"].filter(function (s) { return read[s + ":" + slug]; }).length; }
   /* 一项算“完成”：课要读完（r:），外部资料和论文精读点开过就算 */
   function done(ref) { return ref.indexOf("a:") === 0 && lessonSet[ref.slice(2)] ? !!read["r:" + ref.slice(2)] : !!read[ref]; }
@@ -21,7 +22,7 @@
     var n = refs.filter(done).length, m = refs.length;
     var bar = box && box.querySelector(".lr-bar b"), txt = box && box.querySelector("[data-prog]");
     if (bar) bar.style.width = Math.round(100 * n / m) + "%";
-    if (txt) txt.textContent = n === 0 ? "还没开始" : n === m ? "全部完成 ✓" : "完成 " + n + " / " + m + " 项";
+    if (txt) txt.textContent = EN ? (n === 0 ? "Not started" : n === m ? "All done ✓" : n + " / " + m + " done") : (n === 0 ? "还没开始" : n === m ? "全部完成 ✓" : "完成 " + n + " / " + m + " 项");
     return n;
   }
 
@@ -66,11 +67,11 @@
       var ls = card.dataset.lessons.split(" "), i = ls.indexOf(last.slug);
       var nextI = read["r:" + last.slug] ? ls.findIndex(function (x) { return !read["r:" + x]; }) : i;
       var title = card.querySelector("span").textContent;
-      resume.querySelector("[data-resume-t]").textContent = nextI < 0 ? "「" + title + "」主线已通关" : "继续上次：" + title + " · 第 " + (nextI + 1) + " 关";
-      resume.querySelector("[data-resume-s]").textContent = "你一共拿到 ★ " + total + " 颗星" + (nextI < 0 ? "，去支线看看精选资料，或者挑下一个方向" : "");
+      resume.querySelector("[data-resume-t]").textContent = EN ? (nextI < 0 ? "Main track cleared: " + title : "Pick up where you left off: " + title + " · level " + (nextI + 1)) : (nextI < 0 ? "「" + title + "」主线已通关" : "继续上次：" + title + " · 第 " + (nextI + 1) + " 关");
+      resume.querySelector("[data-resume-s]").textContent = EN ? "You have ★ " + total + " star" + (total === 1 ? "" : "s") + (nextI < 0 ? ". Try the side quests, or pick the next path." : "") : "你一共拿到 ★ " + total + " 颗星" + (nextI < 0 ? "，去支线看看精选资料，或者挑下一个方向" : "");
       var go = resume.querySelector("[data-resume-go]");
       go.href = nextI < 0 ? card.getAttribute("href") + "#stages" : "a/" + ls[nextI] + ".html";
-      go.textContent = nextI < 0 ? "去支线 →" : "继续闯关 →";
+      go.textContent = EN ? (nextI < 0 ? "Side quests →" : "Continue →") : (nextI < 0 ? "去支线 →" : "继续闯关 →");
       resume.hidden = false;
     }
   }
@@ -115,7 +116,7 @@
         if (box) {
           box.querySelectorAll("i").forEach(function (s, j) { s.classList.toggle("on", !!read[["r", "q", "p"][j] + ":" + li.dataset.slug]); });
           var t = box.querySelector("[data-stars-t]");
-          if (t) t.textContent = n === 3 ? "满星" : read["a:" + li.dataset.slug] || n ? n + " / 3 颗星" : "还没开始";
+          if (t) t.textContent = EN ? (n === 3 ? "All stars" : read["a:" + li.dataset.slug] || n ? n + " / 3 stars" : "Not started") : (n === 3 ? "满星" : read["a:" + li.dataset.slug] || n ? n + " / 3 颗星" : "还没开始");
         }
       }
     });
@@ -130,8 +131,8 @@
       if (clear && !was && !rm) seal.classList.add("stamp");
       var st = lv.reduce(function (s, li) { return s + stars(li.dataset.slug); }, 0);
       var t = seal.querySelector("[data-seal-t]"), p = seal.querySelector("[data-seal-p]");
-      if (clear && t) t.textContent = perfect ? "满星通关！" : "主线通关！";
-      if (clear && p) p.textContent = perfect ? "每一关的三颗星都拿到了。" : "已拿到 ★ " + st + " / " + lv.length * 3 + "，回头补齐自测和练手就是满星。";
+      if (clear && t) t.textContent = EN ? (perfect ? "Perfect clear!" : "Main track cleared!") : (perfect ? "满星通关！" : "主线通关！");
+      if (clear && p) p.textContent = EN ? (perfect ? "You have all three stars on every level." : "You have ★ " + st + " / " + lv.length * 3 + ". Finish the quizzes and practice tasks for a perfect clear.") : (perfect ? "每一关的三颗星都拿到了。" : "已拿到 ★ " + st + " / " + lv.length * 3 + "，回头补齐自测和练手就是满星。");
     });
     /* 顶部 HUD */
     var n = refs.filter(done).length, pct = Math.round(100 * n / refs.length);
@@ -150,8 +151,9 @@
           var a = nextLi.querySelector(".qm-card");
           btn.href = a.getAttribute("href");
           if (a.target) { btn.target = "_blank"; btn.rel = "noopener"; } else { btn.removeAttribute("target"); btn.removeAttribute("rel"); }
-          btn.textContent = nextLi.dataset.slug ? "继续闯关：第 " + nextLi.querySelector(".qm-node b").textContent + " 关 →" : "继续：第 " + nextLi.querySelector(".qm-node b").textContent + " 站 →";
-        } else { btn.textContent = "全部完成，从头再看 →"; btn.href = "#course"; btn.removeAttribute("target"); }
+          var nn = nextLi.querySelector(".qm-node b").textContent;
+          btn.textContent = EN ? (nextLi.dataset.slug ? "Continue: level " + nn + " →" : "Continue: stop " + nn + " →") : (nextLi.dataset.slug ? "继续闯关：第 " + nn + " 关 →" : "继续：第 " + nn + " 站 →");
+        } else { btn.textContent = EN ? "All done. Start over →" : "全部完成，从头再看 →"; btn.href = "#course"; btn.removeAttribute("target"); }
       }
     }
     paths.forEach(drawPath);

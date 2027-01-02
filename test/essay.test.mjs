@@ -90,6 +90,12 @@ test("个人长文：直接上线模式可以自动发布；没有 essay 标记�
   assert.match(automergeProblems(pr, { ...a, essay: undefined }, o).join(""), /不是 official 或 primary/);
   assert.match(automergeProblems(pr, { ...a, pipeline: { tier: "discovery" } }, o).join(""), /不是 official 或 primary/);
   assert.match(automergeProblems(pr, { ...a, pipeline: { tier: "media", essay: true } }, o).join(""), /不是 official 或 primary/);
+  /* 初审修好、打了 bot-reviewed 的也能直接上线；初审标「需要人看」或还带「需修改」的不行；on 模式仍只认 bot-reviewed */
+  const reviewed = { ...pr, labels: [{ name: "bot-reviewed" }] };
+  assert.deepEqual(automergeProblems(reviewed, a, o), []);
+  assert.match(automergeProblems({ ...pr, labels: [{ name: "bot-reviewed" }, { name: "bot-needs-human" }] }, a, o).join(""), /需要人看/);
+  assert.match(automergeProblems({ ...pr, labels: [{ name: "bot-reviewed" }, { name: "需修改" }] }, a, o).join(""), /需修改/);
+  assert.match(automergeProblems({ ...pr, labels: [{ name: "待审核" }] }, a, o).join(""), /没有「auto-publish」或「bot-reviewed」标签/);
 });
 
 test("个人长文：文章页标「作者观点」，文末说明观点属于原作者；关于页说明这类文章", () => {

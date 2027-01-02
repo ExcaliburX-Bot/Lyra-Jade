@@ -98,7 +98,7 @@
       '<button data-iq="next" aria-label="下一件"' + (cur >= order.length - 1 ? " disabled" : "") + '><svg class="i"><use href="#i-chev-r"/></svg></button></span></div></div>';
     if (media) {
       media.style.aspectRatio = "16/10";
-      $$(".ic-band,.ic-st", media).forEach(function (x) { x.remove(); });
+      $$(".ic-tags", media).forEach(function (x) { x.remove(); });
       $(".iq-media", box).appendChild(media);
       watch(media);
     }

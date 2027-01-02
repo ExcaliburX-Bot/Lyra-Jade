@@ -7,12 +7,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { CONTENT, PROMPTS, ROOT, FIXTURES } from "./lib/paths.mjs";
 import { readJson, writeJson, dataFile } from "./lib/store.mjs";
-import { htmlToText, sha } from "./lib/text.mjs";
+import { htmlToText, publishedDate, sha } from "./lib/text.mjs";
 import { fetchUrlFor, looksLikePdf, pdfToText } from "./lib/pdf.mjs";
 import { writeArticle, withRetry, xPost, shortenText, DEFAULT_MODEL, PROVIDER, KEY_OF } from "./lib/llm.mjs";
 import { normalizeArticle, trimBySentences } from "./lib/normalize.mjs";
 import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
+import { repairPrompt } from "./lib/repair.mjs";
 import { toCandidates, draftableMain } from "./lib/score.mjs";
+import { recentStories, findSameStory } from "./lib/same-story.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -54,7 +56,8 @@ async function sourceText(url, postText = null) {
   }
   const text = (pdfText ?? htmlToText(html)).slice(0, 60_000);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
+  const pub = pdfText == null ? publishedDate(html) : null;
+  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pub ? `PUBLISHED: ${pub}（页面元数据里的发布日期）\n` : ""}${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
   return text;
 }
 
@@ -115,6 +118,15 @@ async function main() {
     try {
       /* 主材料必须是一手来源；相关报道里的官方 / 原始材料也一起给模型 */
       const texts = { [c.url]: await sourceText(c.url, c.text) };
+      /* 同一件事已经写过（同一网址，或原文大半相同）：跳过。--id 指定时是有意重写，不拦 */
+      const same = only || mock ? null : findSameStory(c.url, texts[c.url], recentStories(CONTENT));
+      if (same) {
+        thin++;
+        const msg = `和已有文章 ${same.slug} 是同一件事（原文重合 ${Math.round(same.share * 100)}%），自动跳过`;
+        console.log(`  · 跳过：${msg}。确实要写就用 --id ${c.id}`);
+        skipList.push({ id: c.id, reason: msg, title: c.title, at: new Date().toISOString() });
+        continue;
+      }
       for (const r of c.related.filter(r => ["official", "primary"].includes(r.tier)).slice(0, 2)) {
         try { texts[r.url] = await sourceText(r.url, r.text); } catch (e) { console.log(`  相关材料跳过：${e.message}`); }
       }
@@ -136,33 +148,54 @@ async function main() {
         ...Object.entries(texts).map(([u, t]) => `\n<source url="${u}">\n${t}\n</source>`)
       ].filter(Boolean).join("\n");
 
-      const a = await withRetry(() => writeArticle({ system, user, schema, mock }), { onRetry: e => console.log(`  ↻ ${e.message.slice(0, 100)}，重写一次`) });
-      a.slug = slugify(a, c);
-      /* 不覆盖已有文章：撞名时加候选 ID 后缀 */
-      if (fs.existsSync(path.join(CONTENT, `${a.slug}.json`))) a.slug = `${a.slug.slice(0, 70)}-${c.id.slice(0, 6)}`;
-      a.date ||= (c.published || new Date().toISOString()).slice(0, 10);
-      a.status = "published";        // 合并进 main 即发布；审核在合并请求里完成
-      a.verified = false;            // 编辑核对后改成 true，页面才显示「已核对」
-      a.publisher ||= c.publisher;
-      a.sources ||= {};
-      a.sources.main ||= { title: c.title, publisher: c.publisher, date: (c.published || "").slice(0, 10), url: c.url };
-      a.pipeline = { origin: mock ? "mock" : "auto", candidate: c.id, tier: c.tier, ...(c.essay ? { essay: true } : {}), via: c.via || null, provider: mock ? "mock" : PROVIDER, model: mock ? "mock" : DEFAULT_MODEL, generated_at: new Date().toISOString() };
-      /* 个人长文：文章页标「作者观点」，文末说明观点属于原作者 */
-      if (c.essay) a.essay = true; else delete a.essay;
+      /* 写稿后的整理：定 slug、补日期和来源、记流水线、自动修格式、精简 AI 总结。自修后的稿子也走一遍 */
+      const prepare = async (a, slug = null) => {
+        a.slug = slug || slugify(a, c);
+        /* 不覆盖已有文章：撞名时加候选 ID 后缀 */
+        if (!slug && fs.existsSync(path.join(CONTENT, `${a.slug}.json`))) a.slug = `${a.slug.slice(0, 70)}-${c.id.slice(0, 6)}`;
+        a.date ||= (c.published || new Date().toISOString()).slice(0, 10);
+        a.status = "published";        // 合并进 main 即发布；审核在合并请求里完成
+        a.verified = false;            // 编辑核对后改成 true，页面才显示「已核对」
+        a.publisher ||= c.publisher;
+        a.sources ||= {};
+        a.sources.main ||= { title: c.title, publisher: c.publisher, date: (c.published || "").slice(0, 10), url: c.url };
+        a.pipeline = { origin: mock ? "mock" : "auto", candidate: c.id, tier: c.tier, ...(c.essay ? { essay: true } : {}), via: c.via || null, provider: mock ? "mock" : PROVIDER, model: mock ? "mock" : DEFAULT_MODEL, generated_at: new Date().toISOString() };
+        /* 个人长文：文章页标「作者观点」，文末说明观点属于原作者 */
+        if (c.essay) a.essay = true; else delete a.essay;
 
-      /* 自动修正格式小问题：图里写成文字的数值转成数字 */
-      const fixes = normalizeArticle(a);
-      if (fixes.length) console.log(`  自动修正 ${fixes.length} 处格式：${fixes.slice(0, 3).join("；")}${fixes.length > 3 ? "……" : ""}`);
-      /* AI 总结超过 300 字：让模型精简一次；还不行就按句子截短 */
-      const aiLen = t => [...String(t || "").replace(/\s/g, "")].length;
-      if (aiLen(a.ai_summary) > 300) {
-        const before = aiLen(a.ai_summary);
-        try { const short = await shortenText({ text: a.ai_summary, max: 280, mock }); if (aiLen(short) >= 100 && aiLen(short) <= 300) a.ai_summary = short; } catch (e) { console.log(`  精简 AI 总结失败：${e.message}`); }
-        if (aiLen(a.ai_summary) > 300) a.ai_summary = trimBySentences(a.ai_summary, 300);
-        console.log(`  AI 总结 ${before} 字 → ${aiLen(a.ai_summary)} 字`);
+        /* 自动修正格式小问题：图里写成文字的数值转成数字 */
+        const fixes = normalizeArticle(a);
+        if (fixes.length) console.log(`  自动修正 ${fixes.length} 处格式：${fixes.slice(0, 3).join("；")}${fixes.length > 3 ? "……" : ""}`);
+        /* AI 总结超过 300 字：让模型精简一次；还不行就按句子截短 */
+        const aiLen = t => [...String(t || "").replace(/\s/g, "")].length;
+        if (aiLen(a.ai_summary) > 300) {
+          const before = aiLen(a.ai_summary);
+          try { const short = await shortenText({ text: a.ai_summary, max: 280, mock }); if (aiLen(short) >= 100 && aiLen(short) <= 300) a.ai_summary = short; } catch (e) { console.log(`  精简 AI 总结失败：${e.message}`); }
+          if (aiLen(a.ai_summary) > 300) a.ai_summary = trimBySentences(a.ai_summary, 300);
+          console.log(`  AI 总结 ${before} 字 → ${aiLen(a.ai_summary)} 字`);
+        }
+        return a;
+      };
+
+      let a = await prepare(await withRetry(() => writeArticle({ system, user, schema, mock }), { onRetry: e => console.log(`  ↻ ${e.message.slice(0, 100)}，重写一次`) }));
+      let r = validateArticle(a, { sourceTexts: texts });
+
+      /* 自修一轮：有「必须修改」时，把校验结果交回写稿模型改一次，再校验。
+         错误变少才用改过的版本；仍有错就照旧标「需修改」交给初审。WG_SELF_REPAIR=0 可关掉 */
+      if (r.errors.length && (!mock || process.env.WG_SELF_REPAIR === "force") && process.env.WG_SELF_REPAIR !== "0") {
+        const firstErrors = r.errors.length;
+        console.log(`  校验有 ${firstErrors} 处必须修改，交回模型自修一轮`);
+        try {
+          const { pipeline, ...draft } = a;
+          const fixUser = [user, "", repairPrompt(draft, r.errors)].join("\n");
+          const b = await prepare(await writeArticle({ system, user: fixUser, schema, mock }), a.slug);
+          const r2 = validateArticle(b, { sourceTexts: texts });
+          console.log(`  自修后：${r2.errors.length} 处必须修改（原来 ${firstErrors} 处）`);
+          if (r2.errors.length < firstErrors) { a = b; r = r2; }
+          a.pipeline.self_repair = { before: firstErrors, after: r.errors.length };
+        } catch (e) { console.log(`  自修失败，用第一版：${e.message.slice(0, 160)}`); }
       }
 
-      const r = validateArticle(a, { sourceTexts: texts });
       const file = path.join(CONTENT, `${a.slug}.json`);
       writeJson(file, a);
       fs.mkdirSync(dataFile("reports"), { recursive: true });

@@ -1,0 +1,794 @@
+{
+  "slug": "memgpt-llms-as-operating-systems",
+  "category": "paper",
+  "publisher": "Charles Packer et al. · UC Berkeley",
+  "date": "2024-02-12",
+  "title": "MemGPT in depth: same window, but the model learns to take notes and consult old records",
+  "summary": "MemGPT borrows the operating-system idea of memory versus disk to let an LLM decide what to write down, what to move out, and when to look up old records. On a recall test, accuracy rises from 32.1% to 92.5%. We checked the tables and figures, and flag the places that need discounting: the baseline only sees summaries, and the document-QA edge is one question.",
+  "ai_summary": "MemGPT: Towards LLMs as Operating Systems (Packer et al., Berkeley, 2023) treats the context window as memory and an external database as disk, letting an LLM manage its own memory through function calls. The window is split into system instructions, editable working context, and a FIFO queue. When it is nearly full, the model is warned to save key points before old messages are flushed. On deep memory retrieval, GPT-4 goes from 32.1% to 92.5%, though the baseline only sees summaries. The nested lookup experiment is the most convincing. With the weaker GPT-3.5, document QA gets worse.",
+  "brief": [
+    "Problem: context windows are finite, so long chats get forgotten; bigger windows cost more compute and may not be used well.",
+    "Method: treat the context window as memory and external storage as disk, and let the model call functions to write down key points, clear old messages, and search old records.",
+    "Result: on deep memory retrieval, GPT-4 rises from 32.1% to 92.5%. On three-level nested lookup, plain GPT-4 scores near zero, while MemGPT with GPT-4 stays near full marks.",
+    "Details: the baseline only sees summaries; in document QA, the lead over the best GPT-4 baseline is one question; with GPT-3.5, MemGPT does worse."
+  ],
+  "paper": {
+    "title": "MemGPT: Towards LLMs as Operating Systems",
+    "authors": "Charles Packer, Sarah Wooders, Kevin Lin, Vivian Fang, Shishir G. Patil, Ion Stoica, Joseph E. Gonzalez",
+    "org": "University of California, Berkeley",
+    "venue": "arXiv",
+    "year": 2023,
+    "arxiv": "2310.08560",
+    "url": "https://arxiv.org/abs/2310.08560"
+  },
+  "cover": {
+    "headline": "MemGPT, in depth",
+    "highlight": "Manages its own memory",
+    "glyph": {
+      "kind": "flow",
+      "nodes": [
+        {
+          "label": "Window nearly full"
+        },
+        {
+          "label": "Saves key points",
+          "tone": "hi"
+        },
+        {
+          "label": "Retrieves when needed"
+        }
+      ]
+    }
+  },
+  "sections": [
+    {
+      "h": "TL;DR: what this paper actually does",
+      "blocks": [
+        {
+          "p": "In October 2023, Charles Packer, Sarah Wooders, Kevin Lin, Vivian Fang, Shishir G. Patil, Ion Stoica, and Joseph E. Gonzalez at UC Berkeley published this paper. The problem it tackles is familiar to anyone who has used a chatbot: after a long conversation, it forgets what was said earlier."
+        },
+        {
+          "p": "The reason is that an LLM can see only a fixed amount of text at once, called the **context window**. Anything beyond that window is, for the model, as if it never happened. The obvious fix is to make the window bigger, but the paper points out that this is computationally expensive, and a bigger window doesn't mean the model uses it well."
+        },
+        {
+          "p": "MemGPT takes a different route: keep the window fixed, but place a store outside it that can grow without bound, and give the model tools to **decide for itself** what to write down, what to move out, and when to look back. The idea comes from virtual memory in operating systems, which is why the paper's subtitle is 'towards LLMs as operating systems.'",
+          "plain": {
+            "title": "A desk and a filing cabinet",
+            "text": "Your desk holds only a few files, but a filing cabinet holds thousands. You don't need a giant desk that can hold every file; you need a habit: write important things on sticky notes by the desk, file away what you're done with, and go to the cabinet when you need something. MemGPT teaches a model that same habit.",
+            "pic": "mgp-desk"
+          }
+        },
+        {
+          "callout": {
+            "kind": "takeaway",
+            "title": "The one-sentence version",
+            "text": "Treat the context window as memory and an external database as disk, and let the model move things between them by calling functions. In a test of whether it remembers earlier conversations, GPT-4's accuracy rose from 32.1% to 92.5%. As you'll see later, though, the comparison method has serious limits, so that gap should be discounted."
+          }
+        },
+        {
+          "callout": {
+            "kind": "prereq",
+            "title": "Four concepts you need before reading",
+            "list": [
+              "**Token**: the smallest unit of text the model processes; window size is measured in tokens.",
+              "**Memory and disk**: memory is fast but small; disk is big but slow. A program must first move data it needs into memory.",
+              "**Function calling**: instead of answering directly, the model outputs an instruction such as 'search chat history: Six Flags,' which an external program executes and then returns the result to the model (see the Toolformer close read).",
+              "**Retrieval-augmented generation (RAG)**: before answering, pull relevant material from a corpus and place it in the prompt (see the RAG close read)."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "How small is the context window, really?",
+      "blocks": [
+        {
+          "p": "The paper lists the context windows of models common at the time and converts them into how many chat messages they can hold. The conversion is: subtract 1,000 tokens of fixed instructions, then assume about 50 tokens per message."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How many messages fit in one window",
+            "subtitle": "Data from Table 1 of the paper (collected January 2024); the 'check' column was computed by this site.",
+            "columns": [
+              "Model",
+              "Window (tokens)",
+              "Messages in the paper",
+              "Check"
+            ],
+            "rows": [
+              [
+                "Llama 1",
+                "2k",
+                "20",
+                "20"
+              ],
+              [
+                "Llama 2",
+                "4k",
+                "60",
+                "60"
+              ],
+              [
+                "GPT-4 (original)",
+                "8k",
+                "140",
+                "140"
+              ],
+              [
+                "GPT-3.5 Turbo",
+                "16k",
+                "300",
+                "300"
+              ],
+              [
+                "GPT-4 (32k)",
+                "32k",
+                "about 600",
+                "620"
+              ],
+              [
+                "Claude 2",
+                "100k",
+                "about 2,000",
+                "1980"
+              ],
+              [
+                "GPT-4 Turbo",
+                "128k",
+                "about 2,600",
+                "2540"
+              ],
+              [
+                "Yi-34B-200k",
+                "200k",
+                "about 4,000",
+                "3980"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            },
+            "note": "Check: (window − 1,000) ÷ 50. GPT-4 original: (8,000 − 1,000) ÷ 50 = 140."
+          }
+        },
+        {
+          "p": "Context windows are much larger today, but the problem hasn't gone away. Research cited in the paper found that models remember the beginning and end of the window better, and tend to ignore the middle. So 'it fits' is not the same as 'it can use it.'"
+        }
+      ]
+    },
+    {
+      "h": "Core idea 1: split the window into three parts",
+      "blocks": [
+        {
+          "p": "MemGPT divides what the model sees at any moment—what the paper calls **main context**—into three sections:",
+          "plain": {
+            "title": "The instruction manual, the notepad, and the chat log",
+            "text": "Picture a customer-service agent's screen: on the left are company rules, which cannot be changed; in the middle are notes about the customer—'allergic to peanuts; call him Lao Wang'—which the agent can update anytime; on the right is the recent chat, which scrolls away when it gets too long. Scrolled-away messages aren't deleted, and they can still be searched.",
+            "pic": "mgp-layout"
+          }
+        },
+        {
+          "list": [
+            "**System instructions** (read-only): tell the model what storage exists, what each part is for, and how to call functions.",
+            "**Working context** (read-write): a small fixed-size block for the most important facts, such as the user's birthday, preferences, and the agent's persona. It can only be changed through function calls.",
+            "**FIFO queue**: the recent conversation, system alerts, and function results. At the front of the queue sits a summary of old messages that have already been moved out."
+          ]
+        },
+        {
+          "p": "Outside the window (the **external context**), there are two more stores. **Recall storage** automatically saves the full chat history; **archival storage** can hold text of arbitrary length, such as uploaded documents. The model can't see into these stores directly—it must first search via a function call and move the results into the window."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How it maps to a computer",
+            "subtitle": "Compiled by this site from Section 2 of the paper.",
+            "columns": [
+              "Computer",
+              "MemGPT",
+              "Who manages it"
+            ],
+            "rows": [
+              [
+                "Memory",
+                "Main context (context window)",
+                "Queue manager and model"
+              ],
+              [
+                "Disk",
+                "Recall storage, archival storage",
+                "Written automatically, or by the model via function calls"
+              ],
+              [
+                "Swap data out of memory",
+                "Flush old messages, leaving a summary",
+                "Queue manager"
+              ],
+              [
+                "Read back when needed",
+                "Search and page through results",
+                "The model decides on its own"
+              ]
+            ],
+            "note": "The biggest difference is in the last row: a real operating system automatically reads missing data back in; in MemGPT, the model has to first realize 'maybe I forgot something' before it goes looking."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Core idea 2: warn when it's nearly full, flush when it is full",
+      "blocks": [
+        {
+          "p": "What happens when the window is almost full? The paper sets two thresholds. At about 70% usage, the system inserts a memory-pressure warning into the queue—'memory is running low'—so the model has a chance to save important content to working context or archival storage. At 100%, it forces a flush: roughly half the messages are moved out of the window, and the old summary plus those messages are combined into a new summary.",
+          "plain": {
+            "title": "Ten minutes before closing",
+            "text": "The meeting room will be reclaimed in ten minutes, and the manager knocks to warn you. You quickly copy the key points from the whiteboard into your notebook. When time is up, the whiteboard is wiped clean, with a single line left in the corner: 'just discussed the budget.' What you copied isn't lost; what you didn't copy survives only in that one-line summary.",
+            "pic": "mgp-pressure"
+          }
+        },
+        {
+          "p": "The paper's example is vivid. The user says their birthday is February 7, and their boyfriend James baked them a birthday cake. After the warning, the model proactively writes two notes: 'Birthday is February 7' and 'Boyfriend named James.' A week later, when the user says they've broken up, the model changes one note to 'Ex-boyfriend named James.' **It edits old memories**, which is very different from a log that only appends."
+        },
+        {
+          "callout": {
+            "kind": "intuition",
+            "title": "Why warn ahead of time instead of just flushing?",
+            "text": "A summary is guaranteed to lose details, and which details matter depends on the conversation. Warning early gives the model a chance to choose for itself. Without this step, a quickly mentioned detail like a birthday would likely vanish into the summary."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Core idea 3: one question, several steps in a row",
+      "blocks": [
+        {
+          "p": "Finding an old piece of information often takes more than one search: you may need to go to page two, or try a different term. MemGPT lets the model attach a flag when it calls a function; the paper calls it a request heartbeat (`request_heartbeat`). It means: 'after this step finishes, don't hand control back to the user yet—let me keep going.' Without the flag, the model stops and waits for the next thing to happen.",
+          "plain": {
+            "title": "'Hang on, let me check'",
+            "text": "You call a bank to ask about an old transaction. A good agent says 'Hang on, let me check,' goes through one system and then another, and only answers once she's found it. Without that 'hang on,' she'd have to hang up after every step and wait for you to call back.",
+            "pic": "mgp-chain"
+          }
+        },
+        {
+          "p": "What wakes the model isn't necessarily a user message. It can also be a system alert, a notification like 'the user has finished uploading a file,' or a scheduled timer. So it can tidy its memory even when no one is talking."
+        },
+        {
+          "fig": {
+            "type": "steps",
+            "title": "A complete recall flow",
+            "subtitle": "Schematic; based on the example in Figure 2 of the paper.",
+            "steps": [
+              {
+                "name": "User brings up an old memory",
+                "desc": "'We went to Six Flags!'"
+              },
+              {
+                "name": "Model goes to check the records",
+                "desc": "Calls a function to search the chat history for 'Six Flags'"
+              },
+              {
+                "name": "Results moved into the window",
+                "desc": "Finds 3 results, including 'James and I actually first met at Six Flags'"
+              },
+              {
+                "name": "Model replies",
+                "desc": "'Did you go with James? It's so cute how you both met there!'"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiment 1: does it remember earlier conversations?",
+      "blocks": [
+        {
+          "p": "The authors used a multi-session chat dataset: two people with fixed personas chatted five times, with about a dozen messages per session. Then another model wrote questions about small facts that can only be answered by reading the old conversations. An LLM judge scored the answers."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Accuracy on deep memory retrieval",
+            "subtitle": "From Table 2 in the paper; the 'improvement' column was calculated by this site, in percentage points.",
+            "columns": [
+              "Model",
+              "Without MemGPT",
+              "With MemGPT",
+              "Improvement"
+            ],
+            "rows": [
+              [
+                "GPT-3.5 Turbo",
+                "38.7%",
+                "66.9%",
+                "28.2"
+              ],
+              [
+                "GPT-4",
+                "32.1%",
+                "92.5%",
+                "60.4"
+              ],
+              [
+                "GPT-4 Turbo",
+                "35.3%",
+                "93.4%",
+                "58.1"
+              ]
+            ],
+            "highlight": {
+              "row": 2
+            }
+          },
+          "plain": {
+            "title": "Summaries or full records?",
+            "text": "Before an exam, one student has only a one-page outline written by someone else; another can flip through complete notes at any time. Ask which example the teacher used in lesson three, and the student with only the outline can't answer. It's not that he's slow—it's that the outline doesn't contain it.",
+            "pic": "mgp-dmr"
+          }
+        },
+        {
+          "p": "The gap is large, but look carefully at what is being compared: the model without MemGPT can only see summaries of the previous five chats, and summaries lose details; MemGPT can search the full record. So this experiment shows that 'reading the original beats reading a summary'—no surprise there."
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "What the paper didn't compare: put the full record in the window",
+            "text": "Five sessions of about a dozen messages each add up to about 60 messages. By the paper's own 50-tokens-per-message rule of thumb, that's about 3,000 tokens—small enough to fit even the original GPT-4's 8k window. In other words, this test didn't actually need external storage; you could simply put the whole transcript in the prompt. The paper doesn't include that comparison, so we can't tell how much better MemGPT is than just 'cram everything in.' This estimate is from this site, not from the paper."
+          }
+        },
+        {
+          "callout": {
+            "kind": "note",
+            "title": "The prompts were different too",
+            "text": "In the appendix, the baseline is told 'if there isn't enough information, answer no answer,' while MemGPT is told 'make your best guess.' The side that's allowed to guess is naturally more likely to stumble into the right answer."
+          }
+        }
+      ]
+    },
+    {
+      "h": "Experiment 2: proactively starting a conversation",
+      "blocks": [
+        {
+          "p": "The second test checks whether the agent can use its memory to open with a thoughtful line of its own. Scoring compares how similar the opener is to the user's persona; the more similar, the more remembered information was used."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Similarity of openers to persona",
+            "subtitle": "From Table 3 in the paper; all three models use MemGPT.",
+            "columns": [
+              "Who wrote it",
+              "Closest one persona item",
+              "Closest three persona items",
+              "To the human opener"
+            ],
+            "rows": [
+              [
+                "Human",
+                "0.800",
+                "0.800",
+                "1.000"
+              ],
+              [
+                "GPT-3.5 Turbo",
+                "0.830",
+                "0.812",
+                "0.817"
+              ],
+              [
+                "GPT-4",
+                "0.868",
+                "0.843",
+                "0.773"
+              ],
+              [
+                "GPT-4 Turbo",
+                "0.857",
+                "0.828",
+                "0.767"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            }
+          }
+        },
+        {
+          "p": "The paper says MemGPT beat the human. More precisely, its openers mentioned more of the persona information. The authors themselves admit it was wordier and covered more aspects. If your opening line recites someone's hobbies, job, and pet all at once, you'll score high on similarity but not necessarily be more likable. The table also doesn't show results without MemGPT, so we can't tell how much memory contributed."
+        }
+      ]
+    },
+    {
+      "h": "Experiment 3: answering questions in a large stack of documents",
+      "blocks": [
+        {
+          "p": "The authors took 50 questions from a common question-answering dataset; the answers are hidden in Wikipedia. The baseline has a retrieval system pick the most relevant documents and hands them to the model in one batch; MemGPT searches and pages on its own."
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "Document QA accuracy",
+            "subtitle": "Estimated by this site from Figure 5 in the paper; 50 questions, so each correct answer is 2 percentage points.",
+            "columns": [
+              "Documents given",
+              "GPT-4",
+              "GPT-4 Turbo",
+              "MemGPT (GPT-4 or GPT-4 Turbo)"
+            ],
+            "rows": [
+              [
+                "10",
+                "about 70%",
+                "about 66%",
+                "about 72%"
+              ],
+              [
+                "20",
+                "about 60%",
+                "about 68%",
+                "about 72%"
+              ],
+              [
+                "100",
+                "about 34%",
+                "about 64%",
+                "about 72%"
+              ],
+              [
+                "200",
+                "about 12%",
+                "about 56%",
+                "about 72%"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            },
+            "note": "Because MemGPT decides how many pages to view, its score doesn't change with the number of documents provided; it's a flat line."
+          }
+        },
+        {
+          "p": "GPT-4 falls from around 70% down to just over 10%—a striking drop—but the cause is cramming: 200 documents don't fit in GPT-4's window, so each one has to be truncated, and the answer often gets cut off. If you give it a reasonable 10 documents, GPT-4 reaches about 70%, just one question behind MemGPT's 72%.",
+          "plain": {
+            "title": "A one-question gap",
+            "text": "In a 50-question quiz, you get 36 right and I get 35. Does that make you better than me? Run the test again and the ranking could flip. With so few questions, a difference of one or two answers isn't meaningful.",
+            "pic": "mgp-one"
+          }
+        },
+        {
+          "p": "Switch to GPT-3.5 and MemGPT scores only about 40%, worse than GPT-3.5 reading 10 documents directly (about 56%). The paper's explanation is that its function-calling isn't strong enough. That's a useful lesson: **if you let the model manage its own memory, it has to be a strong model first.**"
+        },
+        {
+          "p": "The paper also mentions a flaw: in theory MemGPT can keep paging indefinitely, but in practice it often stops before it has finished paging."
+        }
+      ]
+    },
+    {
+      "h": "Experiment 4: keys that point to more keys",
+      "blocks": [
+        {
+          "p": "The final test was designed by the authors themselves. Give the model 140 key-value pairs, each key pointing to another key. Ask what A maps to; it finds B, but B is itself a key, so it must keep looking until the result is no longer a key.",
+          "plain": {
+            "title": "A treasure hunt",
+            "text": "The first note says 'check the fridge'; on the fridge is another note saying 'check the shoe cabinet'; inside the shoe cabinet is the gift. If you shout 'found it—it's the fridge!' after the first note, you lose. That's exactly the mistake GPT-3.5 makes.",
+            "pic": "mgp-nest"
+          }
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "How many levels deep can it still answer correctly?",
+            "subtitle": "Estimated by this site from Figure 7 in the paper, in percent.",
+            "columns": [
+              "Method",
+              "0 levels",
+              "1 level",
+              "2 levels",
+              "3 levels"
+            ],
+            "rows": [
+              [
+                "GPT-3.5",
+                "about 100",
+                "0",
+                "0",
+                "0"
+              ],
+              [
+                "GPT-4",
+                "about 90",
+                "about 30",
+                "about 10",
+                "0"
+              ],
+              [
+                "GPT-4 Turbo",
+                "about 100",
+                "about 50",
+                "about 20",
+                "0"
+              ],
+              [
+                "MemGPT (GPT-3.5)",
+                "about 100",
+                "about 20",
+                "about 10",
+                "0"
+              ],
+              [
+                "MemGPT (GPT-4 Turbo)",
+                "about 100",
+                "about 100",
+                "about 70",
+                "about 60"
+              ],
+              [
+                "MemGPT (GPT-4)",
+                "about 100",
+                "about 100",
+                "about 100",
+                "about 100"
+              ]
+            ],
+            "highlight": {
+              "row": 5
+            }
+          }
+        },
+        {
+          "p": "This is the most convincing set of results in the paper. The 140 key-value pairs amount to only about 8k tokens, so they fit in the window; the comparison is not about memory capacity but about working style: answer in one shot, or look up one step, check the result, then look up the next. The results show that the latter approach turns a multi-step mental chain into a few simple lookups."
+        }
+      ]
+    },
+    {
+      "h": "Limitations",
+      "blocks": [
+        {
+          "list": [
+            "**The model has to police itself**: if it doesn't record something it should, or doesn't search when it should, the system won't fix it.",
+            "**Takes up space**: function descriptions, working context, and warnings all sit inside the window, leaving less room for the actual content.",
+            "**Slower and more expensive**: one question may require several model calls. The paper doesn't report time or cost.",
+            "**Small test sizes**: document QA has only 50 questions, and the key-value test has 30 permutations per condition, with no error bars.",
+            "**No ablation**: the paper doesn't isolate how much the three-part layout, early warning, and continuous function chaining each contribute."
+          ]
+        }
+      ]
+    },
+    {
+      "h": "What it left behind",
+      "blocks": [
+        {
+          "p": "Charles Packer and Sarah Wooders, two of the authors, later went on to found the company Letta, and the open-source project was renamed from MemGPT to Letta. The name MemGPT stayed attached to the design described in the paper."
+        },
+        {
+          "p": "Its most influential move was splitting 'memory' into several questions that can be designed separately. If you're adding memory to your own agent, ask yourself these:"
+        },
+        {
+          "list": [
+            "**What goes on the permanent sticky notes?** Keep them short and editable—don't just add, revise.",
+            "**Where does the full record live?** Summaries lose details, so keep the original text and make it searchable.",
+            "**When should it tidy up?** Before it runs out of room, not after.",
+            "**Who decides when to go look?** If the model's own judgment triggers the search, make sure it's strong enough, and spell out in the instructions when it should search."
+          ]
+        },
+        {
+          "p": "In the previous Voyager close read, skills were stored as code; here, experiences are stored as text. The idea is the same: leave the model unchanged and put what it learns outside the model."
+        }
+      ]
+    },
+    {
+      "h": "A few details worth watching",
+      "blocks": [
+        {
+          "list": [
+            "**The judge's rules contradict the exam instructions**: in document QA, the baseline is told to answer 'insufficient information' when it can't find the answer, and that this will be counted as correct; but the judge is told that any 'insufficient information' answer is always wrong. The honest baseline loses points.",
+            "**The MemGPT prompt is more favorable**: it is told 'the answer is definitely in storage; if you don't find it, keep looking,' while the baseline doesn't get that information.",
+            "**The depths don't match**: the main text says the key-value test uses 0 through 4 levels of nesting, but Figure 7 only plots up to 3.",
+            "**The drop-off point doesn't match**: the main text says MemGPT with GPT-3.5 starts declining at 2 levels, but Figure 7 shows it falls to about 20% at 1 level.",
+            "**Where the key-value pairs live is stated two ways**: the main text says they are stored in main context, but the example in Figure 8 searches for them in archival storage.",
+            "**“Infinite context” is an illusion**: the paper actually uses the word “illusion,” which is honest. The model still sees only as much as before at any moment; what changes is what it can go retrieve."
+          ]
+        },
+        {
+          "p": "**Numbers this site rechecked that check out**: the eight message counts in Table 1; MemGPT beating the baseline on all three models in Table 2; and the trends in Figure 5 and Figure 7 matching the main text's key conclusions."
+        }
+      ]
+    },
+    {
+      "h": "Quiz: did you really get it?",
+      "blocks": [
+        {
+          "quiz": {
+            "q": "Did MemGPT make the model's context window bigger?",
+            "options": [
+              "It made it bigger, with unlimited length.",
+              "No, it taught the model to move things between the window and external storage.",
+              "It doubled the window.",
+              "It shrank the window to save money."
+            ],
+            "answer": 1,
+            "why": "The window size doesn't change. What the paper describes is an illusion of “infinite context,” just as virtual memory doesn't make the physical RAM any bigger."
+          }
+        },
+        {
+          "quiz": {
+            "q": "Why does the system insert a warning when the window reaches about 70% usage?",
+            "options": [
+              "To get the user to stop chatting.",
+              "To let the model save important content while it can still see it.",
+              "To notify the developer to add more memory.",
+              "To immediately delete old messages."
+            ],
+            "answer": 1,
+            "why": "The forced flush only happens at 100%. Warning early gives the model one chance to pick out the key points itself; otherwise, only a generic summary of the details would remain."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In deep memory retrieval, GPT-4 rises from 32.1% to 92.5%. What is the most important follow-up question?",
+            "options": [
+              "When was GPT-4 released?",
+              "The baseline only sees summaries; what if you put the full record directly into the window?",
+              "Why wasn't it tested in Chinese?",
+              "What language is MemGPT's code written in?"
+            ],
+            "answer": 1,
+            "why": "The baseline doesn't get the original text, so it was bound to lose. By the paper's own math, all five conversations add up to about 3,000 tokens—small enough to fit in the window—yet the paper doesn't run that comparison."
+          }
+        },
+        {
+          "quiz": {
+            "q": "In the key-value test, all the content fits in the window, yet MemGPT with GPT-4 still far outperforms plain GPT-4. What does that show?",
+            "options": [
+              "GPT-4 can't see what's in the window.",
+              "Breaking the problem into a few simple lookups is more reliable than trying to handle several hops in one shot.",
+              "The keys were too long.",
+              "External storage is faster than the window."
+            ],
+            "answer": 1,
+            "why": "Here the comparison isn't capacity but working style. Look up one step, check the result, then look up the next; each step is simple, so many fewer errors happen."
+          }
+        },
+        {
+          "p": "After reading this, you should be able to answer these questions:"
+        },
+        {
+          "list": [
+            "What goes in each of the three parts of main context, and which part can the model modify on its own?",
+            "What's the difference between recall storage and archival storage?",
+            "What problem does “request heartbeat” solve?",
+            "Why does GPT-3.5 with MemGPT do worse on document QA?",
+            "Which experiment in the paper is the most convincing, and which should be discounted the most?"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "MemGPT: Towards LLMs as Operating Systems (arXiv v2)",
+      "publisher": "arXiv",
+      "date": "2024-02-12",
+      "url": "https://arxiv.org/abs/2310.08560"
+    },
+    "note": "This article is based on the full arXiv v2 text, including the appendix. Accuracy figures marked “about” were estimated by this site from Figure 5 and Figure 7; token estimates, differences, and checks were calculated by this site. The Letta information comes from Letta's official blog and documentation. This article was produced with assistance from Claude; the paper's context-window comparison table lists Claude 2, and we only relay the original numbers."
+  },
+  "claims": [
+    {
+      "text": "GPT-4 deep memory retrieval",
+      "value": "32.1%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "32.1%",
+      "as_written": "32.1%"
+    },
+    {
+      "text": "GPT-4 with MemGPT",
+      "value": "92.5%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "92.5%",
+      "as_written": "92.5%"
+    },
+    {
+      "text": "GPT-3.5 Turbo deep memory retrieval",
+      "value": "38.7%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "38.7%",
+      "as_written": "38.7%"
+    },
+    {
+      "text": "GPT-3.5 Turbo with MemGPT",
+      "value": "66.9%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "66.9%",
+      "as_written": "66.9%"
+    },
+    {
+      "text": "GPT-4 Turbo deep memory retrieval",
+      "value": "35.3%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "35.3%",
+      "as_written": "35.3%"
+    },
+    {
+      "text": "GPT-4 Turbo with MemGPT",
+      "value": "93.4%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "93.4%",
+      "as_written": "93.4%"
+    },
+    {
+      "text": "Warning threshold",
+      "value": "70%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "70% of the context win",
+      "as_written": "70%"
+    },
+    {
+      "text": "Flush threshold",
+      "value": "100%",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "100% of the context window",
+      "as_written": "100%"
+    },
+    {
+      "text": "Document QA questions",
+      "value": "50",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "sampled a subset of 50 questions",
+      "as_written": "50 questions"
+    },
+    {
+      "text": "Key-value pairs",
+      "value": "140",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "the total number of UUIDs pairs to 140",
+      "as_written": "140 pairs"
+    },
+    {
+      "text": "Total key-value size",
+      "value": "8k tokens",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "roughly 8k tokens",
+      "as_written": "8k tokens"
+    },
+    {
+      "text": "Permutations per condition",
+      "value": "30",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "sample 30 different ordering configurations",
+      "as_written": "30"
+    },
+    {
+      "text": "Tokens per message",
+      "value": "50",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "50 tokens",
+      "as_written": "50 tokens"
+    },
+    {
+      "text": "Max nesting depth",
+      "value": "4",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "is not a key) to 4",
+      "as_written": "4 levels"
+    },
+    {
+      "text": "Human opener similarity",
+      "value": "0.800",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "0.800",
+      "as_written": "0.800"
+    },
+    {
+      "text": "GPT-4 opener similarity",
+      "value": "0.868",
+      "source_url": "https://arxiv.org/abs/2310.08560",
+      "quote": "0.868",
+      "as_written": "0.868"
+    }
+  ],
+  "status": "published",
+  "verified": false,
+  "lang": "en",
+  "translated_from": "582914d80670ce9c"
+}

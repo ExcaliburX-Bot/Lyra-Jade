@@ -21,7 +21,7 @@ const I18N = {
     lanePieces:"{n} 篇",seeAll:"看全部",archive:"全部 {n} 篇目录 · 按月份",ym:"{y} 年 {m} 月",
     pod:"播客",
     nPicks:"精选好文",pickEyebrow:"精选好文 · 原文配精读",pickH1a:"好文章，",pickH1b:"读透再收藏。",pickStats:"我们读到的特别好的文章，逐节讲清它说了什么、哪些要打折扣 · 已收 <b>{n}</b> 篇",pickCount:"已收 <b>{n}</b> 篇，最新的在前",
-    nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
+    nPapers:"论文精读",paperEyebrow:"论文精读 · 一篇讲透一篇",paperH1a:"把论文",paperH1b:"真正读懂。",paperStats:"有深度，也让普通人看得懂 · 已精读 <b>{n}</b> 篇",paperLatest:"最新一篇",paperAll:"按时间看全部 {n} 篇 ↓",paperCount:"已精读 <b>{n}</b> 篇，最新的在前",
     topicsLabel:"专题",topicEyebrow:"专题 · 按厂商看",topicH1b:"专题",topicStats:"{sub} · 共 <b>{n}</b> 篇解读，按发布时间排",countTopic:"「{c}」专题 · 共 <b>{n}</b> 篇",topicEmpty:"这个专题还没有解读，有新发布会第一时间补上。",
     grpDaily:"每天更新",grpTools:"工具",grpLearn:"关于",grpCoop:"开发者",nRss:"RSS 订阅",nHow:"AI 生成说明",nApi:"内容 API",
     nToday:"今天",nMember:"会员计划",nBrief:"我的日报",nWeekly:"周报",nTopics:"专题",nPodcast:"播客",nIdeas:"灵感引擎",nLearn:"边做边学",nPrices:"模型价格",nStudio:"我们出品",nAbout:"关于我们",tagMember:"会员",tagNew:"新",
@@ -49,7 +49,7 @@ const I18N = {
     lanePieces:"{n}",seeAll:"See all",archive:"All {n} explainers · by month",ym:"{mon} {y}",
     pod:"Podcast",
     nPicks:"Editor's picks",pickEyebrow:"Editor's picks",pickH1a:"Great writing, ",pickH1b:"read closely.",pickStats:"<b>{n}</b> picks so far",pickCount:"<b>{n}</b> picks, newest first",
-    nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperCount:"<b>{n}</b> explained, newest first",
+    nPapers:"Paper deep dives",paperEyebrow:"Paper deep dives · one paper at a time",paperH1a:"Papers, ",paperH1b:"truly understood.",paperStats:"In depth, in plain language · <b>{n}</b> explained so far",paperLatest:"Latest",paperAll:"Browse all {n} by date ↓",paperCount:"<b>{n}</b> explained, newest first",
     topicsLabel:"Topics",topicEyebrow:"Topic · by company",topicH1b:"explained",topicStats:"{sub} · <b>{n}</b> explainers, newest first",countTopic:"{c} · <b>{n}</b> explainers",topicEmpty:"No explainers on this topic yet. We'll cover the next release as soon as it lands.",
     grpDaily:"Daily",grpTools:"Tools",grpLearn:"About",grpCoop:"Developers",nRss:"RSS feed",nHow:"How we use AI",nApi:"Content API",
     nToday:"Today",nMember:"Membership",nBrief:"My brief",nWeekly:"Weekly",nTopics:"Topics",nPodcast:"Podcast",nIdeas:"Idea library",nLearn:"Learn by doing",nPrices:"Model prices",nStudio:"Our projects",nAbout:"About us",tagMember:"Pro",tagNew:"New",
@@ -109,7 +109,7 @@ const HANDS_ON = new Set(["howto","visual"]); // 计入「实操库」的栏目
 
 /* 侧栏 / 页脚导航：只放已经做好的页面；会员、日报、播客等做好后再加回来 */
 const NAV = [
-  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn",zhOnly:true},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
+  {g:"grpDaily"},{t:"navJiedu",i:"book",on:true},{t:"nPapers",i:"cap",href:"papers.html",sec:"paper"},{t:"nLearn",i:"route",href:"learn.html",sec:"learn"},{t:"nPicks",i:"star",href:"picks.html",sec:"pick",zhOnly:true},{t:"nWeekly",i:"cal",href:"weekly.html",sec:"weekly",zhOnly:true},{t:"nIdeas",i:"bulb",href:"ideas.html",sec:"ideas",zhOnly:true},{t:"nRss",i:"rss",href:"rss.xml"},
   {g:"grpTools"},{t:"nPrices",i:"grid",href:"prices.html",sec:"prices"},
   {g:"grpLearn"},{t:"nAbout",ava:true,href:"about.html"},{t:"nHow",i:"info",href:"about.html#ai"},
   {g:"grpCoop"},{t:"nApi",i:"code",href:"api/v1/articles.json",root:true}
@@ -271,18 +271,20 @@ function renderStatic(){
 /* 首屏拼格：左边一大格是今日精选，右边两小格是紧跟着的两条头条（这两条不再在下面的时间流里重复出现） */
 let SIDE_IDS=new Set();
 function renderFeatured(){
-  const show=!!FEATURED&&S.cat==="all"&&!S.q;
-  const side=show?POOL.filter(a=>a.id!==FEATURED.id).slice(0,2):[];
+  /* 论文精读页：最上面只放最新一篇，下面直接接学习路线；按时间看全部在页面最底下 */
+  const paper=SECTION==="paper",F=paper?POOL[0]:FEATURED;
+  const show=!!F&&S.cat==="all"&&!S.q;
+  const side=show&&!paper?POOL.filter(a=>a.id!==F.id).slice(0,2):[];
   SIDE_IDS=new Set(side.map(a=>a.id));
-  $("#featBox").innerHTML=show?`<div class="label">${t("featured")}</div>
+  $("#featBox").innerHTML=show?`<div class="label">${paper?`<span>${t("paperLatest")}</span><a href="#archive" data-open-archive>${t("paperAll",{n:POOL.length})}</a>`:t("featured")}</div>
   <div class="bento${side.length?"":" bento-solo"}">
   <section class="feat">
-    <a class="feat-cover" href="${artUrl(FEATURED)}" tabindex="-1">${cover(FEATURED)}</a>
+    <a class="feat-cover" href="${artUrl(F)}" tabindex="-1">${cover(F)}</a>
     <div class="feat-body">
-      <div class="tags"><span class="tag">${catName(FEATURED.cat)}</span>${FEATURED.verified?`<span class="verified">${icon("check")}${t("verified")}</span>`:""}<span class="mono muted">№ ${FEATURED.no??""} · ${esc(FEATURED.co)}</span></div>
-      <h2><a href="${artUrl(FEATURED)}">${esc(FEATURED.title)}</a></h2>
-      <p>${esc(FEATURED.summary)}</p>
-      <div class="row"><a class="btn btn-light" href="${artUrl(FEATURED)}">${t("readFull")}</a><span>${short(FEATURED.date)} · ${t("min",{n:FEATURED.min})}</span></div>
+      <div class="tags"><span class="tag">${catName(F.cat)}</span>${F.verified?`<span class="verified">${icon("check")}${t("verified")}</span>`:""}<span class="mono muted">№ ${F.no??""} · ${esc(F.co)}</span></div>
+      <h2><a href="${artUrl(F)}">${esc(F.title)}</a></h2>
+      <p>${esc(F.summary)}</p>
+      <div class="row"><a class="btn btn-light" href="${artUrl(F)}">${t("readFull")}</a><span>${short(F.date)} · ${t("min",{n:F.min})}</span></div>
     </div>
   </section>
   ${side.map(card).join("")}
@@ -336,7 +338,7 @@ function renderArchive(){
 function renderFeed(){
   const list=filtered();
   renderFeatured();
-  $("#feed").innerHTML=S.view==="time"?renderTime(list):renderLanes(list);
+  $("#feed").innerHTML=SECTION==="paper"&&!S.q?"":S.view==="time"?renderTime(list):renderLanes(list);
   reveal();
 }
 
@@ -496,6 +498,10 @@ $("#sres").addEventListener("click",e=>{if(e.target.closest("a"))closeAll()});
 $("#sq").addEventListener("input",()=>{sAct=0;renderSearch()});
 let qT;if(LIST)$("#q").addEventListener("input",e=>{clearTimeout(qT);qT=setTimeout(()=>{S.q=e.target.value;S.shown=SITE.pageSize;renderFeed()},120)});
 if(LIST)$("#archive").addEventListener("toggle",renderArchive);
+/* 论文精读页「按时间看全部」：先把页面最底下的目录展开、填好，再滚过去（不然页面还不够长，滚不到位） */
+const openArchive=()=>{const d=$("#archive");d.open=true;renderArchive();d.scrollIntoView({block:"start",behavior:"auto"});$("#archive summary").focus({preventScroll:true})};
+document.addEventListener("click",e=>{if(e.target.closest("[data-open-archive]")){e.preventDefault();history.replaceState(null,"","#archive");openArchive()}});
+if(LIST&&SECTION==="paper"&&location.hash==="#archive")openArchive();
 /* 侧栏：窄屏是抽屉；宽屏点按钮在“图标 + 文字”和“只留图标”之间切换（⌘\ 或 Ctrl+\ 也可以） */
 let booted=false;
 const HTML=document.documentElement, isMini=()=>HTML.classList.contains("side-mini");

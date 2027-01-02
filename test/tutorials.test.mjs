@@ -33,12 +33,12 @@ test("系列导航：上一课 / 下一课，标题和收尾都指回边做边�
   assert.equal(S[0].n, 2);
   const goals = [{ k: "image", title: "做图和海报", stages: [{ name: "一" }] }];
   const nav = seriesNavHtml("t1", S, { goals });
-  assert.ok(nav.includes("第 1 / 2 课") && nav.includes('href="t2.html"') && nav.includes('href="../l/image.html#course"') && nav.includes("边做边学 · 做图和海报"));
+  assert.ok(nav.includes("第 1 / 2 课") && nav.includes('href="../a/t2.html"') && nav.includes('href="../l/image.html#course"') && nav.includes("边做边学 · 做图和海报"));
   const end = seriesNavHtml("t2", S, { goals });
   assert.ok(end.includes("主线通关") && end.includes('href="../l/image.html#stages"') && end.includes('data-s="q"') && end.includes("回关卡地图"));
   assert.ok(nav.includes("下一关：") && nav.includes('data-qend="t1"'));
   const bar = questBarHtml("t2", S, { goals });
-  assert.ok(bar.includes("第 2 关") && bar.includes("/ 2") && bar.includes('data-quest="t2"') && bar.includes('href="t1.html"') && bar.includes('data-s="p"'));
+  assert.ok(bar.includes("第 2 关") && bar.includes("/ 2") && bar.includes('data-quest="t2"') && bar.includes('href="../a/t1.html"') && bar.includes('data-s="p"'));
   assert.equal(questBarHtml("n1", S, { goals }), "");
   assert.ok(!nav.includes("tutorials.html") && !end.includes("tutorials.html"));
   assert.equal(seriesNavHtml("n1", S, { goals }), "");
@@ -48,4 +48,13 @@ test("每套系列课都挂在边做边学的一个方向上", () => {
   const series = loadSeries(path.join(ROOT, "content/tutorials.json"));
   const learn = JSON.parse(fs.readFileSync(path.join(ROOT, "content/learn.json"), "utf8"));
   for (const s of series) assert.ok(learn.goals.some(g => g.k === s.learn), `${s.k} 的 learn「${s.learn}」不是边做边学里的方向`);
+});
+
+test("英文课程标题统一前缀：<系列短名>, lesson N: <标题>", async () => {
+  const { tutorialTitleEn } = await import("../scripts/lib/tutorials.mjs");
+  const S = [{ k: "ai-ship", lessons: ["a", "b"] }, { k: "zz", title: "Other series", lessons: ["c"] }];
+  assert.equal(tutorialTitleEn("Launch lesson 2: Save every version", "b", S), "Ship and share, lesson 2: Save every version");
+  assert.equal(tutorialTitleEn("Lesson 1: after launch", "a", S), "Ship and share, lesson 1: After launch");
+  assert.equal(tutorialTitleEn("No prefix here", "c", S), "Other series, lesson 1: No prefix here");
+  assert.equal(tutorialTitleEn("Not a lesson", "x", S), "Not a lesson");
 });

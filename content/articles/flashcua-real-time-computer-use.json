@@ -1,0 +1,1268 @@
+{
+  "slug": "flashcua-real-time-computer-use",
+  "date": "2026-12-24",
+  "category": "research",
+  "publisher": "CMU L3 Lab",
+  "title": "FlashCUA：把开源视觉语言模型跑成约 100 毫秒的实时电脑操作智能体",
+  "summary": "CMU L3 实验室开源了 FlashCUA：一套免训练技术栈，把现成的开源视觉语言模型变成实时电脑操作智能体。用一块 B300 显卡，Qwen4-35B-A3B 端到端约 100 毫秒；Aim Trainer 反应测试平均 219 毫秒/目标，比 OpenAI 的 Skydive 快约 2.3 倍。",
+  "ai_summary": "CMU L3 实验室开源免训练技术栈 FlashCUA：让现成视觉语言模型做实时电脑操作。一块 B300 跑 Qwen4-35B-A3B，端到端约 100 毫秒；Aim Trainer 平均 219 毫秒/目标，比 Skydive 504 毫秒快 2.3 倍。做法：解码从约 225 tok/s 提到 1,019 tok/s、点击从约 50 token 压到 10 个以内，并流水线重叠。OSWorld-50 上 DeepSeek-V4.1-Flash-1214 达 87.6%、中位 7.83 秒，快于 Skydive 默认 20.7 秒。限制：模型未训练、推理栈未优化、成本高。",
+  "brief": [
+    "一块 B300 上，Qwen4-35B-A3B 端到端约 100 毫秒；Aim Trainer 平均 219 毫秒/目标，比 Skydive 的 504 毫秒快 2.3 倍。",
+    "解码从标准引擎约 225 tok/s 提到 Megakernel+MTP 的 1,019 tok/s；点击动作从约 50 个 token 压到 10 个以内。",
+    "OSWorld-50：DeepSeek-V4.1-Flash-1214 达 87.6% 平均分、中位 7.83 秒；Qwen4 达 75.8%、中位 6.36 秒，都比 Skydive 更快。",
+    "模型未经专门训练，Inkling、DeepSeek 的推理栈还没完全优化；整套栈运行成本高，原文没给具体价格。"
+  ],
+  "readMinutes": 8,
+  "sections": [
+    {
+      "h": "FlashCUA 是什么",
+      "blocks": [
+        {
+          "p": "FlashCUA 是 CMU L3 实验室在博客文章里介绍的一套开源技术栈，作者是 Pranjal Aggarwal 和 Sean Welleck。它要回答一个很多人默认否定掉的问题：大模型能不能做实时电脑操作？作者的答案是能——前提是不让模型慢慢“想”，只让它快速“动手”。"
+        },
+        {
+          "p": "这套栈不训练模型。作者把七项工程技巧拼在一起，直接套在现成的开源视觉语言模型（VLM，能同时读图和文字的模型）上。核心配置是：一块 B300 显卡跑 Qwen4-35B-A3B，端到端延迟约 100 毫秒；在需要浏览器渲染的反应游戏里约 200 毫秒，作者说比 OpenAI 的 Skydive 快约 2 倍。Skydive 是 OpenAI 最近展示的一个实时电脑操作演示。"
+        },
+        {
+          "p": "作者特别强调，这些技巧（除了一两个）几乎都已经在公开研究里存在，难点是把它们凑到一块、让它们一起工作。原文附了 GitHub 仓库链接。"
+        },
+        {
+          "fig": {
+            "type": "kpi",
+            "title": "一套栈，几个关键数字",
+            "subtitle": "数据来自 FlashCUA 博客；反应倍数以 Skydive 为参照",
+            "items": [
+              {
+                "value": 100,
+                "unit": "ms",
+                "label": "端到端延迟（约）",
+                "note": "单块 B300 · Qwen4-35B-A3B · 1080p 屏幕"
+              },
+              {
+                "value": 2.3,
+                "unit": "x",
+                "label": "Aim Trainer 更快",
+                "note": "219 ms vs Skydive 504 ms，30 个目标平均"
+              },
+              {
+                "value": 1019,
+                "unit": "tok/s",
+                "label": "解码速度",
+                "note": "Megakernel + MTP · Qwen4-35B-A3B"
+              },
+              {
+                "value": 87.6,
+                "unit": "%",
+                "label": "OSWorld-50 平均分",
+                "note": "DeepSeek-V4.1-Flash-1214"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "为什么 LLM 不是天然太慢",
+      "blocks": [
+        {
+          "p": "作者先算了一笔账。他举例：假如 Claude 以每秒 100 个 token 的速度生成，一个单 token 的动作只要 10 毫秒；读图方面，前沿 API 模型预填充能超过每秒 20,000 个 token，把一张图高效编码成 200 个 token 也只要 10 毫秒。两者合计约 20 毫秒，作者说这比人类视觉反应时间快约 10 倍。"
+        },
+        {
+          "p": "那为什么以前看不到实时电脑操作智能体？作者给了三个原因：一是社区长期优先准确率而非速度；二是前沿模型表示截图和动作的方式没为低延迟设计——一张截图编码成 2,000 多个 token，一次点击要几十个 token 的结构化工具语法；三是就算模型本身变快，GPU 周围的屏幕采集、网络、调度和 CPU 工作会立刻成为瓶颈。"
+        },
+        {
+          "fig": {
+            "type": "illustration",
+            "title": "单轮约 100 ms，花在五个阶段",
+            "subtitle": "示意：1080p 屏幕单轮耗时；琥珀色是内核技巧重点加速的解码段",
+            "glyph": {
+              "kind": "context",
+              "total": 100,
+              "segments": [
+                {
+                  "size": 25,
+                  "tone": "base",
+                  "label": "采集上传 ~25 ms"
+                },
+                {
+                  "size": 16,
+                  "tone": "base",
+                  "label": "ViT 16 ms"
+                },
+                {
+                  "size": 20,
+                  "tone": "base",
+                  "label": "预填充 20 ms"
+                },
+                {
+                  "size": 19,
+                  "tone": "hi",
+                  "label": "解码 ~19 ms"
+                },
+                {
+                  "size": 20,
+                  "tone": "base",
+                  "label": "返回执行 ~20 ms"
+                }
+              ]
+            },
+            "note": "五段合计 100 ms；解码是纯生成动作的部分"
+          }
+        }
+      ]
+    },
+    {
+      "h": "内核三招：解码从约 225 提到 1,019 tok/s",
+      "blocks": [
+        {
+          "p": "第一处要优化的是模型前向计算本身。大模型解码大多受内存带宽限制：GPU 花在把权重从显存（HBM）搬进计算核心的时间，远多于真正做数学的时间。B300 的内存带宽是 8 TB/s。Qwen4-35B-A3B 每个 token 激活约 30 亿参数，BF16 权重每步约 6 GB，按带宽算理论上解码上限约 1,330 tok/s。"
+        },
+        {
+          "p": "作者用三招往下压："
+        },
+        {
+          "list": [
+            "NVFP4 量化：路由专家存 4-bit、注意力跑 FP8、LM head 等敏感层保留 BF16，权重读取降到约 3.7 GB/token，理论上限超过 2,000 tok/s。B300 的 FP4 算力是 13.5 PFLOPS，BF16 只有 2.25 PFLOPS，预填充也变快。",
+            "Megakernels：标准推理引擎把一个前向传播拆成几百个小 CUDA 内核，中间激活反复写回显存再读回，单 token 解码实际只有 200–250 tok/s。Megakernels 把多层融合成少数持久内核，激活留在片上快速内存。",
+            "投机解码：并行处理多个 token 比顺序生成省得多，6 到 8 个 token 一起只读不到单 token 2 倍的字节。MTP（Qwen4 内置）和 DFlash2（基于扩散的起草器）先便宜地提议候选 token，模型一次验证；一次验 6 个 token 的耗时和一个差不多，平均保留 4 个，8 个 token 两遍而不是八遍。"
+          ]
+        },
+        {
+          "p": "结果：Qwen4-35B-A3B 解码超过 1,000 tok/s（具体 1,019 tok/s），预填充约 10 万 tok/s。"
+        },
+        {
+          "fig": {
+            "type": "columns",
+            "title": "同样解码 8 个 token，从 35.6 ms 降到 7.6 ms",
+            "subtitle": "单位：tok/s，越高越快；琥珀色是这次优化后的配置",
+            "items": [
+              {
+                "label": "标准引擎",
+                "sub": "一次一个 token，约 225 tok/s",
+                "value": 225,
+                "display": "225 tok/s",
+                "tone": "base"
+              },
+              {
+                "label": "Megakernel + MTP",
+                "sub": "一次验 6 个，1,019 tok/s",
+                "value": 1019,
+                "display": "1,019 tok/s",
+                "tone": "hi"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "动作瘦身：RIL 把一次点击从约 50 token 压到 10 个以内",
+      "blocks": [
+        {
+          "p": "光解码快还不够。就算思考 token 归零，用标准 JSON/XML 工具调用格式描述一次点击也要约 50 个 token，其中大多是包装标签和字段名。按 1,000 tok/s 算，光是表示动作本身就要 50 毫秒。"
+        },
+        {
+          "p": "作者做了一个紧凑的实时交互语言 RIL（real-time interaction language），每条命令只保留动作名和参数，把同一次点击从约 50 个 token 压到 10 个以内，解码耗时从 50 毫秒降到 10 毫秒以内。"
+        },
+        {
+          "fig": {
+            "type": "compare",
+            "title": "同样一次点击，约 50 个 token 变成不到 10 个",
+            "subtitle": "琥珀色是真正有信息量的动作部分",
+            "left": {
+              "label": "标准 XML 工具调用",
+              "sub": "约 50 个 token",
+              "items": [
+                {
+                  "label": "包装标签",
+                  "state": "dim"
+                },
+                {
+                  "label": "字段名",
+                  "state": "dim"
+                },
+                {
+                  "label": "动作本身",
+                  "state": "hi"
+                }
+              ]
+            },
+            "right": {
+              "label": "RIL",
+              "sub": "不到 10 个 token",
+              "items": [
+                {
+                  "label": "动作名 + 参数",
+                  "state": "hi"
+                }
+              ]
+            },
+            "footer": "解码耗时从 50 ms 降到 10 ms 以内"
+          }
+        }
+      ]
+    },
+    {
+      "h": "GPU 之外的五件事：网络、流水线、流式、压缩、行为提示",
+      "blocks": [
+        {
+          "p": "模型变快之后，瓶颈转移到 GPU 外面。作者做了五件事："
+        },
+        {
+          "list": [
+            "网络三招：只传屏幕变化的部分（图像差分 + H.265 视频编码），因为在 10 FPS 下相邻回合超过 98% 像素不动，图 5 里两组相邻 100 毫秒帧的变化区域只有 0.49% 和 1.83%；用 QUIC（基于 UDP）保持持久连接；把服务器放在离客户端尽量近的地方。",
+            "流水线重叠：屏幕采集、网络、模型推理跑在不同硬件上，连续回合异步并行，动作间隔缩到最慢单阶段而不是所有阶段之和。某些情况下网络占 40%–50% 延迟，不重叠就得把工作频率砍半。",
+            "流式执行动作：写长文时不用等整封邮件 token 全部生成，模型一输出打字指令就逐字打出来。例子：2,000 词的故事 15.2 秒写完。",
+            "提前压缩上下文：高 FPS 下上下文窗口约 15 秒就满。把旧截图缩小分辨率（省 10 倍以上 token），在 GPU 空闲时预压缩好，下轮直接切换；一次性重建会延迟约 170 毫秒，切成约 21 毫秒的小块就塞得进空闲间隙。",
+            "行为提示：100 毫秒的循环比操作系统还快——Mac 打开 Spotlight 约 1 秒，模型要等 10 轮。模型没经历过这么快的节奏，看到画面没变就以为失败、反复重试。做法是每张截图附带距上次动作的耗时，提示模型等屏幕更新。"
+          ]
+        },
+        {
+          "fig": {
+            "type": "cards",
+            "title": "七项技巧，把开源模型拉进实时循环",
+            "subtitle": "琥珀色是这次定义的 RIL 动作语言；作者说这些思路几乎都已在公开研究里存在",
+            "items": [
+              {
+                "icon": "cpu",
+                "title": "内核提速",
+                "desc": "NVFP4 4-bit + Megakernels：权重读取约 3.7 GB/token，激活留在片上",
+                "tags": [
+                  "4-bit",
+                  "FP8",
+                  "持久内核"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "bolt",
+                "title": "投机解码",
+                "desc": "MTP / DFlash2 起草，一次验 6–8 个 token",
+                "tags": [
+                  "MTP",
+                  "DFlash2"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "doc",
+                "title": "RIL 动作语言",
+                "desc": "点击约 50 token → 10 个以内，解码 50 ms → <10 ms",
+                "tags": [
+                  "<10 tokens"
+                ],
+                "tone": "hi"
+              },
+              {
+                "icon": "globe",
+                "title": "网络瘦身",
+                "desc": "只传变化区域 + H.265 + QUIC 持久连接 + 就近",
+                "tags": [
+                  "QUIC"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "layers",
+                "title": "流水线重叠",
+                "desc": "连续回合异步并行，间隔缩到最慢阶段",
+                "tags": [
+                  "pipelining"
+                ],
+                "tone": "base"
+              },
+              {
+                "icon": "clock",
+                "title": "提前压缩 + 行为提示",
+                "desc": "空闲时压旧截图，提示模型等屏幕更新",
+                "tags": [
+                  "KV cache"
+                ],
+                "tone": "base"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "跑分：OSWorld-50 与 Aim Trainer",
+      "blocks": [
+        {
+          "p": "作者在四个维度上测了这套栈。这里挑两个和用户选择最相关的：OSWorld-50 上的准确率与耗时，以及 Aim Trainer 的闭环反应速度。"
+        },
+        {
+          "p": "CUA-Speedrun（OSWorld-50）同时看成功率和墙上时钟耗时。前沿推理模型 Claude Opus 5.5 和 GPT-6.1 Terra 成功率 91%–96%，但平均每任务要 48–88 秒。Skydive 最快模式把平均耗时降到 13.0 秒（中位 7.98 秒）、成功率 88.3%；默认模式平均 20.7 秒（中位 13.4 秒）、成功率 87.6%。"
+        },
+        {
+          "p": "FlashCUA 用现成模型的结果：DeepSeek-V4.1-Flash-1214 平均分 87.6%，和 Skydive 默认模式持平，但中位 7.83 秒、均值 18.2 秒（平均 45.3 步）更快；Qwen4-35B-A3B 平均分 75.8%（37/50 通过），中位 6.36 秒、均值 16.1 秒（中位 11 步、均值 22.9 步）；Muse-Glimmer-30B 平均分 71.6%（34/50），中位 6.50 秒、均值 14.3 秒（中位 16 步、均值 28.9 步）。作者说这三个都比 Skydive 最快模式的中位 7.98 秒和默认模式的均值 20.7 秒快。"
+        },
+        {
+          "p": "Aim Trainer 上每个新目标要等上一个点击完才出现，流水线没法重叠，所以是干净的端到端延迟测试。30 个目标平均下来：Skydive 504 毫秒，Qwen4 219 毫秒（快 2.3 倍）、Inkling 235 毫秒（2.1 倍）、DeepSeek 352 毫秒（1.4 倍）、Muse 383 毫秒（1.3 倍）。"
+        },
+        {
+          "fig": {
+            "type": "table",
+            "title": "四个模型，同一套栈的推理速度",
+            "subtitle": "均为作者的测量；TTFT 是服务器首 token 时间，E2E 是端到端单轮",
+            "columns": [
+              "模型与配置",
+              "解码",
+              "预填充",
+              "服务器 TTFT",
+              "端到端单轮"
+            ],
+            "rows": [
+              [
+                "Qwen4-35B-A3B · 35B MoE(3B active) · NVFP4+MTP · 1× B300",
+                "1,019 tok/s",
+                "~100K tok/s",
+                "44.7 ms",
+                "~100 ms"
+              ],
+              [
+                "Muse-Glimmer-30B · 30B Dense · NVFP4+DFlash2 · 1× B300",
+                "651 tok/s",
+                "~47.4K tok/s",
+                "94.8 ms",
+                "~200 ms"
+              ],
+              [
+                "Inkling-Small-2-594B · 594B MoE(17B active) · NVFP4 · 2× B300",
+                "450 tok/s",
+                "~31.8K tok/s",
+                "116.5 ms",
+                "169.8 ms"
+              ],
+              [
+                "DeepSeek-V4.1-Flash-1214 · 开放权重 MoE · NVFP4 · 4× B300",
+                "550 tok/s",
+                "~40.4K tok/s",
+                "84.5 ms",
+                "134.9 ms"
+              ]
+            ],
+            "highlight": {
+              "row": 0
+            }
+          }
+        },
+        {
+          "fig": {
+            "type": "bars",
+            "title": "反应测试：Qwen4 平均 219 ms，比 Skydive 快 2.3 倍",
+            "subtitle": "单位：毫秒，越低越快；琥珀色是 FlashCUA 系列，灰色是 Skydive",
+            "legend": [
+              {
+                "tone": "hi",
+                "label": "FlashCUA（作者栈）"
+              },
+              {
+                "tone": "ref",
+                "label": "Skydive（OpenAI）"
+              }
+            ],
+            "groups": [
+              {
+                "label": "Human Benchmark Aim Trainer · 30 个目标平均",
+                "items": [
+                  {
+                    "label": "Qwen4-35B-A3B",
+                    "sub": "2.3x faster",
+                    "value": 219,
+                    "display": "219 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Inkling-Small-2-594B",
+                    "sub": "2.1x faster",
+                    "value": 235,
+                    "display": "235 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "DeepSeek-V4.1-Flash-1214",
+                    "sub": "1.4x faster",
+                    "value": 352,
+                    "display": "352 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Muse-Glimmer-30B",
+                    "sub": "1.3x faster",
+                    "value": 383,
+                    "display": "383 ms",
+                    "tone": "hi"
+                  },
+                  {
+                    "label": "Skydive",
+                    "sub": "OpenAI",
+                    "value": 504,
+                    "display": "504 ms",
+                    "tone": "ref"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "h": "价格：原文只说“贵”，没给数字",
+      "blocks": [
+        {
+          "p": "关于成本，原文只有一句话：“The whole stack is expensive to run, obviously.”（整套栈显然很贵。）没有给每轮、每小时或每用户的报价。作者提到可以用多用户并发来摊薄成本，代价是速度小有损失，但也没说具体能省多少。"
+        },
+        {
+          "p": "硬件门槛是实打实的：主力配置是 1 块 B300，大模型配置要到 2 块或 4 块 B300。B300 是数据中心级显卡，普通个人电脑跑不了这套。感谢名单里提到 Base10 提供了 Modal 的额度，说明作者自己也是靠云资源跑的。"
+        }
+      ]
+    },
+    {
+      "h": "官方还没说的",
+      "blocks": [
+        {
+          "list": [
+            "具体成本：只说“贵”，没给价格数字；多用户并发能摊薄多少也没写。",
+            "代码和权重发布时间：原文附了 GitHub 仓库链接，但没写权重和部署脚本何时放出。",
+            "Inkling 和 DeepSeek 的坐标 bug（y 坐标偏 40 像素）修好后的性能：作者说可能更高，但没给数字。",
+            "与 Skydive 的公平性细节：FlashCUA 用不同模型和显卡，Skydive 的具体硬件与模型配置原文没写。",
+            "训练版本：作者没训练模型，未来用强化学习能更快更强，但没给预期延迟或准确率。",
+            "多用户并发下的速度损失具体多少：只说速度会有小损失。"
+          ]
+        }
+      ]
+    },
+    {
+      "h": "适合谁",
+      "blocks": [
+        {
+          "p": "价值：对做视觉语言模型推理、电脑操作智能体或机器人控制的研究者和工程师，FlashCUA 是一份可复现的工程清单——七项技巧都有出处，单块 B300 就能复现约 100 毫秒的循环。对普通读者，它说明了一个方向：实时电脑操作不必等下一代模型，工程手段现在就能把开源模型拉到 100 毫秒级。"
+        },
+        {
+          "p": "代价：B300 不便宜，整套栈运行成本高；模型没经过训练，有角点情况；Qwen4 在 OSWorld 上比 Skydive 默认低 12% 以上（75.8% 对 87.6%）。作者明确不建议把这些只做了提示工程的模型原样用于生产。"
+        },
+        {
+          "list": [
+            "如果你是做 VLM 推理或智能体研究的人，可以把它当基线和逐项替换的工程清单。",
+            "如果你想直接生产部署，作者不建议原样用：没训练、有角点、成本高。",
+            "如果你只是普通用户，核心结论是：开源模型加工程手段，现在就能跑到 100 毫秒级。"
+          ]
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "main": {
+      "title": "FlashCUA: Turning Open-Source VLMs into Real-Time Computer-Use",
+      "publisher": "CMU L3 Lab",
+      "date": "2026-12-24",
+      "url": "https://cmu-l3.github.io/blog/2026/flashcua/"
+    },
+    "more": [
+      {
+        "label": "FlashCUA 代码仓库（原文引用中给出）",
+        "url": "https://github.com/Pranjal2041/flashcua"
+      }
+    ],
+    "note": "配图均为依据原文数据重绘的示意图，颜色含义以各图 subtitle 为准；Skydive 的 OSWorld-50 基线分数与耗时来自 cuaspeedrun.com，属原文引用的二手数据。利益相关说明：本文涉及 Anthropic 或 Claude；本站由 Anthropic 的 Claude 参与整理。事实均以原文为准。"
+  },
+  "claims": [
+    {
+      "text": "FlashCUA 在单块 B300 上跑 Qwen4-35B-A3B，端到端延迟约 100 毫秒",
+      "value": "~100 ms",
+      "as_written": "约 100 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Using FlashCUA on a single B300 GPU, Qwen4-35B-A3B runs at ~100 ms end-to-end latency"
+    },
+    {
+      "text": "作者称反应速度约为 Skydive 的 2 倍",
+      "value": "2x",
+      "as_written": "约 2 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "with reaction times around 2x faster than Skydive."
+    },
+    {
+      "text": "作者举例 Claude 以每秒 100 个 token 生成",
+      "value": "100 tokens per second",
+      "as_written": "每秒 100 个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Imagine Claude running at 100 tokens per second"
+    },
+    {
+      "text": "单 token 动作生成耗时 10 毫秒",
+      "value": "10 ms",
+      "as_written": "10 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "generating that action takes just 10 ms."
+    },
+    {
+      "text": "前沿 API 模型预填充速度可超过每秒 20,000 个 token",
+      "value": "20,000 toks/s",
+      "as_written": "每秒 20,000 个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "even frontier API models can prefill at over 20,000 toks/s"
+    },
+    {
+      "text": "把一张图高效编码成 200 个 token 只需约 10 毫秒",
+      "value": "200 tokens",
+      "as_written": "200 个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "if we can efficiently encode an image into, say, 200 tokens, that adds just 10 ms."
+    },
+    {
+      "text": "合计约 20 毫秒，比人类视觉反应时间快约 10 倍",
+      "value": "10x",
+      "as_written": "约 10 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20 milliseconds in total is roughly 10x faster than the human visual reaction time."
+    },
+    {
+      "text": "一张截图被编码成超过 2,000 个 token",
+      "value": "2K tokens",
+      "as_written": "2,000 多个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a single screenshot is encoded as over 2K tokens"
+    },
+    {
+      "text": "一次点击要几十个 token 的结构化工具语法",
+      "value": "dozens of tokens",
+      "as_written": "几十个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a single click can take dozens of tokens of structured tool syntax."
+    },
+    {
+      "text": "B300 内存带宽 8 TB/s",
+      "value": "8 TB/s",
+      "as_written": "8 TB/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "A B300 GPU has 8 TB/s of memory bandwidth."
+    },
+    {
+      "text": "Qwen4-35B-A3B 每个 token 约 30 亿激活参数",
+      "value": "3B",
+      "as_written": "约 30 亿",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "For Qwen4-35B-A3B (~3B active parameters per token)"
+    },
+    {
+      "text": "BF16 权重每步约 6 GB",
+      "value": "6 GB",
+      "as_written": "约 6 GB",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "weights in BF16 take roughly 6 GB per step"
+    },
+    {
+      "text": "按带宽算理论上解码上限约 1,330 tok/s",
+      "value": "1,330 toks/s",
+      "as_written": "约 1,330 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "decode speed is capped at around 8,000 / 6 = 1,330 toks/s."
+    },
+    {
+      "text": "NVFP4 里路由专家存 4-bit",
+      "value": "4-bit",
+      "as_written": "4-bit",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "routed experts are stored in 4-bit"
+    },
+    {
+      "text": "NVFP4 把权重读取降到每 token 约 3.7 GB",
+      "value": "3.7 GB",
+      "as_written": "约 3.7 GB",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "That brings weight reads down to ~3.7 GB per token"
+    },
+    {
+      "text": "NVFP4 后解码理论上限超过 2,000 tok/s",
+      "value": "2,000 toks/s",
+      "as_written": "2,000 tok/s 以上",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "raises the theoretical decode limit past 2,000 toks/s."
+    },
+    {
+      "text": "B300 FP4 算力 13.5 PFLOPS",
+      "value": "13.5 PFLOPS",
+      "as_written": "13.5 PFLOPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the B300 provides 13.5 PFLOPS of FP4 compute"
+    },
+    {
+      "text": "B300 BF16 算力 2.25 PFLOPS",
+      "value": "2.25 PFLOPS",
+      "as_written": "2.25 PFLOPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "versus 2.25 PFLOPS in BF16."
+    },
+    {
+      "text": "标准引擎单 token 解码实际 200–250 tok/s",
+      "value": "200-250 toks/s",
+      "as_written": "200–250 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "single-token decode runs at 200-250 toks/s in practice."
+    },
+    {
+      "text": "投机解码一次并行 6 到 8 个 token",
+      "value": "6 to 8",
+      "as_written": "6 到 8 个",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "running 6 to 8 tokens together"
+    },
+    {
+      "text": "6–8 个 token 一起只读不到单 token 2 倍的字节",
+      "value": "2x",
+      "as_written": "不到 2 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "reads under 2x the bytes of a single token."
+    },
+    {
+      "text": "图 3 中标准引擎约 225 tok/s",
+      "value": "225 toks/s",
+      "as_written": "约 225 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Standard engine, ~225 toks/s"
+    },
+    {
+      "text": "标准引擎一次一个 token，8 个 token 花 35.6 毫秒",
+      "value": "35.6 ms",
+      "as_written": "35.6 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "One token per pass Standard engine, ~225 toks/s 35.6 ms"
+    },
+    {
+      "text": "Megakernel + MTP 解码 1,019 tok/s",
+      "value": "1,019 toks/s",
+      "as_written": "1,019 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Megakernel + MTP, 1,019 toks/s"
+    },
+    {
+      "text": "一次验 6 个 token 耗时 7.6 毫秒",
+      "value": "7.6 ms",
+      "as_written": "7.6 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Six tokens per pass Megakernel + MTP, 1,019 toks/s 7.6 ms"
+    },
+    {
+      "text": "平均 6 个 draft token 里保留 4 个",
+      "value": "4 of the 6",
+      "as_written": "6 个里保留 4 个",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "On average 4 of the 6 are kept"
+    },
+    {
+      "text": "8 个 token 只需两遍而不是八遍",
+      "value": "8 tokens",
+      "as_written": "8 个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "so 8 tokens need two passes instead of eight."
+    },
+    {
+      "text": "Qwen4-35B-A3B 解码超过 1,000 tok/s",
+      "value": "1,000 toks/s",
+      "as_written": "1,000 tok/s 以上",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "push Qwen4-35B-A3B to over 1,000 toks/s for decoding"
+    },
+    {
+      "text": "Qwen4-35B-A3B 预填充约 10 万 tok/s",
+      "value": "100K toks/s",
+      "as_written": "约 10 万 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "roughly 100K toks/s for prefill."
+    },
+    {
+      "text": "一次点击在标准格式下约 50 个 token",
+      "value": "50 tokens",
+      "as_written": "约 50 个 token",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "specifying a single click still takes ~50 tokens"
+    },
+    {
+      "text": "RIL 把同一次点击编码到 10 个 token 以内",
+      "value": "10 tokens",
+      "as_written": "10 个 token 以内",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "RIL encodes the same click in under 10 tokens."
+    },
+    {
+      "text": "动作解码从 50 毫秒降到 10 毫秒以内",
+      "value": "50 ms",
+      "as_written": "50 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "dropping decode time from 50 ms to under 10 ms."
+    },
+    {
+      "text": "图 5 中一组相邻帧变化区域 0.49%",
+      "value": "0.49%",
+      "as_written": "0.49%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Changed regions 0.49%"
+    },
+    {
+      "text": "图 5 中另一组相邻帧变化区域 1.83%",
+      "value": "1.83%",
+      "as_written": "1.83%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Changed regions 1.83%"
+    },
+    {
+      "text": "10 FPS 下超过 98% 像素在相邻回合间静止",
+      "value": "98%",
+      "as_written": "98% 以上",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Over 98% of pixels stay static between turns at 10 FPS."
+    },
+    {
+      "text": "10 FPS 的帧率",
+      "value": "10 FPS",
+      "as_written": "10 FPS",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Over 98% of pixels stay static between turns at 10 FPS."
+    },
+    {
+      "text": "某些情况下网络占延迟 40%–50%",
+      "value": "40-50%",
+      "as_written": "40%–50%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "networking alone accounts for roughly 40-50% of latency"
+    },
+    {
+      "text": "2,000 词故事 15.2 秒完成",
+      "value": "15.2 s",
+      "as_written": "15.2 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "finishes in 15.2 s."
+    },
+    {
+      "text": "2,000 词故事",
+      "value": "2,000-word",
+      "as_written": "2,000 词",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Streaming a 2,000-word story in real time (15.2 s on FlashCUA)."
+    },
+    {
+      "text": "高 FPS 下上下文窗口约 15 秒就满",
+      "value": "15 s",
+      "as_written": "约 15 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the context window can fill up quickly (in ~15 s)"
+    },
+    {
+      "text": "把旧截图缩小分辨率可省 10 倍以上 token",
+      "value": "10x",
+      "as_written": "10 倍以上",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "resize older screenshots to a lower resolution (saving >10x tokens)"
+    },
+    {
+      "text": "一次性重建上下文会延迟约 170 毫秒",
+      "value": "170 ms",
+      "as_written": "约 170 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Rebuilding the context in one go delays a turn by ~170 ms."
+    },
+    {
+      "text": "切成约 21 毫秒的小块塞进空闲间隙",
+      "value": "21 ms",
+      "as_written": "约 21 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Cut into ~21 ms pieces"
+    },
+    {
+      "text": "Mac 打开 Spotlight 约 1 秒",
+      "value": "1 s",
+      "as_written": "约 1 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "opening Spotlight on a Mac takes about 1 s"
+    },
+    {
+      "text": "模型要等 10 轮才能看到屏幕变化",
+      "value": "10 turns",
+      "as_written": "10 轮",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the model would have to wait for 10 turns for the screen to change."
+    },
+    {
+      "text": "Claude Opus 5.5 和 GPT-6.1 Terra 成功率 91%–96%",
+      "value": "91-96%",
+      "as_written": "91%–96%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Frontier reasoning models like Claude Opus 5.5 and GPT-6.1 Terra achieve 91-96% success"
+    },
+    {
+      "text": "前沿推理模型平均每任务 48–88 秒",
+      "value": "48-88 seconds",
+      "as_written": "48–88 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "they take 48-88 seconds per task on average."
+    },
+    {
+      "text": "Skydive 最快模式平均每任务 13.0 秒",
+      "value": "13.0 seconds",
+      "as_written": "13.0 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Skydive drops average task time to 13.0 seconds"
+    },
+    {
+      "text": "Skydive 最快模式中位 7.98 秒",
+      "value": "7.98 seconds",
+      "as_written": "7.98 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(median 7.98 seconds) with 88.3% success in its fastest mode"
+    },
+    {
+      "text": "Skydive 最快模式成功率 88.3%",
+      "value": "88.3%",
+      "as_written": "88.3%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "with 88.3% success in its fastest mode"
+    },
+    {
+      "text": "Skydive 默认模式平均每任务 20.7 秒",
+      "value": "20.7 seconds",
+      "as_written": "20.7 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20.7 seconds on average (median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "Skydive 默认模式中位 13.4 秒",
+      "value": "13.4 seconds",
+      "as_written": "13.4 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "Skydive 默认模式成功率 87.6%",
+      "value": "87.6%",
+      "as_written": "87.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "median 13.4 seconds, 87.6% success) in default mode."
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 平均分 87.6%，与 Skydive 默认持平",
+      "value": "87.6%",
+      "as_written": "87.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "matches Skydive default at 87.6% average score"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 中位 7.83 秒",
+      "value": "7.83 seconds",
+      "as_written": "7.83 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "at 7.83 seconds median and 18.2 seconds mean"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 均值 18.2 秒",
+      "value": "18.2 seconds",
+      "as_written": "18.2 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "7.83 seconds median and 18.2 seconds mean (45.3 mean steps)."
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 平均 45.3 步",
+      "value": "45.3",
+      "as_written": "45.3 步",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(45.3 mean steps)."
+    },
+    {
+      "text": "Qwen4-35B-A3B 平均分 75.8%",
+      "value": "75.8%",
+      "as_written": "75.8%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B reaches 75.8% average score (37/50 passed)"
+    },
+    {
+      "text": "Qwen4-35B-A3B 通过 37/50",
+      "value": "37/50",
+      "as_written": "37/50",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(37/50 passed)"
+    },
+    {
+      "text": "Qwen4-35B-A3B 中位 6.36 秒",
+      "value": "6.36 seconds",
+      "as_written": "6.36 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "in 6.36 seconds median and 16.1 seconds mean"
+    },
+    {
+      "text": "Qwen4-35B-A3B 均值 16.1 秒",
+      "value": "16.1 seconds",
+      "as_written": "16.1 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "6.36 seconds median and 16.1 seconds mean (11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Qwen4-35B-A3B 中位 11 步",
+      "value": "11",
+      "as_written": "11 步",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Qwen4-35B-A3B 均值 22.9 步",
+      "value": "22.9",
+      "as_written": "22.9 步",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(11 median steps, 22.9 mean)"
+    },
+    {
+      "text": "Muse-Glimmer-30B 平均分 71.6%",
+      "value": "71.6%",
+      "as_written": "71.6%",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Muse-Glimmer-30B (low) reaches 71.6% average score (34/50 passed)"
+    },
+    {
+      "text": "Muse-Glimmer-30B 通过 34/50",
+      "value": "34/50",
+      "as_written": "34/50",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(34/50 passed)"
+    },
+    {
+      "text": "Muse-Glimmer-30B 中位 6.50 秒",
+      "value": "6.50 seconds",
+      "as_written": "6.50 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "in 6.50 seconds median and 14.3 seconds mean"
+    },
+    {
+      "text": "Muse-Glimmer-30B 均值 14.3 秒",
+      "value": "14.3 seconds",
+      "as_written": "14.3 秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "6.50 seconds median and 14.3 seconds mean (16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "Muse-Glimmer-30B 中位 16 步",
+      "value": "16",
+      "as_written": "16 步",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "Muse-Glimmer-30B 均值 28.9 步",
+      "value": "28.9",
+      "as_written": "28.9 步",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "(16 median steps, 28.9 mean)."
+    },
+    {
+      "text": "Aim Trainer 测试 30 个目标",
+      "value": "30",
+      "as_written": "30 个",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Across 30 targets, Skydive averaged 504 ms per target."
+    },
+    {
+      "text": "Skydive 平均每个目标 504 毫秒",
+      "value": "504 ms",
+      "as_written": "504 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Skydive averaged 504 ms per target."
+    },
+    {
+      "text": "Qwen4-35B-A3B 平均每个目标 219 毫秒",
+      "value": "219 ms",
+      "as_written": "219 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B averaged 219 ms (2.3x faster)"
+    },
+    {
+      "text": "Qwen4-35B-A3B 比 Skydive 快 2.3 倍",
+      "value": "2.3x",
+      "as_written": "2.3 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "219 ms (2.3x faster)"
+    },
+    {
+      "text": "Inkling-Small-2-594B 平均每个目标 235 毫秒",
+      "value": "235 ms",
+      "as_written": "235 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Inkling-Small-2-594B averaged 235 ms (2.1x faster)"
+    },
+    {
+      "text": "Inkling-Small-2-594B 比 Skydive 快 2.1 倍",
+      "value": "2.1x",
+      "as_written": "2.1 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "235 ms (2.1x faster)"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 平均每个目标 352 毫秒",
+      "value": "352 ms",
+      "as_written": "352 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "DeepSeek-V4.1-Flash-1214 averaged 352 ms (1.4x faster)"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 比 Skydive 快 1.4 倍",
+      "value": "1.4x",
+      "as_written": "1.4 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "352 ms (1.4x faster)"
+    },
+    {
+      "text": "Muse-Glimmer-30B 平均每个目标 383 毫秒",
+      "value": "383 ms",
+      "as_written": "383 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Muse-Glimmer-30B averaged 383 ms (1.3x faster)."
+    },
+    {
+      "text": "Muse-Glimmer-30B 比 Skydive 快 1.3 倍",
+      "value": "1.3x",
+      "as_written": "1.3 倍",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "383 ms (1.3x faster)."
+    },
+    {
+      "text": "Inkling 和 DeepSeek 的 y 坐标常偏差 40 像素",
+      "value": "40 pixels",
+      "as_written": "40 像素",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Inkling and DeepSeek often output y coordinates off by 40 pixels."
+    },
+    {
+      "text": "Qwen4 在 OSWorld 上比 Skydive 默认低 12% 以上",
+      "value": "12%",
+      "as_written": "12% 以上",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Qwen4-35B-A3B is over 12% lower in performance on OSWorld."
+    },
+    {
+      "text": "Muse-Glimmer-30B 解码 651 tok/s",
+      "value": "651 tok/s",
+      "as_written": "651 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "651 tok/s"
+    },
+    {
+      "text": "Muse-Glimmer-30B 预填充约 4.74 万 tok/s",
+      "value": "~47.4K tok/s",
+      "as_written": "约 4.74 万 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~47.4K tok/s"
+    },
+    {
+      "text": "Muse-Glimmer-30B 服务器 TTFT 94.8 毫秒",
+      "value": "94.8 ms",
+      "as_written": "94.8 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "94.8 ms"
+    },
+    {
+      "text": "Muse-Glimmer-30B 端到端单轮约 200 毫秒",
+      "value": "~200 ms",
+      "as_written": "约 200 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~200 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B 解码 450 tok/s",
+      "value": "450 tok/s",
+      "as_written": "450 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "450 tok/s"
+    },
+    {
+      "text": "Inkling-Small-2-594B 预填充约 3.18 万 tok/s",
+      "value": "~31.8K tok/s",
+      "as_written": "约 3.18 万 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~31.8K tok/s"
+    },
+    {
+      "text": "Inkling-Small-2-594B 服务器 TTFT 116.5 毫秒",
+      "value": "116.5 ms",
+      "as_written": "116.5 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "116.5 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B 端到端单轮 169.8 毫秒",
+      "value": "169.8 ms",
+      "as_written": "169.8 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "169.8 ms"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 解码 550 tok/s",
+      "value": "550 tok/s",
+      "as_written": "550 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "550 tok/s"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 预填充约 4.04 万 tok/s",
+      "value": "~40.4K tok/s",
+      "as_written": "约 4.04 万 tok/s",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "~40.4K tok/s"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 服务器 TTFT 84.5 毫秒",
+      "value": "84.5 ms",
+      "as_written": "84.5 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "84.5 ms"
+    },
+    {
+      "text": "DeepSeek-V4.1-Flash-1214 端到端单轮 134.9 毫秒",
+      "value": "134.9 ms",
+      "as_written": "134.9 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "134.9 ms"
+    },
+    {
+      "text": "Inkling-Small-2-594B 是 5,940 亿参数 MoE",
+      "value": "594B",
+      "as_written": "5,940 亿",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 594B MoE model with 17B active parameters."
+    },
+    {
+      "text": "Inkling-Small-2-594B 每 token 激活 170 亿参数",
+      "value": "17B",
+      "as_written": "170 亿",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 594B MoE model with 17B active parameters."
+    },
+    {
+      "text": "Muse-Glimmer-30B 是 300 亿稠密模型",
+      "value": "30B",
+      "as_written": "300 亿",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "a 30B dense model"
+    },
+    {
+      "text": "Qwen4-35B-A3B 是 350 亿 MoE",
+      "value": "35B",
+      "as_written": "350 亿",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "alongside Qwen4-35B-A3B (35B MoE, 3B active)."
+    },
+    {
+      "text": "Qwen4 与 Muse 配置各 1 块 B300",
+      "value": "1× B300",
+      "as_written": "1 块 B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "1× B300"
+    },
+    {
+      "text": "Inkling 配置 2 块 B300",
+      "value": "2× B300",
+      "as_written": "2 块 B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "2× B300"
+    },
+    {
+      "text": "DeepSeek 配置 4 块 B300",
+      "value": "4× B300",
+      "as_written": "4 块 B300",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "4× B300"
+    },
+    {
+      "text": "单轮耗时按 1080p 屏幕计",
+      "value": "1080p",
+      "as_written": "1080p",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Latency breakdown of a single ~100 ms turn on a 1080p screen"
+    },
+    {
+      "text": "单轮中采集上传约 25 毫秒",
+      "value": "25 ms",
+      "as_written": "约 25 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Capture & Upload ~25 ms"
+    },
+    {
+      "text": "单轮中 ViT 16 毫秒",
+      "value": "16 ms",
+      "as_written": "16 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "ViT 16 ms"
+    },
+    {
+      "text": "单轮中预填充 20 毫秒",
+      "value": "20 ms",
+      "as_written": "20 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Prefill 20 ms"
+    },
+    {
+      "text": "单轮中解码约 19 毫秒",
+      "value": "19 ms",
+      "as_written": "约 19 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Decode ~19 ms"
+    },
+    {
+      "text": "单轮中返回执行约 20 毫秒",
+      "value": "20 ms",
+      "as_written": "约 20 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "Return & Exec ~20 ms"
+    },
+    {
+      "text": "算上浏览器渲染的反应游戏约 200 毫秒",
+      "value": "~200 ms",
+      "as_written": "约 200 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "around ~200 ms in web-based reaction games once browser rendering is included"
+    },
+    {
+      "text": "合计约 20 毫秒",
+      "value": "20 ms",
+      "as_written": "约 20 毫秒",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "20 milliseconds in total is roughly 10x faster than the human visual reaction time."
+    },
+    {
+      "text": "文章介绍的七项工程技巧",
+      "value": "seven",
+      "as_written": "七项",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "the seven engineering techniques behind FlashCUA"
+    },
+    {
+      "text": "扩展到另外三个开源模型",
+      "value": "three",
+      "as_written": "三个",
+      "source_url": "https://cmu-l3.github.io/blog/2026/flashcua/",
+      "quote": "we extended FlashCUA to three additional open-source models"
+    }
+  ],
+  "cover": {
+    "headline": "FlashCUA：开源实时电脑操作",
+    "highlight": "单块 B300 跑出约 100 ms",
+    "big": {
+      "value": "100",
+      "unit": "ms",
+      "label": "端到端延迟（约）"
+    }
+  },
+  "cover_object": "bolt",
+  "status": "published",
+  "verified": false,
+  "pipeline": {
+    "origin": "auto",
+    "candidate": "3acce7e542",
+    "tier": "official",
+    "via": "https://xiaohu.ai/article/cmu-flashcua/",
+    "provider": "deepseek",
+    "model": "deepseek-v4-pro",
+    "generated_at": "2026-12-24T17:27:55.697Z",
+    "self_repair": {
+      "before": 1,
+      "after": 0
+    }
+  }
+}

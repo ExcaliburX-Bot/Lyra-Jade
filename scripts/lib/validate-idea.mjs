@@ -1,6 +1,6 @@
 /* 灵感引擎（content/ideas/*.json）的发布前检查：字段齐不齐、数字能不能在原文里找到、封面有没有署名
    errors 必须清零才能合并；warnings 交给编辑判断。条目格式见 docs/灵感引擎.md */
-import { normNum } from "./text.mjs";
+import { normNum, quoteFound } from "./text.mjs";
 
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 export const BANDS = ["now", "soon", "far"];
@@ -69,7 +69,7 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
     need(it.via.name && isUrl(it.via.url), "线索来源（via）要有 name 和 https 地址");
     if (it.via.url && it.source?.url && it.via.url === it.source.url) errors.push("线索来源不能当原始出处：source.url 要填作者的原帖、仓库或论文");
   }
-  if (/xiaohu\.ai/.test(it.source?.url || "")) errors.push("原始出处不能是解读站（xiaohu.ai），请回到作者的原帖、仓库或论文");
+  if (/xiaohu\.ai|xnews\.qiaomu\.ai/.test(it.source?.url || "")) errors.push("原始出处不能是解读站（xiaohu.ai、xnews.qiaomu.ai），请回到作者的原帖、仓库或论文");
   if (/pic\.xiaohu\.ai/.test(it.cover?.src || "") || /pic\.xiaohu\.ai/.test(it.cover?.poster || "")) errors.push("封面不能用解读站转存的文件，请从原帖取画面");
 
   /* 封面：视频和图片必须署名、链到原帖；没有素材就用字卡 */
@@ -94,9 +94,9 @@ export function validateIdea(it, { sourceTexts = {} } = {}) {
     need(c.value != null && c.source_url, `事实 #${i + 1} 缺少 value 或 source_url`);
     const text = sourceTexts[c.source_url];
     if (!text) { warnings.push(`事实 #${i + 1}「${c.text}」的原文没有存档，无法自动回查，需人工核对`); return; }
-    const hay = normNum(text);
+    const hay = normNum(String(text).replace(/^(?:(?:URL|FETCHED):[^\n]*\n)+/, ""));   /* 存档头部的网址和抓取时间不算原文 */
     if (!hay.includes(normNum(c.value)) && !hay.includes(numCore(c.value))) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);
-    if (c.quote && !hay.includes(normNum(c.quote))) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
+    if (c.quote && !quoteFound(text, c.quote)) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
   });
   const claimed = new Set((it.claims || []).flatMap(c => [c.value, c.as_written].filter(Boolean).flatMap(v => [normNum(v), numCore(v)])));
   const nums = [...new Set((ideaText(it).match(/\d[\d,.]*\s?(%|GB|TB|美元|亿|万|倍|秒|分钟|小时|天|个|项|种|款|次|分|tok\/s|fps)/g) || []).map(normNum))];

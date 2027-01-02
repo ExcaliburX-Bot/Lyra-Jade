@@ -59,6 +59,18 @@ async function upload(file, key, cfg) {
   return `${cfg.publicBase.replace(/\/$/, "")}/${key}`;
 }
 
+/* 写稿模型从候选里挑封面：listMedia 把候选编号列给它看，pickMedia 按它交回来的编号取（最多 3 个，第一个最合适）。
+   它说都不合适（空数组）就用字卡；没交编号就按原来的顺序试 */
+export const listMedia = media => (media || []).map((m, i) => `${i + 1}. ${{ gif: "动图", image: "图片" }[m.kind] || "视频"}：${m.alt || "没有图片说明"}${m.under ? `（在「${m.under}」一节）` : ""} ${m.url.split("/").slice(-2).join("/")}`).join("\n");
+export function pickMedia(media, picks, alt) {
+  const all = media || [];
+  if (!Array.isArray(picks)) return all;
+  const ns = [...new Set(picks.map(Number))].filter(n => Number.isInteger(n) && n >= 1 && n <= all.length).slice(0, 3);
+  return ns.map((n, i) => ({ ...all[n - 1], ...(i === 0 && alt && String(alt).trim() ? { altZh: String(alt).trim().slice(0, 80) } : {}) }));
+}
+
+const DIRECT_MAX = 8 * 1024 * 1024;   /* 直接引用原地址的图不压缩，太大会拖慢手机 */
+
 /* 依次试候选画面，第一个成功的当封面；都不行就用字卡 */
 export async function prepareCover(id, media, { r2, workdir, cookiesFromBrowser = "", log = () => {} }) {
   for (const m of media || []) {
@@ -68,8 +80,10 @@ export async function prepareCover(id, media, { r2, workdir, cookiesFromBrowser 
     try {
       const src = await download({ ...m }, dir, { cookiesFromBrowser });
       if (!r2Ready(r2)) {   /* 没有对象存储：图片直接引用原地址，只在本地量一下比例 */
+        const size = fs.statSync(src).size;
+        if (size > DIRECT_MAX) throw new Error(`原图 ${Math.round(size / 1024 / 1024)} MB，直接引用太大`);
         const { ratio } = await probe(src);
-        return { type: "image", src: m.url, ratio, credit: m.credit, alt: "演示画面" };
+        return { type: "image", src: m.url, ratio, credit: m.credit, alt: m.altZh || "演示画面" };
       }
       const tag = crypto.randomBytes(6).toString("hex");
       if (isMotion) {
@@ -85,7 +99,7 @@ export async function prepareCover(id, media, { r2, workdir, cookiesFromBrowser 
       const jpg = path.join(dir, "out.jpg");
       await run("ffmpeg", imageArgs(src, jpg), { timeout: 120_000 });
       const { ratio } = await probe(jpg);
-      return { type: "image", src: await upload(jpg, `ideas/${id}/${tag}.jpg`, r2), ratio, credit: m.credit, alt: "演示画面" };
+      return { type: "image", src: await upload(jpg, `ideas/${id}/${tag}.jpg`, r2), ratio, credit: m.credit, alt: m.altZh || "演示画面" };
     } catch (e) {
       log(`    画面 ${m.url} 没用上：${String(e.message).split("\n")[0].slice(0, 160)}`);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

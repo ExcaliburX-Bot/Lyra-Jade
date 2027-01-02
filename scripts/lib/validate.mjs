@@ -1,7 +1,7 @@
 /* 发布前的自动检查：格式、图的数据、数字能不能在原文里找到、措辞
    errors 必须清零才能合并；warnings 交给编辑判断 */
-import { FIGURE_SPEC, GLYPH_SPEC } from "../../site/assets/components.js";
-import { normNum } from "./text.mjs";
+import { FIGURE_SPEC, GLYPH_SPEC, timeVal, refYear } from "../../site/assets/components.js";
+import { normNum, quoteFound } from "./text.mjs";
 /* 「500,000+」「约 30%」这类：比对时去掉前后的修饰符 */
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 
@@ -70,7 +70,15 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     if (f.type === "capacity") (f.items || []).forEach(it => need(typeof it.value === "number" && it.value >= 0 && it.value <= f.max, `${where}：${it.label} 的数值不在 0 到 max 之间`));
     if (f.type === "bars") (f.groups || []).flatMap(g => g.items || []).forEach(it => need(typeof it.value === "number" || it.status, `${where}：${it.label} 既没有数值也没有状态说明`));
     if (f.type === "timeline") need(f.axis?.ticks === undefined || Array.isArray(f.axis.ticks), `${where}：时间轴的 ticks 要写成数组，比如 [0, 1, 2]`);
-    if (f.type === "timeline") (f.lanes || []).flatMap(l => l.segments || []).forEach(s => need(s.from < s.to && s.from >= f.axis.from && s.to <= f.axis.to, `${where}：时间段 ${s.from}–${s.to} 超出坐标轴`));
+    if (f.type === "timeline") {
+      /* 时间可以写数字，也可以写日期（2026-11-18、2026-11、11/18）；同一天的事件 from＝to 也行 */
+      const y = refYear(f.axis), T = v => timeVal(v, y), A = T(f.axis?.from), B = T(f.axis?.to);
+      need(Number.isFinite(A) && Number.isFinite(B) && A < B, `${where}：时间轴的 from、to 要写成数字或日期（如 2026-11-18），且 from 早于 to`);
+      (f.lanes || []).flatMap(l => l.segments || []).forEach(s => {
+        const a = T(s.from), b = T(s.to);
+        need(Number.isFinite(a) && Number.isFinite(b) && a <= b && a >= A && b <= B, `${where}：时间段 ${s.from}–${s.to} 超出坐标轴`);
+      });
+    }
     /* 示意小图零件：零件名要认识、必填参数要有 */
     const glyphs = [f.glyph, ...(f.items || []).map(x => x?.glyph), ...(f.panels || []).map(x => x?.glyph)].filter(Boolean);
     glyphs.forEach(g => {
@@ -113,12 +121,15 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
     const text = sourceTexts[c.source_url];
     if (!text) { warnings.push(`事实 #${i + 1}「${c.text}」的原文没有存档，无法自动回查，需人工核对`); return; }
     const hay = normNum(text);
-    if (!hay.includes(normNum(c.value)) && !hay.includes(numCore(c.value))) {
+    /* 数值只在正文里找：存档头部的网址和抓取时间不是原文，抓取时间里的「05」「2026」曾让数值 5、6 误判为找到了（#503）。
+       日期另由 dateCheck 在整份存档里找（相对日期、页面元数据日期要靠头部） */
+    const body = normNum(String(text).replace(/^(?:(?:URL|FETCHED):[^\n]*\n)+/, ""));
+    if (!body.includes(normNum(c.value)) && !body.includes(numCore(c.value))) {
       const d = dateCheck(c.value, hay, [a.date, a.sources?.main?.date]);
       if (d === "relative") warnings.push(`事实 #${i + 1}「${c.text}」：原文写的是相对日期（如 Today），已按发布日换算为 ${c.value}，请确认`);
       else if (!d) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);
     }
-    if (c.quote && !hay.includes(normNum(c.quote))) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
+    if (c.quote && !quoteFound(text, c.quote)) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
   });
 
   /* 正文里出现、却不在事实清单里的数字 */

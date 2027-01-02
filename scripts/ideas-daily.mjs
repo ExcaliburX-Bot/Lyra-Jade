@@ -20,7 +20,7 @@ import { writeArticle, xPost, PROVIDER, KEY_OF, DEFAULT_MODEL } from "./lib/llm.
 import { collectLeads, canonicalUrl, balanceOrder } from "./lib/idea-leads.mjs";
 import { readSource } from "./lib/idea-source.mjs";
 import { screenLeads, localReady } from "./lib/local-llm.mjs";
-import { prepareCover, r2Ready } from "./lib/idea-media.mjs";
+import { prepareCover, listMedia, pickMedia, r2Ready } from "./lib/idea-media.mjs";
 import { IDEA_SCHEMA, normalizeIdea } from "./lib/idea-schema.mjs";
 import { validateIdea } from "./lib/validate-idea.mjs";
 
@@ -35,7 +35,7 @@ const CFG = {
   minScore: Number(env.IDEAS_MIN_SCORE || 7),
   sinceDays: Number(env.IDEAS_SINCE_DAYS || 2),
   sources: (env.IDEAS_SOURCES || "github,hn,papers").split(",").map(s => s.trim()).filter(Boolean),
-  local: { url: env.LOCAL_LLM_URL || "http://localhost:11434", model: env.LOCAL_LLM_MODEL || "qwen3.6:35b-a3b" },
+  local: { url: env.LOCAL_LLM_URL || "http://localhost:11434", model: env.LOCAL_LLM_MODEL || "qwen4:35b-a3b" },
   r2: { accountId: env.R2_ACCOUNT_ID, accessKey: env.R2_ACCESS_KEY_ID, secretKey: env.R2_SECRET_ACCESS_KEY, bucket: env.R2_BUCKET, publicBase: env.R2_PUBLIC_BASE },
   ghToken: env.GH_TOKEN || "",
   cookies: env.YTDLP_COOKIES_BROWSER || "",
@@ -103,7 +103,7 @@ async function writeOne(lead, today, { dry }) {
   fs.writeFileSync(arch, src.text);
 
   const system = fs.readFileSync(path.join(PROMPTS, "idea.md"), "utf8");
-  const user = `今天是 ${today}（北京时间）。初筛判断：离读者 ${lead.screen?.band || "未判断"}，理由：${lead.screen?.why || "无"}。\n\n<source url="${src.sourceUrl}">\n${src.text}\n</source>`;
+  const user = `今天是 ${today}（北京时间）。初筛判断：离读者 ${lead.screen?.band || "未判断"}，理由：${lead.screen?.why || "无"}。\n\n<source url="${src.sourceUrl}">\n${src.text}\n</source>${src.media?.length ? `\n\n<media>\n${listMedia(src.media)}\n</media>` : ""}`;
   let raw = await write({ system, user, schema: IDEA_SCHEMA });
   const build = r => normalizeIdea(r, { date: today, source: src, cover: { type: "none" }, via: lead.via, ideasDir: IDEAS });
   let it = build(raw);
@@ -116,8 +116,9 @@ async function writeOne(lead, today, { dry }) {
   }
   if (res.errors.length) return { fail: `校验没过：${res.errors.slice(0, 3).join("；")}` };
   /* 文字过了再处理画面：按最终 id 存放，处理不了就用字卡 */
-  if (CFG.media && !dry && src.media.length) {
-    const cover = await prepareCover(it.id, src.media, { r2: CFG.r2, workdir: os.tmpdir(), cookiesFromBrowser: CFG.cookies, log });
+  const media = pickMedia(src.media, raw.covers, raw.cover_alt);
+  if (CFG.media && !dry && media.length) {
+    const cover = await prepareCover(it.id, media, { r2: CFG.r2, workdir: os.tmpdir(), cookiesFromBrowser: CFG.cookies, log });
     const withCover = { ...it, cover };
     if (!validateIdea(withCover, { sourceTexts: { [src.sourceUrl]: src.text } }).errors.length) it = withCover;
   }

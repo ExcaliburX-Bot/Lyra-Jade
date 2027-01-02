@@ -2,6 +2,7 @@
 # 在 Mac Studio 上一次性安装灵感引擎流水线（可以重复运行：已装好的会跳过）
 # 用法：curl -fsSL https://raw.githubusercontent.com/ExcaliburX-Bot/Lyra-Jade/main/studio/install.sh | bash
 #   或：bash install.sh
+# 变量后面紧跟中文时一定写成 ${变量}：macOS 自带的 bash 会把中文标点的字节当成变量名的一部分，报 unbound variable 后中断
 set -euo pipefail
 BASE="$HOME/LyraJadeStudio"
 REPO_SLUG="${IDEAS_REPO:-ExcaliburX-Bot/Lyra-Jade}"
@@ -32,10 +33,15 @@ say "3/6 下载仓库到 $BASE/repo"
 mkdir -p "$BASE/logs"
 if [ ! -d "$BASE/repo/.git" ]; then
   git clone -q "https://github.com/$REPO_SLUG.git" "$BASE/repo"
+  cd "$BASE/repo"
+else
+  # 以前装过（或装到一半停了）：先换成最新的脚本和默认配置
+  cd "$BASE/repo"
+  git fetch -q origin main && git checkout -q main && git reset -q --hard origin/main
 fi
-cd "$BASE/repo"
 # 推送用钥匙串里的 GH_TOKEN（run.sh 运行时读出来放进环境变量），不在磁盘上存令牌
-git config --local credential.helper ""
+git config --local --unset-all credential.helper 2>/dev/null || true   # 重复运行时先清掉上次设的，否则 git 报错、安装中断
+git config --local --add credential.helper ""
 git config --local --add credential.helper '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
 git config --local user.name "lyra-jade-studio"
 git config --local user.email "lyra-jade-studio@users.noreply.github.com"
@@ -48,12 +54,28 @@ say "4/6 配置文件 $BASE/config.env"
 set -a; . "$BASE/config.env"; set +a
 echo "  打开改一下（R2 等）：open -e $BASE/config.env"
 
-say "5/6 本地模型：$LOCAL_LLM_MODEL（约 24 GB，第一次下载要一会儿）"
+say "5/6 本地模型：${LOCAL_LLM_MODEL}（Qwen4 约 37 GB，第一次下载要一会儿）"
 brew services start ollama >/dev/null 2>&1 || true
-sleep 3
-if [[ "$LOCAL_LLM_URL" == *11434* ]]; then ollama pull "$LOCAL_LLM_MODEL"; else echo "  用的不是 Ollama（$LOCAL_LLM_URL），跳过下载"; fi
+if [[ "$LOCAL_LLM_URL" == *11434* ]]; then
+  # 第一次启动要等几秒；下载失败也继续往下装，以后补下就行
+  ollama_wait() { for _ in $(seq 1 15); do curl -fsS -o /dev/null --max-time 2 "$LOCAL_LLM_URL/api/version" 2>/dev/null && return 0; sleep 2; done; return 0; }
+  ollama_ver() { curl -fsS --max-time 2 "$LOCAL_LLM_URL/api/version" 2>/dev/null | sed -E 's/.*"version" *: *"([0-9.]+).*/\1/' || true; }
+  ollama_old() { node -e 'const [a,b]=process.argv.slice(1).map(v=>v.split(".").map(Number));for(let i=0;i<3;i++)if((a[i]||0)!==(b[i]||0))process.exit((a[i]||0)<(b[i]||0)?0:1);process.exit(1)' "${1:-0}" "$OLLAMA_MIN"; }
+  OLLAMA_MIN=0; if [[ "$LOCAL_LLM_MODEL" == qwen4* ]]; then OLLAMA_MIN=0.40.21; fi
+  ollama_wait; VER="$(ollama_ver)"
+  if ollama_old "$VER"; then
+    echo "  Qwen4 要 Ollama $OLLAMA_MIN 以上，现在是 ${VER:-没在运行}，先升级"
+    brew upgrade ollama || true
+    brew services restart ollama >/dev/null 2>&1 || true
+    sleep 3; ollama_wait; VER="$(ollama_ver)"
+    if ollama_old "$VER"; then echo "  ⚠ 正在运行的 Ollama 还是旧版（${VER:-没在运行}），多半是 Ollama 桌面版占着端口：更新它或退出它，再重新运行本脚本"; fi
+  fi
+  ollama pull "$LOCAL_LLM_MODEL" || echo "  ⚠ 模型没下载成功，其他步骤照常。稍后运行：brew upgrade ollama; brew services restart ollama; ollama pull $LOCAL_LLM_MODEL"
+else
+  echo "  用的不是 Ollama（${LOCAL_LLM_URL}），跳过下载"
+fi
 
-say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行；每半小时触发抓取、写稿（launchd）"
+say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行（launchd）"
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,27 +95,6 @@ launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "  已登记定时任务 $LABEL"
 
-# 定时触发「抓取」「写稿」：GitHub 自带的定时任务经常被推迟或跳过，由这台机器每 ${TICK_EVERY_MINUTES:-30} 分钟按时触发一次
-TLABEL="ai.lyrajade.tick"
-TPLIST="$HOME/Library/LaunchAgents/$TLABEL.plist"
-cat > "$TPLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$TLABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$BASE/repo/studio/tick.sh</string></array>
-  <key>StartInterval</key><integer>$(( ${TICK_EVERY_MINUTES:-30} * 60 ))</integer>
-  <key>StandardOutPath</key><string>$BASE/logs/launchd-tick.log</string>
-  <key>StandardErrorPath</key><string>$BASE/logs/launchd-tick.log</string>
-  <key>RunAtLoad</key><true/>
-</dict>
-</plist>
-PLIST
-launchctl bootout "gui/$(id -u)/$TLABEL" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$(id -u)" "$TPLIST"
-echo "  已登记定时触发 $TLABEL（每 ${TICK_EVERY_MINUTES:-30} 分钟触发抓取、写稿）"
-
 cat <<EOF
 
 ✅ 安装完成。接下来：
@@ -102,5 +103,4 @@ cat <<EOF
   3. 检查环境：        bash $BASE/repo/studio/run.sh --doctor ; tail -30 $BASE/logs/ideas-\$(date +%F).log
   4. 试跑一次（不推送）：bash $BASE/repo/studio/run.sh --dry-run --max 2
   5. 手动正式跑一次：   launchctl kickstart "gui/\$(id -u)/$LABEL"
-  6. 看定时触发：      bash $BASE/repo/studio/tick.sh --dry-run ; tail -5 $BASE/logs/tick-\$(date +%F).log
 EOF

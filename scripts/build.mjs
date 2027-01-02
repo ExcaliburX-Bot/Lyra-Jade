@@ -15,12 +15,14 @@ import { sourceHash } from "./lib/translate.mjs";
 import { qrSvg } from "./lib/qr.mjs";
 import { topicsOf, topicList } from "./lib/topics.mjs";
 import { coverObject, coverObjectsByDay } from "./lib/cover-object.mjs";
-import { renderArticleBody, esc } from "../site/assets/components.js";
+import { renderArticleBody, esc, setFigLang, setPlainZh } from "../site/assets/components.js";
 import { articleMarkdown } from "./lib/markdown.mjs";
 import { buildWeeks, weekHtml } from "./lib/weekly.mjs";
 import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml } from "./lib/tutorials.mjs";
 import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
-import { startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
+import { deepDiveNames, linkDeepDives } from "./lib/deep-dive-links.mjs";
+import { loadSkills, skillProblems, skillTreeHtml } from "./lib/skills.mjs";
+import { setLearnLang, startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
 import { pricesPageHtml } from "./lib/prices-page.mjs";
@@ -41,6 +43,9 @@ const CAT_NAME = { product: "产品发布", research: "研究解读", deep: "深
 const CAT_NAME_EN = { product: "Launches", research: "Research", deep: "Deep dives", biz: "Business", howto: "How-to", visual: "Visual work", insight: "Insights", paper: "Paper deep dives", tutorial: "Tutorials", pick: "Editor's picks", other: "Other" };
 /* 论文书单（content/papers/library.json）：论文精读页下面的待读清单，精读过的链到文章 */
 const LIBRARY = readJson(path.join(ROOT, "content/papers/library.json")) || { areas: [], papers: [] };
+/* 英文页书单上的机构名：书单里写中文的换成英文，“某某 等”换成 et al. */
+const ORG_EN = { "斯坦福大学": "Stanford", "普林斯顿大学": "Princeton", "华盛顿大学": "University of Washington", "芝加哥大学": "University of Chicago", "东京大学": "University of Tokyo", "厄勒布鲁大学": "Örebro University", "浙江大学": "Zhejiang University", "香港大学": "University of Hong Kong", "字节跳动": "ByteDance", "微软": "Microsoft" };
+const orgEn = s => String(s || "").split(" · ").map(x => ORG_EN[x] || x.replace(/ 等$/, " et al.")).join(" · ");
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const enDate = iso => { const [y, m, d] = String(iso).split("-").map(Number); return `${MON[m - 1]} ${d}, ${y}`; };
 
@@ -56,6 +61,7 @@ const UI = {
 
 const tpl = fs.readFileSync(path.join(SITE, "templates/page.html"), "utf8");
 const listingTpl = fs.readFileSync(path.join(SITE, "templates/listing.html"), "utf8");
+const ARCHIVE_RE = /<!--ARCHIVE-->([\s\S]*?)<!--\/ARCHIVE-->/;   /* 「按月份看全部」：论文精读页把它挪到页面最下面 */
 /* 灵感引擎条目（首页右侧栏也要用，所以先读） */
 const IDEAS = loadIdeas(path.join(ROOT, "content/ideas"));
 /* 市场快照：发布工作流先跑 scripts/markets.mjs 写到 WG_MARKETS 指的文件；没有就不显示市场卡片 */
@@ -107,6 +113,32 @@ const GLOSS = loadGlossary(path.join(ROOT, "content/glossary.json"));
 for (const m of glossaryProblems(GLOSS, { articles })) console.warn(`概念小词典：${m}`);
 const GLOSS_LINK = glossLinker(GLOSS);
 for (const m of startProblems(LEARN_RAW.start, { articles, goals: LEARN_RAW.goals })) console.warn(`边做边学：${m}`);
+/* 技能树（content/skills.json）：learn.html 上的一段，见 scripts/lib/skills.mjs */
+const SKILLS = loadSkills(path.join(ROOT, "content/skills.json")), SKILLS_EN = loadSkills(path.join(ROOT, "content/skills.en.json"));
+for (const m of skillProblems(SKILLS, { goals: LEARN_RAW.goals, series: SERIES_RAW })) console.warn(`技能树：${m}`);
+/* 边做边学英文版：content/learn.en.json、tutorials.en.json、glossary.en.json 和中文版同结构，只是文字是英文（结构一致由 test/learn-en.test.mjs 检查）。
+   课和论文精读有英文版就链英文页；还没翻的链回中文页，并标「In Chinese」 */
+const LEARN_RAW_EN = loadLearn(path.join(ROOT, "content/learn.en.json"));
+const SERIES_RAW_EN = loadSeries(path.join(ROOT, "content/tutorials.en.json"));
+const GLOSS_EN = loadGlossary(path.join(ROOT, "content/glossary.en.json"));
+const LEARN_EN_ON = LEARN_RAW_EN.goals.length > 0;
+const enLearnArticles = articles.filter(a => a.category === "tutorial" || a.category === "paper").map(a => articlesEn.find(x => x.slug === a.slug) || { ...a, _zh: true });
+const enHref = k => hasEn.has(k) ? `a/${k}.html` : `../a/${k}.html`;
+setLearnLang("en");
+const SERIES_EN = resolveSeries(SERIES_RAW_EN, { articles: enLearnArticles, minOf, hrefOf: enHref });
+const LEARN_EN = resolveLearn(LEARN_RAW_EN.goals, { articles: enLearnArticles, minOf, series: SERIES_EN, hrefOf: enHref });
+groupGoals(LEARN_EN, LEARN_RAW_EN.groups);
+setLearnLang("zh");
+const GLOSS_LINK_EN = glossLinker(GLOSS_EN);
+/* 「见《CLIP》精读」自动链到那一篇（scripts/lib/deep-dive-links.mjs）。英文页对照中文版同一处找名字；那一篇还没有英文版时链到中文页 */
+const DIVES = deepDiveNames(articles), ZH_BY_SLUG = new Map(articles.map(a => [a.slug, a]));
+const ddMiss = [];
+const withDives = (a, en) => linkDeepDives(a, { names: DIVES, lang: en ? "en" : "zh", zh: en ? ZH_BY_SLUG.get(a.slug) : null,
+  href: en ? k => hasEn.has(k) ? `${k}.html` : `../../a/${k}.html` : k => `${k}.html`, onMiss: m => { if (!en) ddMiss.push(`${a.slug} → 《${m.said}》`); } });
+{ const dir = path.join(SITE, "assets/plain"), fl = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  setPlainZh(fl.filter(f => f.endsWith(".svg") && !f.endsWith(".en.svg") && /[\u4e00-\u9fff]/.test(fs.readFileSync(path.join(dir, f), "utf8"))).map(f => f.slice(0, -4)), fl.filter(f => f.endsWith(".en.svg")).map(f => f.slice(0, -7))); }
+for (const m of glossaryProblems(GLOSS_EN, { articles })) console.warn(`概念小词典（英文）：${m}`);
+const lessonGoalEn = slug => { const s = SERIES_EN.find(x => x.lessons.some(l => l.slug === slug)); return s && LEARN_EN.find(g => g.k === s.learn); };
 const lessonGoal = slug => { const s = SERIES.find(x => x.lessons.some(l => l.slug === slug)); return s && LEARN.find(g => g.k === s.learn); };
 /* 不算新闻的栏目：只出现在自己的页面上，不进首页、专题、今日精选 */
 const NOT_NEWS = new Set(["paper", "tutorial", "pick"]);
@@ -126,7 +158,8 @@ const LANGS = {
 };
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
 /* 只有中文版的页面：灵感引擎 */
-const zhOnly = page => page === "ideas.html" || page === "glossary.html" || page.startsWith("i/") || page === "learn.html" || page.startsWith("l/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
+const LEARN_PAGE = page => page === "glossary.html" || page === "learn.html" || page.startsWith("l/");
+const zhOnly = page => (LEARN_PAGE(page) && !LEARN_EN_ON) || page === "ideas.html" || page.startsWith("i/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
@@ -159,8 +192,8 @@ function shareHtml(L, a, url, where) {
 }
 
 /* 静态资源加版本号（内容的短哈希）：改了样式或脚本，浏览器就不会拿缓存里的旧文件配新页面 */
-const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "quest.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
-const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|quest\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
+const ASSET_V = Object.fromEntries(["site.css", "themes/coss.css", "themes/jade.css", "cover-art.js", "logos.js", "app.js", "components.js", "ideas.css", "ideas.js", "learn.css", "learn.js", "skills.js", "quest.js", "weekly.css", "markets.js", "prices.js"].map(f => [f, crypto.createHash("sha1").update(fs.readFileSync(path.join(SITE, "assets", f))).digest("hex").slice(0, 8)]));
+const versioned = html => html.replace(/assets\/(site\.css|themes\/coss\.css|themes\/jade\.css|cover-art\.js|logos\.js|app\.js|components\.js|ideas\.css|ideas\.js|learn\.css|learn\.js|skills\.js|quest\.js|weekly\.css|markets\.js|prices\.js)(?=["'])/g, (m, f) => `assets/${f}?v=${ASSET_V[f]}`);
 function render(L, { page, depth, title, desc, bodyClass = "", main, data, ogType = "website", ogImage = OGIMAGE }) {
   const base = "../".repeat(depth + (L.dir ? 1 : 0)) || "./";
   const home = "../".repeat(depth) || "./";
@@ -198,7 +231,7 @@ function buildLang(L) {
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
   /* 搜索弹窗也要能搜到灵感和学习方向（只有中文版有这两个栏目），这里放一份精简的索引 */
-  const find = en ? null : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS.terms.map(t => ({ k: t.k, t: t.term, s: [t.en, ...(t.match || []), t.short].join(" ") })) };
+  const find = en ? (LEARN_EN_ON ? { learn: LEARN_EN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS_EN.terms.map(t => ({ k: t.k, t: t.term, s: [...(t.match || []), t.short].join(" ") })) } : null) : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS.terms.map(t => ({ k: t.k, t: t.term, s: [t.en, ...(t.match || []), t.short].join(" ") })) };
   const data = { articles: index, featured, today, topics, ...(find ? { find } : {}) };
   /* 文章索引单独成文件：每页只引用，不再内联（原来每页都带约 230 KB）。文件名带内容哈希，浏览器读过一次就一直用缓存 */
   const idxJs = `window.SITE_ARTICLES=${safeJson(index)};`;
@@ -215,22 +248,22 @@ function buildLang(L) {
     main: pricesPageHtml({ models: SIDE?.models || [], updated: SIDE?.updated || "", lang: L.lang }), data: { ...data, section: "prices" } });
   render(L, { page: "index.html", depth: 0, title: en ? `AI Explained · ${L.titleTail}` : `AI 解读 · ${SITE_NAME}`, desc: L.siteDesc, main: listingTpl.replace("<!--RAIL-->", rail), data });
 
-  /* 论文精读页：papers.html，上面是精读过的文章，下面是论文书单 */
+  /* 论文精读页：papers.html，最上面是最新一篇，接着是学习路线、论文书单，最下面按时间看全部 */
   const done = new Map(list.filter(a => a.category === "paper" && a.paper).map(a => [a.paper.arxiv || a.paper.url, a]));
   const libItems = LIBRARY.papers.map(p => ({ ...p, art: done.get(p.arxiv) || done.get(p.url) }));
   const libHtml = `<section class="wrap library" id="library">
-    <div class="lib-h"><h2>${en ? "Reading list" : "论文书单"}</h2><p>${en ? `${libItems.length} papers on our list · <b>${libItems.filter(p => p.art).length}</b> explained so far. We work through them one at a time, each explained in depth.` : `共 ${libItems.length} 篇 · 已精读 <b>${libItems.filter(p => p.art).length}</b> 篇。我们一篇一篇讲透，讲完的会出现在上面。`}</p></div>
+    <div class="lib-h"><h2>${en ? "Reading list" : "论文书单"}</h2><p>${en ? `${libItems.length} papers on our list · <b>${libItems.filter(p => p.art).length}</b> explained so far. We work through them one at a time, each explained in depth.` : `共 ${libItems.length} 篇 · 已精读 <b>${libItems.filter(p => p.art).length}</b> 篇。我们一篇一篇讲透，标着「已精读」的点开就能看。`}</p></div>
     ${LIBRARY.areas.map(ar => { const items = libItems.filter(p => p.area === ar.k); if (!items.length) return "";
       items.sort((x, y) => (!!y.art - !!x.art) || (x.year || 0) - (y.year || 0));
       return `<div class="lib-area"><h3>${esc(en ? ar.en : ar.zh)}<small>${items.length}</small></h3><ul>${items.map(p => {
         const name = en ? (p.name_en || p.name) : p.name, sub = p.title && p.title !== name ? p.title : "";
-        const meta = [p.org || p.author, p.year].filter(Boolean).join(" · ");
+        const meta = [en ? orgEn(p.org || p.author) : p.org || p.author, p.year].filter(Boolean).join(" · ");
         const extra = p.extra ? `<i class="lib-x" title="${en ? "Added to round out the curriculum" : "为体系化学习补充的论文"}">${en ? "added" : "补充"}</i>` : "";
         return `<li id="p-${esc(p.id)}" class="${p.art ? "done" : ""}">${p.art ? `<a href="a/${p.art.slug}.html">` : p.url ? `<a href="${esc(p.url)}" target="_blank" rel="noopener">` : "<div>"}<b>${esc(name)}${extra}</b>${sub ? `<span class="lib-t">${esc(sub)}</span>` : ""}<span class="lib-m">${esc(meta)}</span><em>${p.art ? (en ? "Read the deep dive →" : "已精读 →") : p.url ? (en ? "Coming up · original paper ↗" : "待精读 · 看原文 ↗") : (en ? "Coming up" : "待精读")}</em>${p.art || p.url ? "</a>" : "</div>"}</li>`; }).join("")}</ul></div>`; }).join("")}
   </section>`;
   /* 学习路线：几条按顺序读的主线，每条显示精读进度；书单是全集，路线是推荐的精读顺序 */
   const byId = new Map(libItems.map(p => [p.id, p]));
-  const NUM = "一二三四五六七八九十";
+  const NUM = "一 二 三 四 五 六 七 八 九 十 十一 十二 十三 十四 十五 十六 十七 十八 十九 二十 二十一 二十二 二十三 二十四 二十五 二十六 二十七 二十八 二十九 三十".split(" ");
   const trackIds = new Set((LIBRARY.tracks || []).flatMap(t => t.ids));
   const tracksHtml = (LIBRARY.tracks || []).length ? `<section class="wrap lpaths" id="paths">
     <div class="lib-h"><h2>${en ? "Learning paths" : "学习路线"}</h2><p>${en ? `${LIBRARY.tracks.length} paths through the field, each read in order · <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> of ${trackIds.size} papers explained so far. Deep dives follow these paths; the full reading list is below.` : `${LIBRARY.tracks.length} 条主线，每条按顺序读 · ${trackIds.size} 篇里已精读 <b>${[...trackIds].filter(id => byId.get(id)?.art).length}</b> 篇。精读按主线的顺序写，完整书单在下面。`}</p></div>
@@ -241,7 +274,7 @@ function buildLang(L) {
           return `<li class="${p.art ? "done" : ""}"><a href="${p.art ? `a/${p.art.slug}.html` : `#p-${esc(p.id)}`}"><i>${i + 1}</i><b>${esc(name)}</b><small>${esc(String(p.year || ""))}</small></a></li>`; }).join("")}</ol></div>`; }).join("")}
   </section>` : "";
   render(L, { page: "papers.html", depth: 0, title: en ? `Paper deep dives · ${L.titleTail}` : `论文精读 · ${SITE_NAME}`,
-    desc: en ? "The AI papers that matter, explained in depth and in plain language." : "把重要的 AI 论文讲透：有深度，也让普通人看得懂。", main: listingTpl + tracksHtml + libHtml, data: { ...data, section: "paper" } });
+    desc: en ? "The AI papers that matter, explained in depth and in plain language." : "把重要的 AI 论文讲透：有深度，也让普通人看得懂。", main: listingTpl.replace(ARCHIVE_RE, "") + tracksHtml + libHtml + `<div class="wrap">${listingTpl.match(ARCHIVE_RE)[1]}</div>`, data: { ...data, section: "paper" } });
 
   /* 精选好文页：picks.html，只有中文版。放值得精读的外部好文：原文题录 + 逐节转述 + 精读 */
   if (!en) render(L, { page: "picks.html", depth: 0, title: `精选好文 · ${SITE_NAME}`,
@@ -284,14 +317,14 @@ function buildLang(L) {
       disclose: `${a.essay ? `本文解读 ${esc(a.publisher)} 的个人文章，观点属于原作者，不是厂商发布。` : ""}本文由 AI 辅助撰写，依据上方列出的${a.essay ? "作者原文" : "一手来源"}，${nchk ? `文中 ${nchk} 个数字已逐条对照原文` : "关键数字已与原文核对"}${a.verified ? "，并经编辑通读" : ""}。如有出入，请以原文为准。<a href="../about.html#ai">关于我们的内容</a> · 发现错误？<a href="${esc(issueUrl("erratum", `勘误：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">提交勘误 ↗</a>${a.essay ? ` · 你是原文作者？<a href="${esc(issueUrl("author-request", `作者请求：${a.title}`, abs(L, `a/${a.slug}.html`)))}" target="_blank" rel="noopener">想修改或下线 ↗</a>` : ""}${CONTACT ? `，或写信到 <a href="mailto:${esc(CONTACT)}">${esc(CONTACT)}</a>` : ""}`
     };
     const main = `<article class="reader" id="reader">
-    ${a.category === "tutorial" ? (g => `<a href="../${g ? `l/${g.k}.html#course` : "learn.html"}" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to Learn by doing" : g ? `返回${esc(g.title)}` : "返回边做边学"}</a>`)(lessonGoal(a.slug)) : a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : a.category === "pick" ? `<a href="../picks.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to editor's picks" : "返回精选好文"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
+    ${a.category === "tutorial" ? (g => `<a href="../${g ? `l/${g.k}.html#course` : "learn.html"}" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? (g ? `Back to ${esc(g.title)}` : "Back to Learn by doing") : g ? `返回${esc(g.title)}` : "返回边做边学"}</a>`)(en ? lessonGoalEn(a.slug) : lessonGoal(a.slug)) : a.category === "paper" ? `<a href="../papers.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to paper deep dives" : "返回论文精读"}</a>` : a.category === "pick" ? `<a href="../picks.html" class="back"><svg class="i"><use href="#i-chev-l"/></svg>${en ? "Back to editor's picks" : "返回精选好文"}</a>` : `<a href="../index.html" class="back" data-home><svg class="i"><use href="#i-chev-l"/></svg>${T.back}</a>`}
     <div class="tags"><span class="tag">${esc(L.cat[a.category] || a.category)}</span>${a.essay ? `<a class="tag" href="../about.html#essay">${T.essay}</a>` : ""}${(NOT_NEWS.has(a.category) ? [] : a._topics).map(k => `<a class="tag tag-tp" href="../t/${k}.html">${esc(topics.find(t => t.k === k)?.name || k)}</a>`).join("")}${a.verified ? `<span class="verified"><svg class="i"><use href="#i-check"/></svg>${T.verified}</span>` : `<a class="muted" href="../about.html#ai">${T.ai}</a>`}${nchk ? `<a class="chk" href="../about.html#ai" title="${en ? "Each figure is matched against our archived copy of the source before publishing" : "发布前，每个数字都和存档的原文逐条比对过"}"><svg class="i"><use href="#i-check"/></svg>${esc(T.chk)}</a>` : ""}</div>
-    ${a.category === "tutorial" && !en ? `<link rel="stylesheet" href="../assets/learn.css">${questBarHtml(a.slug, SERIES, { goals: LEARN })}` : ""}
+    ${a.category === "tutorial" && (!en || LEARN_EN_ON) ? `<link rel="stylesheet" href="../${en ? "../" : ""}assets/learn.css">${en ? questBarHtml(a.slug, SERIES_EN, { goals: LEARN_EN, lang: "en" }) : questBarHtml(a.slug, SERIES, { goals: LEARN })}` : ""}
     <h1>${esc(a.title)}</h1>
     <div class="rmeta-row"><div class="rmeta"><span>${esc(T.pub)}</span>${T.src ? `<span>${esc(T.src)}</span>` : ""}<span>${esc(T.min)}</span><span>${esc(T.from)}</span></div>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "top")}</div>
-    ${renderArticleBody(a, { lang: L.lang, assets: en ? "../../assets/" : "../assets/", gloss: !en && (a.category === "tutorial" || a.category === "paper") ? GLOSS_LINK : null })}
-    ${pathNav(a)}${en ? "" : seriesNavHtml(a.slug, SERIES, { goals: LEARN }) + learnNavHtml(`a:${a.slug}`, LEARN)}
-    ${a.category === "tutorial" && !en ? `<script defer src="../assets/quest.js"></script>` : ""}
+    ${renderArticleBody(withDives(a, en), { lang: L.lang, assets: en ? "../../assets/" : "../assets/", gloss: a.category === "tutorial" || a.category === "paper" ? (en ? (LEARN_EN_ON && GLOSS_EN.terms.length ? GLOSS_LINK_EN : null) : GLOSS_LINK) : null })}
+    ${pathNav(a)}${en ? (LEARN_EN_ON ? (setLearnLang("en"), seriesNavHtml(a.slug, SERIES_EN, { goals: LEARN_EN, lang: "en" }) + learnNavHtml(`a:${a.slug}`, LEARN_EN) + (setLearnLang("zh"), "")) : "") : seriesNavHtml(a.slug, SERIES, { goals: LEARN }) + learnNavHtml(`a:${a.slug}`, LEARN)}
+    ${a.category === "tutorial" && (!en || LEARN_EN_ON) ? `<script defer src="../${en ? "../" : ""}assets/quest.js"></script>` : ""}
     <div class="share-end"><p>${en ? "Found this useful? Pass it on." : "觉得有用？转给需要的朋友。"}</p>${shareHtml(L, a, abs(L, `a/${a.slug}.html`), "end")}</div>
     <p class="md-tools">${en ? "Take it with you:" : "带走这篇："}<button class="linkish" data-md-copy="${esc(a.slug)}.md">${en ? "Copy as Markdown" : "复制 Markdown"}</button><a href="${esc(a.slug)}.md" download>${en ? "Download .md" : "下载 .md"}</a><span>${en ? "for your notes or your own AI" : "贴进笔记，或交给你自己的 AI"}</span></p>
     <aside class="disclose"><svg class="i"><use href="#i-info"/></svg><p>${T.disclose}</p></aside>
@@ -372,7 +405,7 @@ ${list.slice(0, 30).map(a => `<item><title>${esc(a.title)}</title><link>${abs(L,
 
 const TOPIC_KEYS = topicList(articles.filter(a => !NOT_NEWS.has(a.category)), "zh").map(t => t.k);
 const zh = buildLang(LANGS.zh);
-buildLang(LANGS.en);
+const en = buildLang(LANGS.en);
 
 /* 灵感引擎（content/ideas）：只有中文版。列表页 ideas.html，详情页 i/<id>.html */
 if (IDEAS.length) {
@@ -386,11 +419,21 @@ if (LEARN.length) {
   const doneArx = new Set(articles.filter(a => a.category === "paper" && a.paper).flatMap(a => [a.paper.arxiv, a.paper.url].filter(Boolean)));
   const libById = new Map((LIBRARY.papers || []).map(p => [p.id, p]));
   const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
-    return { k: t.k, zh: t.zh, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
+    return { k: t.k, zh: t.zh, en: t.en, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
   const ldata = { ...zh.data, section: "learn" };
-  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start }), data: ldata });
+  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start, tree: skillTreeHtml(SKILLS, LEARN, { groups: LEARN_RAW.groups }) }), data: ldata });
   for (const g of LEARN) render(LANGS.zh, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · 边做边学 · ${SITE_NAME}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN, groups: LEARN_RAW.groups }), data: ldata });
+  setFigLang("zh");
   if (GLOSS.terms.length) render(LANGS.zh, { page: "glossary.html", depth: 0, title: `概念小词典 · 边做边学 · ${SITE_NAME}`, desc: `看不懂的 AI 词，先来这里查：${GLOSS.terms.length} 个词，每个都有一句话解释、打个比方，和在哪一课学透。`, main: glossaryHtml(GLOSS, { articles }), data: ldata });
+  /* 英文版：同样三种页面，文字来自 *.en.json */
+  if (LEARN_EN_ON) {
+    const edata = { ...en.data, section: "learn" };
+    setLearnLang("en"); setFigLang("en");
+    render(LANGS.en, { page: "learn.html", depth: 0, title: `Learn by doing · ${LANGS.en.titleTail}`, desc: "What do you want to learn? Making images and video, coding with AI, putting AI to work… Each path starts with our own lessons, then official docs, open-source tutorials and paper deep dives we checked one by one. No news.", main: learnListing(LEARN_EN, { groups: LEARN_RAW_EN.groups, paperTracks, checked: LEARN_RAW_EN.checked, glossary: GLOSS_EN.terms.length, start: LEARN_RAW_EN.start, tree: skillTreeHtml(SKILLS_EN, LEARN_EN, { groups: LEARN_RAW_EN.groups, lang: "en" }) }), data: edata });
+    for (const g of LEARN_EN) render(LANGS.en, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · Learn by doing · ${LANGS.en.titleTail}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN_EN, groups: LEARN_RAW_EN.groups }), data: edata });
+    if (GLOSS_EN.terms.length) render(LANGS.en, { page: "glossary.html", depth: 0, title: `Glossary · Learn by doing · ${LANGS.en.titleTail}`, desc: `Stuck on an AI term? ${GLOSS_EN.terms.length} terms, each with a one-line definition, an everyday comparison, and the lesson that teaches it.`, main: glossaryHtml(GLOSS_EN, { articles: enLearnArticles, lang: "en", hrefOf: enHref }), data: edata });
+    setLearnLang("zh"); setFigLang("zh");
+  }
   fs.writeFileSync(path.join(DIST, "routes.html"), redirectHtml("learn.html", `边做边学 · ${SITE_NAME}`));
   fs.mkdirSync(path.join(DIST, "r"), { recursive: true });
   for (const [o, n] of Object.entries(OLD_ROUTES)) fs.writeFileSync(path.join(DIST, "r", `${o}.html`), redirectHtml(n ? `../l/${n}.html` : "../learn.html", `边做边学 · ${SITE_NAME}`));
@@ -418,6 +461,17 @@ fs.writeFileSync(path.join(DIST, "404.html"), fill(tpl, { ...Object.fromEntries(
   MAIN: `<article class="reader" id="reader"><h1>找不到这个页面 · Page not found</h1><p class="lede">链接可能写错了，或者文章已经改了地址。The link may be wrong, or the article has moved.</p><p class="body"><a href="${root404}index.html" data-home>回到 AI 解读首页</a> · <a href="${root404}en/index.html">English edition</a></p></article>`,
   DATAJS: `<script src="${root404}assets/data/${LANGS.zh.dataFile}"></script>`, DATA: safeJson((({ articles, ...rest }) => rest)(zh.data)) }));
 
+/* 下线的文章（status 不是 published）不出页面；写了 moved_to 的，旧网址跳到合并后的那一篇，已经分享出去的链接不会断 */
+for (const f of fs.existsSync(CONTENT) ? fs.readdirSync(CONTENT).filter(f => f.endsWith(".json")) : []) {
+  const a = readJson(path.join(CONTENT, f)), to = a?.moved_to && articles.find(x => x.slug === a.moved_to);
+  if (!to || a.status === "published") continue;
+  const msg = { "": "这篇已并入另一篇解读", "en/": "This article has moved" };
+  for (const dir of ["", "en/"]) {
+    fs.mkdirSync(path.join(DIST, dir, "a"), { recursive: true });
+    fs.writeFileSync(path.join(DIST, dir, "a", `${a.slug}.html`), redirectHtml(`${dir && !hasEn.has(to.slug) ? "../../a/" : ""}${to.slug}.html`, dir ? articlesEn.find(x => x.slug === to.slug)?.title || to.slug : to.title, msg[dir], dir ? "en" : "zh"));
+  }
+}
+
 /* sitemap.xml 和 robots.txt */
 const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers.html`], [`${SITE_URL}/en/papers.html`], [`${SITE_URL}/picks.html`], ...articles.map(a => [`${SITE_URL}/a/${a.slug}.html`, a._day]),
   [`${SITE_URL}/en/`], [`${SITE_URL}/en/about.html`], ...articlesEn.map(a => [`${SITE_URL}/en/a/${a.slug}.html`, a._day]),
@@ -426,6 +480,7 @@ const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers
   ...(IDEAS.length ? [[`${SITE_URL}/ideas.html`, IDEAS[0].date], ...IDEAS.map(it => [`${SITE_URL}/i/${it.id}.html`, it.date])] : []),
   ...(GLOSS.terms.length ? [[`${SITE_URL}/glossary.html`]] : []),
   ...(LEARN.length ? [[`${SITE_URL}/learn.html`], ...LEARN.map(g => [`${SITE_URL}/l/${g.k}.html`])] : []),
+  ...(LEARN_EN_ON ? [[`${SITE_URL}/en/learn.html`], [`${SITE_URL}/en/glossary.html`], ...LEARN_EN.map(g => [`${SITE_URL}/en/l/${g.k}.html`])] : []),
   ...(WEEKS.length ? [[`${SITE_URL}/weekly.html`], ...WEEKS.map(w => [`${SITE_URL}/w/${w.id}.html`])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -456,4 +511,5 @@ fs.writeFileSync(path.join(API, "ideas.json"), JSON.stringify({ version: 1, gene
 fs.writeFileSync(path.join(API, "index.json"), JSON.stringify({ version: 1, generated, site: SITE_NAME, url: SITE_URL,
   endpoints: { articles: `${SITE_URL}/api/v1/articles.json`, article: `${SITE_URL}/api/v1/articles/{slug}.json`, categories: `${SITE_URL}/api/v1/categories.json`, ideas: `${SITE_URL}/api/v1/ideas.json`, rss: `${SITE_URL}/rss.xml` } }));
 
+if (ddMiss.length) console.warn(`文中提到的精读没有对应的文章，没加链接：${[...new Set(ddMiss)].join("；")}`);
 console.log(`已生成 ${articles.length} 篇文章（英文版 ${articlesEn.length} 篇）、灵感引擎 ${IDEAS.length} 件→ ${path.relative(process.cwd(), DIST) || DIST}`);
