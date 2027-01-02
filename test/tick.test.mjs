@@ -1,45 +1,55 @@
-/* 定时触发：GitHub 定时任务不可靠，改由 Mac Studio 每半小时决定触发「抓取」还是「写稿」 */
+/* Mac Studio 按时触发「抓取」，以及灵感引擎往 data 分支推送时和「抓取」撞上的处理 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBusy, dueSlot, pickUrgent, decide } from "../scripts/lib/tick.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFile, execFileSync } from "node:child_process";
+import { shouldFetch } from "../scripts/tick.mjs";
+import { pushData } from "../scripts/lib/push-data.mjs";
 
-const now = new Date("2026-12-15T08:40:00Z");
-const slots = ["00:17", "04:17", "10:17", "12:17"];
-const cand = (o) => ({ id: "a", title: "Meet Skydive", tier: "official", score: 6.9, published: "2026-12-14T18:00:00Z", ...o });
+const now = Date.parse("2027-01-02T12:00:00Z");
+const run = (file, minAgo, status = "completed", conclusion = "success") => ({ name: file, path: `.github/workflows/${file}`, status, conclusion, created_at: new Date(now - minAgo * 60e3).toISOString() });
 
-test("data-writer 组里有排队或运行中的工作流就算忙；别的工作流不算", () => {
-  assert.equal(isBusy([{ path: ".github/workflows/fetch.yml", status: "queued" }]), true);
-  assert.equal(isBusy([{ path: ".github/workflows/draft.yml", status: "in_progress" }]), true);
-  assert.equal(isBusy([{ path: ".github/workflows/deploy.yml", status: "in_progress" }]), false);
-  assert.equal(isBusy([{ path: ".github/workflows/fetch.yml", status: "completed" }]), false);
+test("要不要触发抓取：到点才触发，写稿或抓取还在排队就等", () => {
+  assert.equal(shouldFetch([], { now }).go, true);
+  assert.equal(shouldFetch([run("fetch.yml", 29)], { now }).go, true);   /* 留了 5 分钟余量 */
+  assert.equal(shouldFetch([run("fetch.yml", 10)], { now }).go, false);
+  assert.equal(shouldFetch([run("fetch.yml", 10, "completed", "cancelled"), run("fetch.yml", 40)], { now }).go, true);   /* 被取消的不算抓过 */
+  assert.equal(shouldFetch([run("fetch.yml", 200), run("draft.yml", 20, "in_progress", null)], { now }).go, false);
+  assert.equal(shouldFetch([run("fetch.yml", 200), run("draft.yml", 2, "pending", null)], { now }).go, false);
+  assert.equal(shouldFetch([run("fetch.yml", 200), run("draft.yml", 240, "queued", null)], { now }).go, true);   /* 卡死三小时的不再等 */
+  assert.equal(shouldFetch([run("fetch.yml", 50)], { now, minutes: 60 }).go, false);
 });
 
-test("写稿时间点：到点且没触发过才触发；同一个点不重复；太久以前的不补", () => {
-  assert.equal(dueSlot(new Date("2026-12-15T04:20:00Z"), slots, null), "2026-12-15T04:17");
-  assert.equal(dueSlot(new Date("2026-12-15T04:50:00Z"), slots, "2026-12-15T04:17"), null);
-  assert.equal(dueSlot(new Date("2026-12-15T09:40:00Z"), slots, "2026-12-15T04:17"), null);   // 04:17 已过三小时以上
-  assert.equal(dueSlot(new Date("2026-12-15T00:30:00Z"), slots, "2026-12-14T12:17"), "2026-12-15T00:17");
-  assert.equal(dueSlot(new Date("2026-12-14T23:00:00Z"), slots, null), null);
+test("触发抓取：真的去叫一次；试运行不叫；缺权限时说清楚怎么办", async () => {
+  const http = await import("node:http");
+  const posts = []; let status = 204;
+  const srv = http.createServer((req, res) => {
+    if (req.method === "POST") { posts.push(req.url); res.statusCode = status; return res.end(); }
+    res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ workflow_runs: [] }));
+  });
+  await new Promise(r => srv.listen(0, "127.0.0.1", r));
+  const go = (...a) => new Promise(ok => execFile(process.execPath, ["scripts/tick.mjs", ...a], { env: { ...process.env, GH_TOKEN: "t", IDEAS_REPO: "a/b", GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, NO_PROXY: "127.0.0.1", no_proxy: "127.0.0.1" } }, (e, out) => ok([e?.code || 0, out])));
+  assert.match((await go("--dry-run"))[1], /会触发抓取/); assert.equal(posts.length, 0);
+  const r = await go(); assert.deepEqual([r[0], posts], [0, ["/repos/a/b/actions/workflows/fetch.yml/dispatches"]]); assert.match(r[1], /已触发抓取/);
+  status = 403; const bad = await go(); assert.equal(bad[0], 1); assert.match(bad[1], /没有 Actions 读写权限/);
+  srv.close();
 });
 
-test("紧急稿：只挑官方或一手、够分、新鲜、没写过没跳过没触发过的，取最高分", () => {
-  const c = [cand({ id: "low", score: 5.9 }), cand({ id: "media", tier: "media", score: 8 }), cand({ id: "old", published: "2026-12-10T00:00:00Z", score: 7.5 }), cand({ id: "a" }), cand({ id: "b", score: 7.1 })];
-  assert.equal(pickUrgent({ candidates: c, now }).id, "b");
-  assert.equal(pickUrgent({ candidates: c, drafted: ["b"], now }).id, "a");
-  assert.equal(pickUrgent({ candidates: c, drafted: ["b"], skipped: ["a"], now }), null);
-  assert.equal(pickUrgent({ candidates: c, dispatched: ["a", "b"], now }), null);
-});
-
-test("一轮的决定：忙就等 → 紧急稿 → 写稿时间点 → 定时抓取", () => {
-  const data = { candidates: [cand({})], drafted: [], skipped: [] };
-  const cfg = { slots, urgentScore: 6.5, fetchMinutes: 30 };
-  assert.equal(decide({ now, runs: [{ path: ".github/workflows/fetch.yml", status: "in_progress" }], data, cfg }).action, "none");
-  const u = decide({ now, data, cfg });
-  assert.deepEqual([u.action, u.inputs, u.state.dispatched], ["draft", { id: "a" }, ["a"]]);
-  const again = decide({ now, data, cfg, state: u.state });
-  assert.equal(again.action, "fetch");
-  const slot = decide({ now: new Date("2026-12-15T10:20:00Z"), data, cfg, state: again.state });
-  assert.deepEqual([slot.action, slot.state.lastSlot], ["draft", "2026-12-15T10:17"]);
-  const quiet = decide({ now: new Date("2026-12-15T08:50:00Z"), data, cfg, state: again.state });
-  assert.equal(quiet.action, "none");
+test("推 data 分支：写稿期间「抓取」也推过，先接上再推，两边的改动都在", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "push-")), git = (cwd, ...a) => execFileSync("git", a, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git(d, "init", "-q", "--bare", "-b", "data", "o.git");
+  const clone = n => { git(d, "clone", "-q", "o.git", n); const p = path.join(d, n); git(p, "config", "user.name", "t"); git(p, "config", "user.email", "t@t"); git(p, "checkout", "-q", "-B", "data"); return p; };
+  const a = clone("a"); fs.writeFileSync(path.join(a, "items.json"), "1"); git(a, "add", "-A"); git(a, "commit", "-qm", "1"); git(a, "push", "-q", "origin", "data");
+  const mac = path.join(d, "mac"); git(d, "clone", "-q", "o.git", "mac"); git(mac, "config", "user.name", "m"); git(mac, "config", "user.email", "m@m");
+  fs.writeFileSync(path.join(a, "items.json"), "2"); git(a, "commit", "-qam", "抓取"); git(a, "push", "-q", "origin", "data");
+  fs.writeFileSync(path.join(mac, "seen.json"), "{}");
+  assert.equal(pushData(mac, "ideas", ["seen.json"], { wait: 0 }), true);
+  git(a, "pull", "-q", "origin", "data");
+  assert.equal(fs.readFileSync(path.join(a, "items.json"), "utf8"), "2"); assert.ok(fs.existsSync(path.join(a, "seen.json")));
+  assert.equal(pushData(mac, "没有改动", ["seen.json"], { wait: 0 }), false);
+  fs.writeFileSync(path.join(mac, "seen.json"), "{1}"); git(mac, "remote", "set-url", "origin", path.join(d, "没有这个仓库"));
+  assert.throws(() => pushData(mac, "x", ["seen.json"], { wait: 0 }), /推送 data 分支失败/);
+  fs.rmSync(d, { recursive: true });
 });

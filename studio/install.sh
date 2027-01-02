@@ -75,7 +75,7 @@ else
   echo "  用的不是 Ollama（${LOCAL_LLM_URL}），跳过下载"
 fi
 
-say "6/6 每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 自动运行（launchd）"
+say "6/6 定时任务（launchd）：每天 ${RUN_HOUR}:$(printf %02d "$RUN_MINUTE") 跑灵感引擎，按时触发新闻抓取"
 mkdir -p "$HOME/Library/LaunchAgents"
 cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -94,6 +94,33 @@ EOF
 launchctl bootout "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "  已登记定时任务 $LABEL"
+
+# 按时触发网站的「抓取」：GitHub 自带的定时任务常被推迟，由这台电脑来叫（studio/tick.sh）
+TICK_LABEL="ai.lyrajade.tick"
+TICK_PLIST="$HOME/Library/LaunchAgents/$TICK_LABEL.plist"
+TICK_MIN="${TICK_MINUTES:-30}"
+launchctl bootout "gui/$(id -u)/$TICK_LABEL" >/dev/null 2>&1 || true
+if [ "${TICK_ON:-on}" = "on" ]; then
+  cat > "$TICK_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$TICK_LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$BASE/repo/studio/tick.sh</string></array>
+  <key>StartInterval</key><integer>$((TICK_MIN * 60))</integer>
+  <key>StandardOutPath</key><string>$BASE/logs/launchd.log</string>
+  <key>StandardErrorPath</key><string>$BASE/logs/launchd.log</string>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+EOF
+  launchctl bootstrap "gui/$(id -u)" "$TICK_PLIST"
+  echo "  已登记定时触发 ${TICK_LABEL}：每 ${TICK_MIN} 分钟叫一次「抓取」"
+else
+  rm -f "$TICK_PLIST"
+  echo "  TICK_ON 不是 on，不登记定时触发"
+fi
 
 cat <<EOF
 

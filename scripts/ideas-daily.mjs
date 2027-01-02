@@ -23,6 +23,7 @@ import { screenLeads, localReady } from "./lib/local-llm.mjs";
 import { prepareCover, listMedia, pickMedia, r2Ready } from "./lib/idea-media.mjs";
 import { IDEA_SCHEMA, normalizeIdea } from "./lib/idea-schema.mjs";
 import { validateIdea } from "./lib/validate-idea.mjs";
+import { pushData } from "./lib/push-data.mjs";
 
 const argv = process.argv.slice(2);
 const flag = f => argv.includes(f);
@@ -190,11 +191,10 @@ async function main() {
   if (dry) { log("  试运行：文件已写到 content/ideas 和 data/，没有推送"); return; }
 
   /* 4. 推 data（原文存档和去重记录）*/
-  git(["add", "sources", "ideas/seen.json"], DATA);
-  if (git(["status", "--porcelain"], DATA)) {
-    git(["commit", "-q", "-m", `ideas: ${today} 线索记录和原文存档`], DATA);
-    git(["push", "-q", "origin", "HEAD:data"], DATA);
-  }
+  /* 推不上去也照样开 PR：稿子已经写好了，不能因为存档没推成就丢掉 */
+  let dataNote = "";
+  try { pushData(DATA, `ideas: ${today} 线索记录和原文存档`, ["sources", "ideas/seen.json"]); }
+  catch (e) { log(`  ⚠ ${e.message}`); dataNote = "\n\n⚠ 原文存档没能推到 data 分支，这次的数字没法自动回查，合并前请人工核对。"; }
   if (!written.length) { log("  今天没有写出合格的条目，不开 PR"); return; }
 
   /* 5. 条目开分支和 PR */
@@ -204,7 +204,7 @@ async function main() {
   git(["commit", "-q", "-m", `灵感引擎：${today} 收录 ${written.length} 件`]);
   git(["push", "-q", "-u", "origin", branch]);
   const url = await openPr(branch, `灵感引擎：${today} 收录 ${written.length} 件`,
-    `Mac Studio 上的灵感引擎流水线自动生成。每件都回到原始出处写成，数字已对照存档原文。\n\n${notes.join("\n")}\n\n合并后自动上线。不想要哪件，在这个分支里删掉对应的 JSON 再合并。`);
+    `Mac Studio 上的灵感引擎流水线自动生成。每件都回到原始出处写成，数字已对照存档原文。\n\n${notes.join("\n")}${dataNote}\n\n合并后自动上线。不想要哪件，在这个分支里删掉对应的 JSON 再合并。`);
   git(["checkout", "-q", "main"]);
   log(`  PR：${url}`);
 }

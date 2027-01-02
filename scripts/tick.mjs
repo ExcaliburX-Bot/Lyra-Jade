@@ -1,64 +1,47 @@
-/* 定时触发「抓取」和「写稿」，代替不可靠的 GitHub 定时任务。由 Mac Studio 的 studio/tick.sh 每半小时调一次。
-   用法：GH_TOKEN=… node scripts/tick.mjs             看一眼、需要时触发一个工作流
-         GH_TOKEN=… node scripts/tick.mjs --dry-run   只打印这一轮会做什么，不触发、不改状态
-   令牌需要 Lyra-Jade 仓库的 Actions 读写和 Contents 只读。
-   配置（环境变量，studio/config.env 里改）：
-     TICK_STATE           状态文件，默认 ~/LyraJadeStudio/tick-state.json
-     TICK_FETCH_MINUTES   多久抓一次，默认 30
-     TICK_DRAFT_SLOTS     写稿时间点（UTC），默认 00:17,04:17,10:17,12:17（北京时间 8:17、12:17、18:17、20:17）
-     TICK_DRAFT_TOP       每个时间点写几篇；不填就用仓库变量 WG_DRAFT_TOP
-     TICK_URGENT_SCORE    官方或一手候选达到这个分数就立刻单独写，默认 6.5；填 0 关闭 */
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { decide, DATA_WRITERS } from "./lib/tick.mjs";
+#!/usr/bin/env node
+/* 按时触发「抓取」。GitHub 自带的定时任务常被推迟：「抓取」排的是每 30 分钟一次，实际一天只跑 4 次左右。
+   Mac Studio 每 30 分钟运行一次 studio/tick.sh，离上次抓取够久就用 GitHub 接口触发一次。
+   只触发「抓取」。写不写稿由 draft-catchup.yml 在抓取跑完后判断（离上次写稿满 5 小时、避开高峰），不会因为抓得勤就多写。
+   用法：GH_TOKEN=… node scripts/tick.mjs [--dry-run]     --dry-run 只说这一轮会不会触发
+   令牌要有 Lyra-Jade 仓库的 Actions 读写权限。配置：TICK_MINUTES（多久抓一次，默认 30） */
+import { pathToFileURL } from "node:url";
 
-const REPO = process.env.IDEAS_REPO || "ExcaliburX-Bot/Lyra-Jade";
-const DRY = process.argv.includes("--dry-run");
-const TOKEN = process.env.GH_TOKEN;
-const STATE = process.env.TICK_STATE || path.join(os.homedir(), "LyraJadeStudio", "tick-state.json");
-const API = `https://api.github.com/repos/${REPO}`;
-const log = (...a) => console.log(new Date().toISOString(), ...a);
+/* 这几个工作流共用 data-writer 并发组。GitHub 每组只留一个排队的，新来的会把它挤掉；
+   「写稿」在排队时再触发「抓取」，那次写稿就没了。所以有一个没跑完就等下一轮 */
+export const DATA_WRITERS = ["fetch.yml", "draft.yml", "xwatch.yml"];
+const STUCK = 3 * 3600e3;   /* 三小时还没结束的当作卡死，不再等它 */
 
-if (!TOKEN) { log("没有 GH_TOKEN，跳过"); process.exit(1); }
-
-async function gh(p, opt = {}) {
-  const r = await fetch(API + p, { ...opt, headers: { Authorization: `Bearer ${TOKEN}`, Accept: opt.accept || "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
-  if (!r.ok) throw new Error(`${opt.method || "GET"} ${p} → HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
-  return r.status === 204 ? null : opt.accept?.includes("raw") ? r.text() : r.json();
+export function shouldFetch(runs, { now = Date.now(), minutes = 30 } = {}) {
+  const is = (r, f) => String(r.path || "").split("@")[0].endsWith(`/${f}`), at = r => Date.parse(r.created_at);
+  const busy = runs.find(r => r.status !== "completed" && now - at(r) < STUCK && DATA_WRITERS.some(f => is(r, f)));
+  if (busy) return { go: false, why: `「${busy.name}」还没跑完，等下一轮` };
+  const last = Math.max(0, ...runs.filter(r => is(r, "fetch.yml") && r.conclusion !== "cancelled").map(at));
+  const ago = Math.floor((now - last) / 60e3);
+  if (last && ago < minutes - 5) return { go: false, why: `${ago} 分钟前刚抓过` };   /* 留 5 分钟余量：两次之间差几秒不算没到点 */
+  return { go: true, why: last ? `离上次抓取 ${ago} 分钟` : "没有抓取记录" };
 }
 
-/* data 分支上的文件，直接从接口读，不碰本机检出（每日流水线会重置那份检出） */
-async function dataJson(file, fallback) {
-  try { return JSON.parse(await gh(`/contents/${file}?ref=data`, { accept: "application/vnd.github.raw+json" })); }
-  catch (e) { log(`读不到 data/${file}：${e.message}`); return fallback; }
-}
-
-async function activeRuns() {
-  const out = [];
-  for (const status of ["queued", "in_progress", "waiting", "pending", "requested"]) {
-    const j = await gh(`/actions/runs?status=${status}&per_page=50`);
-    out.push(...(j.workflow_runs || []).filter(r => DATA_WRITERS.some(w => String(r.path || "").endsWith(`/${w}`))));
+async function main() {
+  const repo = process.env.IDEAS_REPO || "ExcaliburX-Bot/Lyra-Jade", token = process.env.GH_TOKEN;
+  const log = m => console.log(`${new Date().toISOString().slice(0, 16)}Z ${m}`);
+  if (!token) { log("没有 GH_TOKEN，先运行 studio/secrets.sh GH_TOKEN"); process.exit(1); }
+  const gh = async (p, opt = {}) => {
+    const r = await fetch(`${process.env.GITHUB_API_URL || "https://api.github.com"}/repos/${repo}/actions/workflows/${p}`, { ...opt, signal: AbortSignal.timeout(30_000),
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Lyra-Jade-tick" } });
+    if (!r.ok) throw Object.assign(new Error(`${p} 返回 ${r.status}`), { status: r.status });
+    return r.status === 204 ? null : r.json();
+  };
+  const runs = (await Promise.all(DATA_WRITERS.map(f => gh(`${f}/runs?per_page=10`)))).flatMap(j => j.workflow_runs || []);
+  const d = shouldFetch(runs, { minutes: Number(process.env.TICK_MINUTES) || 30 });
+  if (!d.go || process.argv.includes("--dry-run")) return log(`${d.go ? "会触发抓取" : "不触发"}：${d.why}`);
+  try { await gh("fetch.yml/dispatches", { method: "POST", body: JSON.stringify({ ref: "main" }) }); }
+  catch (e) {
+    if (e.status === 403 || e.status === 404) throw new Error(`令牌没有 Actions 读写权限（${e.status}），按 studio/README.md「升级」第 1 步加上`);
+    throw e;
   }
-  return out;
+  log(`已触发抓取：${d.why}`);
 }
 
-const state = (() => { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch { return {}; } })();
-const cfg = {
-  fetchMinutes: Number(process.env.TICK_FETCH_MINUTES || 30),
-  slots: (process.env.TICK_DRAFT_SLOTS || "00:17,04:17,10:17,12:17").split(",").map(s => s.trim()).filter(Boolean),
-  top: process.env.TICK_DRAFT_TOP || "",
-  urgentScore: process.env.TICK_URGENT_SCORE === "0" ? Infinity : Number(process.env.TICK_URGENT_SCORE || 6.5),
-};
-
-const runs = await activeRuns();
-const [candidates, drafted, skip] = await Promise.all([dataJson("candidates.json", []), dataJson("drafted.json", []), dataJson("skip.json", [])]);
-const d = decide({ now: new Date(), runs, state, cfg, data: { candidates, drafted, skipped: skip.map(s => s.id) } });
-log(`${d.action}：${d.reason}${Object.keys(d.inputs || {}).length ? " " + JSON.stringify(d.inputs) : ""}`);
-if (DRY || d.action === "none") process.exit(0);
-
-const wf = d.action === "fetch" ? "fetch.yml" : "draft.yml";
-await gh(`/actions/workflows/${wf}/dispatches`, { method: "POST", body: JSON.stringify({ ref: "main", ...(Object.keys(d.inputs).length ? { inputs: d.inputs } : {}) }) });
-fs.mkdirSync(path.dirname(STATE), { recursive: true });
-fs.writeFileSync(STATE, JSON.stringify(d.state, null, 2));
-log(`已触发 ${wf}`);
+if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+  main().catch(e => { console.log(`${new Date().toISOString().slice(0, 16)}Z 出错：${e.message}`); process.exit(1); });
+}

@@ -6,6 +6,7 @@
 
 - 仓库：`ExcaliburX-Bot/Lyra-Jade`（公开）
 - 安装位置：`~/LyraJadeStudio`
+- 它还每 30 分钟叫一次网站的新闻抓取（`ai.lyrajade.tick`），不花钱
 - 更细的说明：`~/LyraJadeStudio/repo/studio/README.md`（装完才有）
 
 ## 先看：哪些事不能做
@@ -94,8 +95,8 @@ tail -40 ~/LyraJadeStudio/logs/ideas-$(date +%F).log
 
 > 请你自己做这三件事，密钥不要发给我：
 >
-> 1. **建 GitHub 令牌：** 打开这个链接，名称、有效期和权限都已经填好：https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write
->    你只要把 Repository access 改成 **Only select repositories → Lyra-Jade**，看一眼 Resource owner 是不是 ExcaliburX-Bot、权限是不是 Contents 和 Pull requests 都为 Read and write，再点 Generate token，复制下来。
+> 1. **建 GitHub 令牌：** 打开这个链接，名称、有效期和权限都已经填好：https://github.com/settings/personal-access-tokens/new?name=lyra-jade-studio&description=Mac+Studio+daily+pipeline&target_name=ExcaliburX-Bot&expires_in=365&contents=write&pull_requests=write&actions=write
+>    你只要把 Repository access 改成 **Only select repositories → Lyra-Jade**，看一眼 Resource owner 是不是 ExcaliburX-Bot、权限是不是 Contents、Pull requests 和 Actions 都为 Read and write，再点 Generate token，复制下来。
 > 2. **准备写稿模型的密钥：** DeepSeek、xAI（Grok）、Anthropic（Claude）选一家。网站现在用的是 DeepSeek，在 https://platform.deepseek.com/api_keys 新建一个。
 > 3. **存进钥匙串：** 打开「终端」，运行 `bash ~/LyraJadeStudio/repo/studio/secrets.sh GH_TOKEN DEEPSEEK_API_KEY`（选了别家，就把后一个换成 `XAI_API_KEY` 或 `ANTHROPIC_API_KEY`）。它只问这两项：每项输入 `y`，再粘贴两遍。粘贴时屏幕上不显示，是正常的。
 >
@@ -155,6 +156,14 @@ tail -30 ~/LyraJadeStudio/logs/ideas-$(date +%F).log
 
 用户不想现在跑也没关系，明天 7:20 会自动跑。
 
+再看一眼新闻抓取的定时触发：
+
+```bash
+bash ~/LyraJadeStudio/repo/studio/tick.sh; tail -3 ~/LyraJadeStudio/logs/tick-$(date +%Y-%m).log
+```
+
+最后一行是「已触发抓取」或「不触发：… 分钟前刚抓过」就对了。写着「令牌没有 Actions 读写权限」，请用户按 README 的「升级」第 1 步给令牌加上权限，令牌的值不变，不用重新存。
+
 ## 第 10 步：请用户改两处系统设置
 
 > - 系统设置 → 能耗：打开「显示器关闭时防止自动进入睡眠」和「断电后自动启动」。
@@ -185,4 +194,4 @@ tail -30 ~/LyraJadeStudio/logs/ideas-$(date +%F).log
 | 日志写着「上一次还没跑完，跳过」 | 先看是不是真的还在跑：`pgrep -fl ideas-daily`。没有在跑，就 `rmdir ~/LyraJadeStudio/.run.lock` |
 | 钥匙串弹窗要求允许访问 | 请用户点「始终允许」 |
 
-停用：`launchctl bootout "gui/$(id -u)/ai.lyrajade.ideas"`。恢复：重新运行安装命令。
+停用：`launchctl bootout "gui/$(id -u)/ai.lyrajade.ideas"`，新闻抓取那项是 `ai.lyrajade.tick`。恢复：重新运行安装命令。
