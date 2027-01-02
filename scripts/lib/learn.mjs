@@ -187,7 +187,7 @@ const no = n => String(n).padStart(2, "0");
 const counts = g => [g.nLessons ? U.nLes(g.nLessons) : "", g.nRes ? U.nRes(g.nRes) : ""].filter(Boolean).join(" · ");
 const refs = g => esc(g.flat.map(x => x.key).join(" "));
 
-export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0, start = null, tree = "" } = {}) {
+export function listingHtml(goals, { groups = [], paperTracks = [], checked = "", glossary = 0, courses = 0, start = null, tree = "" } = {}) {
   const G = groupGoals(goals, groups);
   const nRes = goals.reduce((s, g) => s + g.nRes, 0), nLes = goals.reduce((s, g) => s + g.nLessons, 0);
   const series = goals.flatMap(g => g.course.map(s => ({ s, g })));
@@ -200,6 +200,7 @@ export function listingHtml(goals, { groups = [], paperTracks = [], checked = ""
     ${tree ? `<a class="sk-jump" href="#skills">${U.toTree}</a>` : ""}
   </header>
   ${glossary ? `<a class="lr-gl" href="glossary.html"><b>${U.gloss}</b><span>${U.glossDesc}</span><em>${U.glossN(glossary)}</em></a>` : ""}
+  ${courses ? `<a class="lr-gl" href="courses.html"><b>在线课程</b><span>想跟一门完整的课？大学和公司办的免费好课，每门都写清楚先点哪里、怎么上</span><em>${courses} 门 →</em></a>` : ""}
   ${start?.steps?.length ? startHtml(start, goals) : ""}
   ${tree}
   <div class="lr-resume" data-resume hidden><span class="lr-resume-i" aria-hidden="true">★</span><div><b data-resume-t></b><small data-resume-s></small></div><a class="btn lr-next" data-resume-go href="#">${U.resume}</a></div>

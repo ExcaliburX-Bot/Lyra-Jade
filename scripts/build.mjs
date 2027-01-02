@@ -22,6 +22,7 @@ import { loadSeries, resolveSeries, seriesProblems, seriesNavHtml, questBarHtml 
 import { loadGlossary, glossaryProblems, glossLinker, glossaryHtml } from "./lib/glossary.mjs";
 import { deepDiveNames, linkDeepDives } from "./lib/deep-dive-links.mjs";
 import { loadSkills, skillProblems, skillTreeHtml } from "./lib/skills.mjs";
+import { loadCourses, courseProblems, coursesListing, courseDetail } from "./lib/courses.mjs";
 import { setLearnLang, startProblems, loadLearn, resolveLearn, learnProblems, groupGoals, listingHtml as learnListing, detailHtml as learnDetail, learnNavHtml, redirectHtml, tutorialsRedirectHtml, OLD_ROUTES } from "./lib/learn.mjs";
 import { loadIdeas, listingHtml as ideasListing, detailHtml as ideaDetail, ideaIndex } from "./lib/ideas.mjs";
 import { railHtml } from "./lib/rail.mjs";
@@ -108,6 +109,9 @@ const LEARN_RAW = loadLearn(path.join(ROOT, "content/learn.json"));
 const LEARN = resolveLearn(LEARN_RAW.goals, { articles, minOf, series: SERIES });
 groupGoals(LEARN, LEARN_RAW.groups);   /* 给每个方向编上目录里的序号 */
 for (const m of learnProblems(LEARN_RAW.goals, { articles, groups: LEARN_RAW.groups, series: SERIES_RAW })) console.warn(`边做边学：${m}`);
+/* 在线课程（content/courses.json）：别人办的免费课，加上我们写的「怎么上」。只有中文版，见 scripts/lib/courses.mjs */
+const COURSES = loadCourses(path.join(ROOT, "content/courses.json"));
+for (const m of courseProblems(COURSES, { articles, goals: LEARN_RAW.goals })) console.warn(`在线课程：${m}`);
 /* 概念小词典（content/glossary.json）：glossary.html，课程和论文精读正文里的词自动链过去 */
 const GLOSS = loadGlossary(path.join(ROOT, "content/glossary.json"));
 for (const m of glossaryProblems(GLOSS, { articles })) console.warn(`概念小词典：${m}`);
@@ -159,7 +163,7 @@ const LANGS = {
 const abs = (L, p) => `${SITE_URL}/${L.dir}${p}`.replace(/\/index\.html$/, "/");
 /* 只有中文版的页面：灵感引擎 */
 const LEARN_PAGE = page => page === "glossary.html" || page === "learn.html" || page.startsWith("l/");
-const zhOnly = page => (LEARN_PAGE(page) && !LEARN_EN_ON) || page === "ideas.html" || page.startsWith("i/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
+const zhOnly = page => (LEARN_PAGE(page) && !LEARN_EN_ON) || page === "ideas.html" || page.startsWith("i/") || page === "courses.html" || page.startsWith("c/") || page === "tutorials.html" || page === "weekly.html" || page.startsWith("w/");
 /* 同一页面在另一种语言里的地址（相对当前页面）；另一边没有这篇时退回那边的首页 */
 function alt(L, depth, page) {
   const up = "../".repeat(depth);
@@ -231,7 +235,7 @@ function buildLang(L) {
   /* 专题：两种语言用同一组（按中文版定），英文的篇数按英文版算 */
   const topics = topicList(news, L.lang, { keys: TOPIC_KEYS });
   /* 搜索弹窗也要能搜到灵感和学习方向（只有中文版有这两个栏目），这里放一份精简的索引 */
-  const find = en ? (LEARN_EN_ON ? { learn: LEARN_EN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS_EN.terms.map(t => ({ k: t.k, t: t.term, s: [...(t.match || []), t.short].join(" ") })) } : null) : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS.terms.map(t => ({ k: t.k, t: t.term, s: [t.en, ...(t.match || []), t.short].join(" ") })) };
+  const find = en ? (LEARN_EN_ON ? { learn: LEARN_EN.map(g => ({ k: g.k, t: g.title, s: g.goal })), terms: GLOSS_EN.terms.map(t => ({ k: t.k, t: t.term, s: [...(t.match || []), t.short].join(" ") })) } : null) : { ideas: IDEAS.map(it => ({ id: it.id, t: it.title, s: it.summary, b: it.band })), learn: LEARN.map(g => ({ k: g.k, t: g.title, s: g.goal })), courses: COURSES.courses.map(c => ({ k: c.k, t: c.zh, s: [c.name, c.by, c.get].join(" ") })), terms: GLOSS.terms.map(t => ({ k: t.k, t: t.term, s: [t.en, ...(t.match || []), t.short].join(" ") })) };
   const data = { articles: index, featured, today, topics, ...(find ? { find } : {}) };
   /* 文章索引单独成文件：每页只引用，不再内联（原来每页都带约 230 KB）。文件名带内容哈希，浏览器读过一次就一直用缓存 */
   const idxJs = `window.SITE_ARTICLES=${safeJson(index)};`;
@@ -421,7 +425,7 @@ if (LEARN.length) {
   const paperTracks = (LIBRARY.tracks || []).map(t => { const ps = t.ids.map(id => libById.get(id)).filter(Boolean);
     return { k: t.k, zh: t.zh, en: t.en, n: ps.length, done: ps.filter(p => doneArx.has(p.arxiv) || doneArx.has(p.url)).length }; });
   const ldata = { ...zh.data, section: "learn" };
-  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, start: LEARN_RAW.start, tree: skillTreeHtml(SKILLS, LEARN, { groups: LEARN_RAW.groups }) }), data: ldata });
+  render(LANGS.zh, { page: "learn.html", depth: 0, title: `边做边学 · ${SITE_NAME}`, desc: "想学什么？做图、做视频、写代码、让 Agent 干活……每个方向先是我们自己写的课，再是逐份核对过的官方文档、开源教程和论文精读，不放新闻。", main: learnListing(LEARN, { groups: LEARN_RAW.groups, paperTracks, checked: LEARN_RAW.checked, glossary: GLOSS.terms.length, courses: COURSES.courses.length, start: LEARN_RAW.start, tree: skillTreeHtml(SKILLS, LEARN, { groups: LEARN_RAW.groups }) }), data: ldata });
   for (const g of LEARN) render(LANGS.zh, { page: `l/${g.k}.html`, depth: 1, title: `${esc(g.title)} · 边做边学 · ${SITE_NAME}`, desc: esc(g.goal), bodyClass: "reading", main: learnDetail(g, { goals: LEARN, groups: LEARN_RAW.groups }), data: ldata });
   setFigLang("zh");
   if (GLOSS.terms.length) render(LANGS.zh, { page: "glossary.html", depth: 0, title: `概念小词典 · 边做边学 · ${SITE_NAME}`, desc: `看不懂的 AI 词，先来这里查：${GLOSS.terms.length} 个词，每个都有一句话解释、打个比方，和在哪一课学透。`, main: glossaryHtml(GLOSS, { articles }), data: ldata });
@@ -437,6 +441,13 @@ if (LEARN.length) {
   fs.writeFileSync(path.join(DIST, "routes.html"), redirectHtml("learn.html", `边做边学 · ${SITE_NAME}`));
   fs.mkdirSync(path.join(DIST, "r"), { recursive: true });
   for (const [o, n] of Object.entries(OLD_ROUTES)) fs.writeFileSync(path.join(DIST, "r", `${o}.html`), redirectHtml(n ? `../l/${n}.html` : "../learn.html", `边做边学 · ${SITE_NAME}`));
+}
+
+/* 在线课程：总览 courses.html，一门课一页 c/<k>.html；只有中文版 */
+if (COURSES.courses.length) {
+  const cdata = { ...zh.data, section: "courses" };
+  render(LANGS.zh, { page: "courses.html", depth: 0, title: `在线课程：免费的好课，和怎么上 · ${SITE_NAME}`, desc: `${COURSES.courses.length} 门免费的 AI 课，每一门都写清楚：打开以后先点哪里、一堂课怎么上、一个星期学多少、卡住了怎么办。`, main: coursesListing(COURSES), data: cdata });
+  for (const c of COURSES.courses) render(LANGS.zh, { page: `c/${c.k}.html`, depth: 1, title: `${esc(c.zh)}：怎么上 · 在线课程 · ${SITE_NAME}`, desc: esc(c.get), bodyClass: "reading", main: courseDetail(c, COURSES, { articles, goals: LEARN_RAW.goals }), data: cdata });
 }
 
 /* 原来的教程总览 tutorials.html：教程已并入边做边学，改成跳转页（带 #系列 的旧链接跳到对应方向的课程区） */
@@ -481,6 +492,7 @@ const urls = [[`${SITE_URL}/`], [`${SITE_URL}/about.html`], [`${SITE_URL}/papers
   ...(GLOSS.terms.length ? [[`${SITE_URL}/glossary.html`]] : []),
   ...(LEARN.length ? [[`${SITE_URL}/learn.html`], ...LEARN.map(g => [`${SITE_URL}/l/${g.k}.html`])] : []),
   ...(LEARN_EN_ON ? [[`${SITE_URL}/en/learn.html`], [`${SITE_URL}/en/glossary.html`], ...LEARN_EN.map(g => [`${SITE_URL}/en/l/${g.k}.html`])] : []),
+  ...(COURSES.courses.length ? [[`${SITE_URL}/courses.html`, COURSES.checked], ...COURSES.courses.map(c => [`${SITE_URL}/c/${c.k}.html`, c.checked])] : []),
   ...(WEEKS.length ? [[`${SITE_URL}/weekly.html`], ...WEEKS.map(w => [`${SITE_URL}/w/${w.id}.html`])] : [])];
 fs.writeFileSync(path.join(DIST, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
