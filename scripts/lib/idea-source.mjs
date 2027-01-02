@@ -14,20 +14,30 @@ export const MAX_TEXT = 40_000;
 
 export const repoOf = url => { const m = String(url).match(GH_REPO_RE); return m ? `${m[1]}/${m[2].replace(/\.git$/, "")}` : null; };
 
-/* README 里的演示画面：视频优先，其次动图、图片；相对路径换成 raw 地址；跳过徽章 */
+/* README 里的演示画面：视频优先，其次动图、图片；相对路径换成 raw 地址；跳过徽章。
+   alt（图片说明）和 under（在哪个小标题下面）一起记下来，写稿模型靠它们挑封面：
+   同一个仓库常放着好几代模型的图，只按「动图优先」挑会用错 */
+const clean = s => decodeEntities(String(s ?? "").replace(/<[^>]+>/g, " ")).replace(/[*`#]+/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
 export function readmeMedia(md, repo, branch = "HEAD") {
   const raw = p => p.startsWith("http") ? p : `https://raw.githubusercontent.com/${repo}/${branch}/${p.replace(/^\.?\//, "")}`;
-  const urls = [];
-  for (const m of String(md).matchAll(/(?:!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)|<(?:img|video|source)\b[^>]*\bsrc=["']([^"']+)["']|(https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]{36}))/gi)) urls.push(m[1] || m[2] || m[3]);
+  const noCode = String(md).replace(/```[\s\S]*?```/g, b => " ".repeat(b.length));   /* 代码块里的 # 注释不是标题 */
+  const heads = [...noCode.matchAll(/^#{1,4}\s+(.+)$|<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/gim)].map(h => ({ at: h.index, t: clean(h[1] || h[2]) }));
+  const found = [];
+  for (const m of String(md).matchAll(/(?:!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)|<(?:img|video|source)\b[^>]*\bsrc=["']([^"']+)["']|(https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]{36}))/gi)) {
+    const tag = m[2] ? String(md).slice(m.index).match(/^<[^>]*>/)?.[0] || m[0] : m[0];   /* 上面的匹配停在 src，alt 可能写在它后面 */
+    const alt = clean(tag.match(/^!\[([^\]]*)\]/)?.[1] || tag.match(/\balt="([^"]*)"/i)?.[1] || tag.match(/\balt='([^']*)'/i)?.[1] || "");
+    const under = heads.filter(h => h.at < m.index).at(-1)?.t || "";
+    found.push({ u: m[1] || m[2] || m[3], note: { ...(alt ? { alt } : {}), ...(under ? { under } : {}) } });
+  }
   const out = [];
-  for (let u of urls) {
-    if (!u || /shields\.io|badge|star-history|contrib\.rocks|codecov|\.svg(\?|$)|logo|icon|avatar/i.test(u)) continue;
+  for (let { u, note } of found) {
+    if (!u || /shields\.io|badge|star-history|contrib\.rocks|codecov|\.svg(\?|$)|logo|icon|avatar|button|banner/i.test(u)) continue;
     u = raw(decodeEntities(u)).replace(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/(?:blob|raw)\//, "https://raw.githubusercontent.com/$1/");
     const kind = /user-attachments\/assets\/|\.(mp4|webm|mov)(\?|$)/i.test(u) ? "video" : /\.gif(\?|$)/i.test(u) ? "gif" : /\.(png|jpe?g|webp)(\?|$)/i.test(u) ? "image" : null;
-    if (kind && !out.some(x => x.url === u)) out.push({ kind, url: u });
+    if (kind && !out.some(x => x.url === u)) out.push({ kind, url: u, ...note });
   }
   const rank = { video: 0, gif: 1, image: 2 };
-  return out.sort((a, b) => rank[a.kind] - rank[b.kind]).slice(0, 4);
+  return out.sort((a, b) => rank[a.kind] - rank[b.kind]).slice(0, 8);
 }
 
 async function gh(path, token, accept = "application/vnd.github+json") {

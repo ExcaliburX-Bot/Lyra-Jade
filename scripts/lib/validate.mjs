@@ -1,7 +1,7 @@
 /* 发布前的自动检查：格式、图的数据、数字能不能在原文里找到、措辞
    errors 必须清零才能合并；warnings 交给编辑判断 */
 import { FIGURE_SPEC, GLYPH_SPEC, timeVal, refYear } from "../../site/assets/components.js";
-import { normNum } from "./text.mjs";
+import { normNum, quoteFound } from "./text.mjs";
 /* 「500,000+」「约 30%」这类：比对时去掉前后的修饰符 */
 const numCore = v => normNum(v).replace(/^(约|超过|逾|近|~|≈|>|＞|\+)+/, "").replace(/(\+|以上|左右|多)+$/, "");
 
@@ -129,7 +129,7 @@ export function validateArticle(a, { sourceTexts = {} } = {}) {
       if (d === "relative") warnings.push(`事实 #${i + 1}「${c.text}」：原文写的是相对日期（如 Today），已按发布日换算为 ${c.value}，请确认`);
       else if (!d) errors.push(`事实 #${i + 1}「${c.text}」：数值 ${c.value} 在原文里找不到`);
     }
-    if (c.quote && !hay.includes(normNum(c.quote))) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
+    if (c.quote && !quoteFound(text, c.quote)) warnings.push(`事实 #${i + 1} 的引文和原文对不上，可能是改写过`);
   });
 
   /* 正文里出现、却不在事实清单里的数字 */

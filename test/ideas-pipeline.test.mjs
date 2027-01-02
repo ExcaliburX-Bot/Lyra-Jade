@@ -6,9 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { parseTrending, parseShowHN, parseHfPapers, balanceOrder, mergeLeads, canonicalUrl, collectLeads } from "../scripts/lib/idea-leads.mjs";
 import { readmeMedia, githubIn, repoOf } from "../scripts/lib/idea-source.mjs";
+import { quoteFound } from "../scripts/lib/text.mjs";
 import { parseScreen, screenPrompt } from "../scripts/lib/local-llm.mjs";
-import { videoArgs, rcloneEnv, r2Ready } from "../scripts/lib/idea-media.mjs";
-import { normalizeIdea, slug } from "../scripts/lib/idea-schema.mjs";
+import { videoArgs, rcloneEnv, r2Ready, listMedia, pickMedia, prepareCover } from "../scripts/lib/idea-media.mjs";
+import { normalizeIdea, slug, IDEA_SCHEMA } from "../scripts/lib/idea-schema.mjs";
 
 test("链接统一：GitHub 只到仓库，X 只到帖子", () => {
   assert.equal(canonicalUrl("https://github.com/a/b/tree/main/docs?x=1"), "https://github.com/a/b");
@@ -55,6 +56,40 @@ test("README 里的演示画面：视频优先，跳过徽章，相对路径换 
   assert.deepEqual(r.map(x => x.kind), ["video", "gif", "image"]);
   assert.equal(r[1].url, "https://raw.githubusercontent.com/a/b/main/docs/demo.gif");
   assert.equal(githubIn("看这里 https://github.com/a/b/blob/main/x 很好"), "https://github.com/a/b");
+});
+
+test("挑封面：记下图片说明和所在小节，按模型给的编号取，别的版本的动图不会自动当封面", () => {
+  const md = `<img src="assets/new/cover.png" alt="Tool 5.5 demo" width="800">\n<img src="assets/banner.png">\n\`\`\`bash\n# 这是注释\n\`\`\`\n## Tool-V 4.7\n<a href="#"><img src="./assets/old/speed.gif" alt="Tool-V 4.7 **speed**"></a>`;
+  const m = readmeMedia(md, "a/b", "main");
+  assert.deepEqual(m.map(x => [x.kind, x.alt, x.under]), [["gif", "Tool-V 4.7 speed", "Tool-V 4.7"], ["image", "Tool 5.5 demo", undefined]]);
+  assert.match(listMedia(m), /^1\. 动图：Tool-V 4\.7 speed（在「Tool-V 4\.7」一节） old\/speed\.gif\n2\. 图片：Tool 5\.5 demo new\/cover\.png$/);
+  assert.deepEqual(pickMedia(m, [2, 2, 9, "x"], " 新版演示 ").map(x => [x.url.split("/").at(-1), x.altZh]), [["cover.png", "新版演示"]]);
+  assert.deepEqual(pickMedia(m, []), []);
+  assert.equal(pickMedia(m, undefined).length, 2);
+  assert.deepEqual(pickMedia(undefined, [1]), []);
+  assert.ok(IDEA_SCHEMA.required.includes("covers"));
+});
+
+test("直接引用的原图超过 8 MB 就不用，小图带上中文说明", async () => {
+  const { execFileSync } = await import("node:child_process");
+  try { execFileSync("ffprobe", ["-version"], { stdio: "ignore" }); } catch { return; }   /* 没有 ffprobe 的环境跳过 */
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAZAAAADICAAAAADjfug+AAABJklEQVR42u3RMQEAAAzCMKQjHRM7dqQSmlSvigVABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRABASIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAiIgAARECACAkRAgAgIEAERECACAkRAgAgIEAERECACAkRAgAgIEAERECACAkSXDaPUSSUywj6sAAAAAElFTkSuQmCC", "base64");
+  const realFetch = globalThis.fetch, logs = [];
+  globalThis.fetch = async u => new Response(String(u).includes("big") ? Buffer.concat([png, Buffer.alloc(9 * 1024 * 1024)]) : png, { headers: { "content-type": "image/png" } });
+  try {
+    const c = await prepareCover("x", [{ kind: "gif", url: "https://a/big.gif", altZh: "大图" }, { kind: "image", url: "https://a/ok.png", altZh: "小图", credit: { name: "a", url: "https://a" } }], { workdir: os.tmpdir(), log: m => logs.push(m) });
+    assert.match(logs.join("\n"), /直接引用太大/);
+    assert.deepEqual([c.type, c.src, c.ratio, c.alt], ["image", "https://a/ok.png", 2, "小图"]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("引文核对：README 里的粗体、代码、链接标记不算对不上，改写过的照样提醒", () => {
+  const src = "it cuts memory use by **82%** (42.4 → 7.58 GiB) and runs on [`llama.cpp`](https://x.y/z) today";
+  assert.ok(quoteFound(src, "cuts memory use by 82% (42.4 → 7.58 GiB)"));
+  assert.ok(quoteFound(src, "runs on llama.cpp today"));
+  assert.ok(quoteFound(src, "cuts memory use by **82%**"));
+  assert.ok(!quoteFound(src, "cuts memory use by 92%"));
+  assert.ok(!quoteFound(src, "**"));
 });
 
 test("初筛：从思考文字或代码块里取出 JSON，分数夹在 0–10", () => {

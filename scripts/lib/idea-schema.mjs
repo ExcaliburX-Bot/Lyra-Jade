@@ -25,9 +25,11 @@ export const IDEA_SCHEMA = {
     who: { type: "object", properties: { name: str("发布者名字"), role: str("发布者身份：作者本人、官方团队还是转发推荐的人") }, required: ["name", "role"] },
     links: { type: "array", maxItems: 3, items: { type: "object", properties: { t: str("链接文字"), url: str("https 链接，只用原文里出现过的") }, required: ["t", "url"] } },
     claims: { type: "array", items: { type: "object", properties: { text: str("这个数字说的是什么"), value: str("原文里的写法"), quote: str("原文逐字的一句，不确定就留空"), as_written: str("正文里的中文写法") }, required: ["text", "value"] } },
+    covers: { type: "array", maxItems: 3, items: { type: "integer" }, description: "封面：从 <media> 列表里挑合适的编号，最合适的放最前；都不合适或没有列表就给空数组" },
+    cover_alt: str("最前面那张封面里是什么，一句话，不超过 40 字，按图片说明写；没挑就留空"),
     coi: str("涉及 Anthropic 或 Claude 时的利益相关说明，不涉及就留空")
   },
-  required: ["id", "band", "kind", "title", "hl", "before", "after", "summary", "what", "why_now", "trust", "watch", "for_you", "who", "claims"]
+  required: ["id", "band", "kind", "title", "hl", "before", "after", "summary", "what", "why_now", "trust", "watch", "for_you", "who", "claims", "covers"]
 };
 
 export const slug = s => String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);

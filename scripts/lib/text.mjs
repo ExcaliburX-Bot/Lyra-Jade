@@ -78,3 +78,10 @@ export const normNum = s => String(s)
   .replace(/[\u2018\u2019\u201A\u201B\u2032\u02BC]/g, "'").replace(/[\u201C\u201D\u201E\u2033]/g, '"')
   .replace(/[\u2010-\u2015\u2212]/g, "-").replace(/\u2026/g, "...")
   .replace(/(\d),(?=\d{3}\b)/g, "$1").replace(/[\s\u00A0\u3000]+/g, "").toLowerCase();
+
+/* 引文在不在原文里：先按原样比；README 里的粗体、行内代码、链接这些 Markdown 标记不算原文的字，去掉再比一次 */
+const plainMd = s => String(s).replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1").replace(/[*`]+/g, "");
+export function quoteFound(text, quote) {
+  const q = normNum(plainMd(quote));
+  return !!q && (normNum(text).includes(normNum(quote)) || normNum(plainMd(text)).includes(q));
+}
