@@ -1,9 +1,9 @@
-# 候选清单（2027-01-02 08:26 UTC）
+# 候选清单（2027-01-02 08:57 UTC）
 
 | 分数 | 标题 | 发布方 | 层级 | 相关报道 |
 | --- | --- | --- | --- | --- |
 | 5.9 | [前 xAI 联创开源 2.66 万亿大模型 River-1-Base：4 个人 60 天训完，算力只花 DeepSeek 一半、写代码反超 15 分](https://river.ai/river-1-base) | river.ai | official | 0 |
-| 3.1 | [Detecting speech without AI in just 18 KiB of C](https://arxiv.org/abs/2612.49265) | Hacker News | discovery | 0 |
+| 2.6 | [Detecting speech without AI in just 18 KiB of C](https://arxiv.org/abs/2612.49265) | Hacker News | discovery | 0 |
 | 2.1 | [《Agent评测白皮书》业务实践篇：美团闪购商家知识库的评测闭环与演进](https://tech.meituan.com/2026/12/24/Agent-Evaluation-White-Paper-03-Knowledge-Base.html) | 美团 | official | 0 |
 | 1.9 | [下一个概念预测（NCP）新架构实证落地，上海AI实验室开辟模型增效新路线](https://www.shlab.org.cn/news/5444332) | 上海人工智能实验室 | primary | 0 |
 | 1.7 | [We are entering the software singularity](https://borischerny.com/ai/2026/12/21/software-singularity.html) | Boris Cherny | discovery | 2 |
