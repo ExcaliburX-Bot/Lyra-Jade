@@ -15,6 +15,8 @@ import { validateArticle, reportMarkdown } from "./lib/validate.mjs";
 import { repairPrompt } from "./lib/repair.mjs";
 import { toCandidates, draftableMain } from "./lib/score.mjs";
 import { recentStories, findSameStory } from "./lib/same-story.mjs";
+import { renderHtml, looksGated, BOT_UA } from "./lib/render.mjs";
+import { archiveBody, proseChars, sameRelease, noteNeedsSource, pruneNeedsSource } from "./lib/thin.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : d; };
@@ -22,13 +24,18 @@ const mock = args.includes("--mock");
 const top = Number(arg("--top", 1));
 const only = arg("--id", null);
 const minScore = Number(arg("--min-score", 4));
+/* 一篇稿子至少要有这么多字的材料。单个页面不到这个数，就用浏览器再读一遍 */
+const MIN_CHARS = Number(process.env.WG_MIN_SOURCE_CHARS || 800);
 
 const isXPost = url => /^https:\/\/(x|twitter)\.com\/[^/]+\/status\/\d+/.test(url);
 
 /* 主材料存档。X 帖子打不开网页，用 X 监测时拿到的帖子原文代替 */
 async function sourceText(url, postText = null) {
   const file = dataFile(`sources/${sha(url)}.txt`);
-  if (fs.existsSync(file)) return fs.readFileSync(file, "utf8");
+  const old = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  /* 网页存档太短，多半是上次只抓到空壳：重新读一遍，读不到更多就还用旧的。人工复制的存档不动 */
+  if (old && (isXPost(url) || mock || archiveBody(old).length >= MIN_CHARS || /^NOTE: .*人工/m.test(old))) return old;
+  if (old) { try { return await readPage(url, file, old); } catch { return old; } }
   if (isXPost(url)) {
     let note = "X 帖子原文，由 X 监测（Grok X 搜索）返回";
     /* X 监测没抓到这条（比如账号不在监测名单里）：按链接用 X 搜索读回来，连同作者自己的整串 */
@@ -41,11 +48,15 @@ async function sourceText(url, postText = null) {
     fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\nNOTE: ${note}\n\n${postText}`);
     return postText;
   }
-  let html, pdfText = null;
+  return readPage(url, file);
+}
+
+async function readPage(url, file, old = null) {
+  let html, pdfText = null, rendered = false;
   if (mock) html = fs.readFileSync(path.join(FIXTURES, "pages/source.html"), "utf8");
   else {
     /* GitHub 上的 PDF 文件页只有外壳：改抓同一文件的原始下载地址（存档仍记原链接） */
-    const res = await fetch(fetchUrlFor(url), { headers: { "user-agent": "LyraJadeBot/0.1 (+https://github.com/ExcaliburX-Bot/Lyra-Jade)" }, signal: AbortSignal.timeout(60_000) });
+    const res = await fetch(fetchUrlFor(url), { headers: { "user-agent": BOT_UA }, signal: AbortSignal.timeout(60_000) });
     /* 原站拒绝程序访问：尊重它，不绕过。定时写稿时跳过；确实要写，请人工复制原文后用 bot.mjs source-add 存档 */
     if ([401, 403, 451].includes(res.status)) throw Object.assign(new Error(`原站拒绝程序抓取（HTTP ${res.status}）`), { blocked: true });
     if (!res.ok) throw new Error(`主材料打不开：HTTP ${res.status}`);
@@ -54,10 +65,18 @@ async function sourceText(url, postText = null) {
     if (looksLikePdf(buf, res.headers.get("content-type"))) pdfText = pdfToText(buf);
     else html = buf.toString("utf8");
   }
-  const text = (pdfText ?? htmlToText(html)).slice(0, 60_000);
+  let text = (pdfText ?? htmlToText(html)).slice(0, 60_000);
+  /* 页面打得开，却几乎没有字：正文多半靠脚本显示，用浏览器再读一遍。读到人机验证、或者只读到菜单，就不用 */
+  if (!mock && pdfText == null && text.length < MIN_CHARS) {
+    console.log(`  页面只有 ${text.length} 字，用浏览器再读一遍：${url}`);
+    const full = await renderHtml(url, { log: console.log });
+    const t = full ? htmlToText(full).slice(0, 60_000) : "";
+    if (t.length > text.length && proseChars(t) >= MIN_CHARS / 2 && !looksGated(t)) { html = full; text = t; rendered = true; console.log(`  浏览器读到 ${t.length} 字`); }
+  }
+  if (old && text.length <= archiveBody(old).length) return old;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const pub = pdfText == null ? publishedDate(html) : null;
-  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pub ? `PUBLISHED: ${pub}（页面元数据里的发布日期）\n` : ""}${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}\n${text}`);
+  fs.writeFileSync(file, `URL: ${url}\nFETCHED: ${new Date().toISOString()}\n${pub ? `PUBLISHED: ${pub}（页面元数据里的发布日期）\n` : ""}${pdfText != null ? "NOTE: PDF 正文，用 pdftotext 提取（超过 6 万字的只存前 6 万字）\n" : ""}${rendered ? "NOTE: 页面要靠脚本显示，正文用浏览器读取\n" : ""}\n${text}`);
   return text;
 }
 
@@ -99,8 +118,8 @@ async function main() {
   let failed = 0;
 
   const made = [];
-  const MIN_CHARS = Number(process.env.WG_MIN_SOURCE_CHARS || 800);
   const skipList = readJson(dataFile("skip.json"), []);
+  let needs = readJson(dataFile("needs-source.json"), []);
   let thin = 0;
   for (const c of list) {
     if (!only && made.length + failed >= top) break;
@@ -130,12 +149,22 @@ async function main() {
       for (const r of c.related.filter(r => ["official", "primary"].includes(r.tier)).slice(0, 2)) {
         try { texts[r.url] = await sourceText(r.url, r.text); } catch (e) { console.log(`  相关材料跳过：${e.message}`); }
       }
-      /* 材料太短（例如只有一条两句话的推文）写不出解读：定时写稿时跳过，记进不写清单；手动指定 --id 时照写 */
-      const chars = Object.values(texts).reduce((n, t) => n + t.length, 0);
+      /* 材料太短：先找同一次发布的其他官方页面补上 */
+      const size = () => Object.values(texts).reduce((n, t) => n + archiveBody(t).length, 0);
+      if (size() < MIN_CHARS) {
+        for (const r of sameRelease(c, readJson(dataFile("items.json"), {}))) {
+          try { texts[r.url] = await sourceText(r.url, r.text); console.log(`  补上同一次发布的官方材料：${r.url}`); } catch (e) { console.log(`  补充材料跳过：${e.message}`); }
+          if (size() >= MIN_CHARS) break;
+        }
+      }
+      /* 还是太短，写不出解读，定时写稿时跳过；手动指定 --id 时照写。
+         短帖子（X）记进不写清单；网页记进「缺原文」清单，下次再试，重要的会开 Issue 提醒人 */
+      const chars = size();
       if (!only && chars < MIN_CHARS) {
-        thin++;
-        console.log(`  · 跳过：材料只有 ${chars} 字，少于 ${MIN_CHARS} 字，写不出解读。已记进 skip.json；确实要写就用 --id 指定`);
-        skipList.push({ id: c.id, reason: `材料太短（${chars} 字），自动跳过`, title: c.title, at: new Date().toISOString() });
+        const post = isXPost(c.url);
+        console.log(`  · 跳过：材料只有 ${chars} 字，少于 ${MIN_CHARS} 字，写不出解读。已记进 ${post ? "skip.json" : "needs-source.json，下次再试"}；确实要写就用 --id 指定`);
+        if (post) { thin++; skipList.push({ id: c.id, reason: `材料太短（${chars} 字），自动跳过`, title: c.title, at: new Date().toISOString() }); }
+        else needs = noteNeedsSource(needs, c, { chars, reason: `官方页面只读到 ${chars} 字` });
         continue;
       }
       const user = [
@@ -208,6 +237,7 @@ async function main() {
         thin++;
         console.log(`  · 跳过：${e.message}。已记进 skip.json。确实要写：在浏览器里复制原文，运行 node scripts/bot.mjs source-add --url ${c.url} --file 原文.txt，再用 --id ${c.id} 写稿`);
         skipList.push({ id: c.id, reason: `${e.message}，自动跳过`, title: c.title, at: new Date().toISOString() });
+        if (!isXPost(c.url)) needs = noteNeedsSource(needs, c, { reason: e.message, blocked: true });
         continue;
       }
       if (e.blocked) console.log(`  需要人工补原文：在浏览器里复制原文，运行 node scripts/bot.mjs source-add --url ${c.url} --file 原文.txt`);
@@ -219,6 +249,7 @@ async function main() {
   writeJson(dataFile("drafted.json"), drafted);
   writeJson(dataFile("new-drafts.json"), made);
   if (thin) writeJson(dataFile("skip.json"), skipList.slice(-500));
+  writeJson(dataFile("needs-source.json"), pruneNeedsSource(needs, { drafted, skipped: skipList.map(x => x.id) }));
   /* 一篇都没写成就让工作流变红，免得「绿了但什么都没发生」 */
   if (failed && !made.length) { console.log(`::error::${failed} 篇全部写稿失败，见上面的日志`); process.exitCode = 1; }
 }

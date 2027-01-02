@@ -79,6 +79,8 @@ node scripts/bot.mjs status
 
 **不写**：招聘、活动、客户案例、融资传闻、纯观点（没有清楚论点、也没有可迁移的方法、框架或具体实践的评论、展望或立场文章）、营销软文、短帖清单、随口建议、小版本修复、同一事件的重复报道。用 `skip` 标记并写原因。客户案例即使带数字也不算实证研究。上面的高质量个人长文不是纯观点。
 
+**缺原文的候选**：`bot.mjs status` 里单独列出，是官方页面读不到正文的（多半要靠脚本才显示）。你可以找同一次发布的其他官方页面（模型卡、更新日志、官方账号的帖子），用 `inbox-add` 或 `x-add` 补进收件箱；不要用 `skip` 标记，写稿会自动重试。
+
 **选题入口（小互、乔木 X News 等解读站）**：只用来发现选题和找原文链接。不得把对方的文字当材料，不得改写、润色对方的稿子；找不到一手原文的选题就跳过。
 
 ## 6. 什么时候停下来问人
@@ -100,7 +102,7 @@ node scripts/bot.mjs status
 ## 8. 命令速查
 
 ```bash
-node scripts/bot.mjs status                         # 候选、源健康、收件箱、用量
+node scripts/bot.mjs status                         # 候选、缺原文的候选、源健康、收件箱、用量
 node scripts/bot.mjs source-test --id <源ID>        # 试抓清单里的源
 node scripts/bot.mjs source-test --url <地址> --type page --pattern '^/blog/[a-z0-9-]+$'
 node scripts/bot.mjs inbox-add --title … --url … --tier official --publisher …

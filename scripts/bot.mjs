@@ -70,6 +70,9 @@ function status() {
   console.log(`## 待写候选（前 ${open.length} 个，没写过的）\n`);
   console.log(open.length ? table(["ID", "分数", "层级", "标题", "发布方", "相关"], open.map(c => [c.id, c.score, c.tier, `[${c.title.slice(0, 70)}](${c.url})`, c.publisher, c.related.length])) : "没有。");
   if (staleN) console.log(`\n另有 ${staleN} 个候选发布已超过 72 小时，已降权并从上表隐去（候选清单里标 stale）。`);
+  /* 官方页面读不到正文的：写稿会自动重试；这里列出来，方便找同一件事的其他官方页面（模型卡、更新日志、官方帖子）补进收件箱 */
+  const needs = readJson(dataFile("needs-source.json"), []).filter(x => Date.now() - Date.parse(x.at) < 3 * DAY);
+  if (needs.length) console.log(`\n## 缺原文的候选（${needs.length} 个）\n\n` + table(["ID", "分数", "标题", "原因", "试过"], needs.map(x => [x.id, x.score, `[${x.title.slice(0, 70)}](${x.url})`, x.reason, `${x.tries} 次`])));
   console.log(`\n## 需要处理的源（${bad.length} 个）\n`);
   console.log(bad.length ? table(["ID", "名称", "状态", "最近有新内容"], bad.map(r => [r.id, r.name, r.status, r.lastNew])) : "全部正常。");
   console.log(`\n## 其他\n\n- 收件箱里待并入的文件：${inbox} 个（下次「抓取」时并入）\n- 近 7 天 X 搜索抓取帖子：${usageSum(7)} 条\n- 已发布文章：${articles().filter(a => a.status === "published").length} 篇`);
