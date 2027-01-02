@@ -44,5 +44,6 @@ export function trimBySentences(text, max = 300, min = 100) {
   const parts = text.split(/(?<=[。！？；])/);
   let out = "";
   for (const p of parts) { if (len(out + p) > max) break; out += p; }
-  return len(out) >= min ? out.trim() : text;
+  /* 在分号处截断的，收尾改成句号（以前有 6 篇的 AI 总结停在「；」上） */
+  return len(out) >= min ? out.trim().replace(/[；;]$/, "。") : text;
 }
